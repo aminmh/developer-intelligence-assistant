@@ -55,6 +55,9 @@ class DeveloperAssistantApi(
 
     suspend fun me(): Me = wireJson.decodeFromJsonElement(request("/me"))
 
+    /** The next tasks suggested to the token's owner, in every project they can open. */
+    suspend fun nextTasks(): List<NextTask> = wireJson.decodeFromJsonElement<NextTasks>(request("/next-tasks")).tasks
+
     suspend fun matchProjects(remote: String): List<String> =
         wireJson.decodeFromJsonElement<Matches>(request("/projects/match?remote=${encode(withoutCredentials(remote))}")).projects
 

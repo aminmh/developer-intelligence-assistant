@@ -8,11 +8,12 @@ output limits. Commit messages are untrusted text.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import re
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from infra.git_history import HISTORY_REF, git_environment, load_history, run_git, unpack_history
 
@@ -66,24 +67,32 @@ def read_range(data: bytes | None, head_sha: str, base_sha: str | None, *, timeo
     if base_sha is not None and not _SHA.fullmatch(base_sha):
         return _result("unavailable", "history_failed")
     try:
-        bundle, shallow = unpack_history(data, head_sha)
-        with tempfile.TemporaryDirectory(prefix="handoff-history-") as temp:
-            return _read(Path(temp), bundle, shallow, head_sha, base_sha, timeout)
+        with open_history(data, head_sha, timeout=timeout) as (repo, env, _shallow):
+            return _read(repo, env, base_sha, timeout)
     except (OSError, subprocess.SubprocessError, ValueError):
         return _result("unavailable", "history_failed")
 
 
-def _read(root: Path, bundle: bytes, shallow: list[str], head_sha: str, base_sha: str | None, timeout: int) -> dict[str, Any]:
-    home, repo = root / "home", root / "repo.git"
-    home.mkdir(mode=0o700)
-    env = git_environment(home)
-    bundle_path = root / "history.bundle"
-    bundle_path.write_bytes(bundle)
-    run_git(["init", "--quiet", "--bare", str(repo)], env, root, 30)
-    if shallow:
-        (repo / "shallow").write_text("".join(f"{commit}\n" for commit in shallow), encoding="ascii")
-    run_git(["bundle", "unbundle", str(bundle_path)], env, repo, timeout)
-    run_git(["update-ref", HISTORY_REF, head_sha], env, repo, 30)
+@contextmanager
+def open_history(data: bytes, head_sha: str, *, timeout: int = TIMEOUT_SECONDS) -> Iterator[tuple[Path, dict[str, str], list[str]]]:
+    """A temporary bare repository of the artifact: its path, the environment for Git and the commits whose parents are
+    missing. Raises OSError, SubprocessError or ValueError."""
+    bundle, shallow = unpack_history(data, head_sha)
+    with tempfile.TemporaryDirectory(prefix="commit-history-") as temp:
+        root = Path(temp)
+        home, repo, bundle_path = root / "home", root / "repo.git", root / "history.bundle"
+        home.mkdir(mode=0o700)
+        env = git_environment(home)
+        bundle_path.write_bytes(bundle)
+        run_git(["init", "--quiet", "--bare", str(repo)], env, root, 30)
+        if shallow:
+            (repo / "shallow").write_text("".join(f"{commit}\n" for commit in shallow), encoding="ascii")
+        run_git(["bundle", "unbundle", str(bundle_path)], env, repo, timeout)
+        run_git(["update-ref", HISTORY_REF, head_sha], env, repo, 30)
+        yield repo, env, shallow
+
+
+def _read(repo: Path, env: dict[str, str], base_sha: str | None, timeout: int) -> dict[str, Any]:
     status, reason, revision_range = "complete", None, HISTORY_REF
     if base_sha:
         try:

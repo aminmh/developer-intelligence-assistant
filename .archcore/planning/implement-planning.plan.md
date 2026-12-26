@@ -32,27 +32,27 @@ Ship Planning on a public server: a ranked list of what to do next from the road
 ### Phase 3: Jira and roadmap links
 
 - [ ] T11 Probe the user's Jira read-only for each call the client needs.
-- [ ] T12 Add the connection, links and sync.
+- [x] T12 Add the connection, links and sync. proof: `python -m pytest app/tests/test_planning_jira.py` @ 99552357
 
 ### Phase 4: Velocity and assignment
 
-- [ ] T13 Add the team list, velocity, capacity and suggestions.
-- [ ] T14 Write confirmed assignees to Jira.
+- [x] T13 Add the team list, velocity, capacity and suggestions. proof: `python -m pytest app/tests/test_planning_assignment.py` @ 88874547
+- [x] T14 Write confirmed assignees to Jira. proof: `python -m pytest app/tests/test_planning_assignment.py` @ 88874547
 
 ### Phase 5: Next task from GitLab merges
 
-- [ ] T15 Accept merge request events and link several repositories to one plan.
-- [ ] T16 Suggest, hold, accept and skip the next task.
-- [ ] T17 Show the suggestion in both editor plugins.
+- [x] T15 Accept merge request events and link several repositories to one plan. proof: `python -m pytest app/tests/test_planning_next_task.py` and `npx tsx --test tests/gitWebhookRoutes.test.ts` in `web` @ 3dac6212
+- [x] T16 Suggest, hold, accept and skip the next task. proof: `python -m pytest app/tests/test_planning_next_task.py` @ 3dac6212
+- [x] T17 Show the suggestion in both editor plugins. proof: `npm test` in `ide/vscode` and `./gradlew test` in `ide/jetbrains` @ 3dac6212
 
 ### Phase 6: Developer measures
 
-- [ ] T18 Write the spec of `developer-measures` with the user's Jira statuses.
-- [ ] T19 Add the module, its facts, bug review and the admin page.
+- [ ] T18 Check the statuses that `developer-measures` counts against the user's Jira; its spec is written.
+- [x] T19 Add the module, its facts, bug review and the admin page. proof: `python -m pytest app/tests/test_developer_measures.py` and `npx tsx --test tests/developerMeasuresRoutes.test.ts tests/measuresView.test.ts tests/planningView.test.ts` in `web` @ 45a81dc6
 
 ## Acceptance Criteria
 
-- Each clause of @.archcore/planning/planning.spec.md and @.archcore/installation/public-server-mode.spec.md has a passing test.
+- Each clause of @.archcore/planning/planning.spec.md, @.archcore/planning/developer-measures.spec.md and @.archcore/installation/public-server-mode.spec.md has a passing test.
 - With `APP_DEPLOYMENT_MODE` unset, local installs behave as before.
 - `DIA_MODULES=planning` starts and works alone.
 - No route, prompt, export or MCP answer returns a person's figures to anyone the ADR does not name.

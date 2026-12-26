@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { ref } from 'vue';
-import { APP_TABS, CONFIG_PANELS, KNOWLEDGE_PANELS, QUALITY_PANELS, moduleViews, type ModuleInfo } from '../src/utils/modules';
+import { APP_TABS, CONFIG_PANELS, KNOWLEDGE_PANELS, PLANNING_PANELS, QUALITY_PANELS, moduleViews, type ModuleInfo } from '../src/utils/modules';
 import { mayOperate } from '../src/utils/releaseGate';
 import { mountView, renderView } from './viewHarness';
 
@@ -45,8 +45,8 @@ test('navigation follows the modules of the API', () => {
 });
 
 test('every view of the manifest is a tab or panel of the app, and every tab belongs to a module', () => {
-  const panels: Record<string, readonly string[]> = { 'code-quality': QUALITY_PANELS, files: KNOWLEDGE_PANELS, config: CONFIG_PANELS };
-  assert.equal(ROWS.length, 14);
+  const panels: Record<string, readonly string[]> = { 'code-quality': QUALITY_PANELS, files: KNOWLEDGE_PANELS, planning: PLANNING_PANELS, config: CONFIG_PANELS };
+  assert.equal(ROWS.length, 15);
   for (const view of ROWS.flatMap((row) => row.views)) {
     const [tab, panel] = view.split('/');
     assert.ok((APP_TABS as readonly string[]).includes(tab) && (!panel || panels[tab]?.includes(panel)), view);

@@ -24,12 +24,13 @@ async function until(condition: () => boolean | Promise<boolean>, message: strin
   assert.fail(`timed out: ${message}`);
 }
 
-interface Scene { server: Server; push(row: ChangeEvent): void; answers: Map<string, number>; asked: string[] }
+interface Scene { server: Server; tasks: object[]; push(row: ChangeEvent): void; answers: Map<string, number>; asked: string[] }
 
 /** The IDE routes the extension needs to start, over real HTTP. `answers` overrides a project's status code. */
 function ideServer(listed: Record<string, ChangeEvent[]>): Scene {
   const answers = new Map<string, number>();
   const asked: string[] = [];
+  const tasks: object[] = [];
   const pushed = new Map<string, ChangeEvent>();
   let stream: ServerResponse | undefined;
   const server = createServer((request, response) => {
@@ -39,6 +40,7 @@ function ideServer(listed: Record<string, ChangeEvent[]>): Scene {
       response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
     };
     if (url.pathname === '/api/ide/me') return json(200, { user: { sub: 'u' }, projects: Object.keys(listed) });
+    if (url.pathname === '/api/ide/next-tasks') return json(200, { tasks });
     if (url.pathname === '/api/ide/events/stream') {
       stream = response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       return void response.write('event: connected\ndata: {}\n\n');
@@ -58,19 +60,21 @@ function ideServer(listed: Record<string, ChangeEvent[]>): Scene {
     return json(status, status === 200 ? { events: listed[project].filter((row) => row.seq > Number(url.searchParams.get('after'))) }
       : { detail: 'refused' });
   });
-  return { server, answers, asked, push: (row) => {
+  return { server, answers, asked, tasks, push: (row) => {
     pushed.set(row.event_id, row);
     stream!.write(`event: contract.changed\ndata: ${JSON.stringify(row)}\n\n`);
   } };
 }
 
+const remembered = new Map<string, unknown>();
 function start(): { stop(): void } {
   const subscriptions: Array<{ dispose(): void }> = [];
   shown.messages.length = 0;
   shown.badge = undefined;
   shown.diagnostics.clear();
   Object.assign(shown.status, { text: '', tooltip: '' });
-  activate({ subscriptions, workspaceState: { get: (_key: string, fallback: unknown) => fallback, update: async () => undefined },
+  activate({ subscriptions, globalState: { get: (key: string, fallback: unknown) => remembered.get(key) ?? fallback,
+    update: async (key: string, value: unknown) => { remembered.set(key, value); } }, workspaceState: { get: (_key: string, fallback: unknown) => fallback, update: async () => undefined },
     secrets: { get: async () => 'ide_token', store: async () => undefined, delete: async () => undefined } } as any);
   return { stop: () => { for (const item of subscriptions) item.dispose(); } };
 }
@@ -182,4 +186,26 @@ test('each kind of change offers only commands that work for it', async () => {
   assert.deepEqual(await menu(event(1, 'api', { kind: 'code', recipient_role: 'provider', to_version_id: null })),
     ['acknowledge', 'proposeContractPatch', 'showChange']);
   assert.deepEqual(await menu(event(1, 'web', { acknowledged: true })), ['regenerateClient', 'showChange']);
+});
+
+test('a suggested next task is told once, and its button opens the page where it is taken', async () => {
+  const scene = ideServer({ web: [] });
+  scene.tasks.push({ project_id: 'web', next_id: 'nxt_1', issue_key: 'SHOP-12', title: 'Add the cart page', reason: '', merge: null, created_at: '' });
+  await new Promise<void>((resolve) => scene.server.listen(0, '127.0.0.1', resolve));
+  const address = `http://127.0.0.1:${(scene.server.address() as AddressInfo).port}`;
+  settings.set('serverUrl', address);
+  shown.answer = 'Open in DIA';
+  try {
+    const first = start();
+    await until(() => shown.opened.length > 0, 'the page is opened');
+    first.stop();
+    assert.deepEqual(shown.messages, ['Developer Assistant: Your next task could be SHOP-12: Add the cart page.']);
+    assert.deepEqual(shown.opened, [`${address}/?tab=planning&panel=mine&project=web`]);
+    const again = start();
+    const before = scene.asked.length;
+    await until(() => scene.asked.slice(before).includes('/api/ide/next-tasks'), 'a new start asks again');
+    await until(() => /web: Live/.test(shown.status.tooltip), 'web is connected');
+    again.stop();
+    assert.deepEqual(shown.messages, [], 'it was told before');
+  } finally { shown.answer = undefined; scene.server.closeAllConnections(); scene.server.close(); }
 });

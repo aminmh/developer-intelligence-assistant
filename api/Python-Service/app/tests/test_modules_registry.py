@@ -91,8 +91,9 @@ def test_resolve_and_refuse(monkeypatch):
     everything = tuple(modules)
     monkeypatch.delenv("DIA_MODULES", raising=False)
     assert registry.enabled() == everything
-    for selection in ("", " , ", "all", "developer, team, runtime"):
+    for selection in ("", " , ", "all", "developer, team, runtime, developer-measures"):
         assert registry.resolve(selection, modules) == everything, selection
+    assert registry.resolve("developer-measures", modules) == ("core", "planning", "developer-measures")
 
     monkeypatch.setenv("DIA_MODULES", "chat")
     assert registry.enabled() == ("core", "chat"), "reading business rules does not switch them on"
@@ -172,7 +173,8 @@ def test_every_module_starts_when_none_is_selected(monkeypatch, unregistered):
     assert list(revision_hooks._ready) == ["api-contracts", "release-gate"], "contracts are read before the gate checks them"
     assert _labels(host) == {"Chat conversation cleanup", "Benchmark script cleanup", "Runtime Collector target configuration",
                              "Continuing interrupted contract reviews", "Contract URL refresh", "Check-in digest round", "Improvement plan round",
-                             "Runtime span schema check", "Runtime sampling policy refresh", "Runtime aggregation cycle"}
+                             "Runtime span schema check", "Runtime sampling policy refresh", "Runtime aggregation cycle", "Jira sync round",
+                             "Merge request round", "Developer measures round"}
 
 
 def test_the_api_serves_no_route_of_a_module_that_is_off():

@@ -19,9 +19,13 @@ Exists:
 - @api/Python-Service/app/planning/: store, imports, candidates, priority, recommendation, endpoints under `/planning/projects/{project_id}`.
 - `planning.sqlite`: every table holds `project_id`.
 - @web/src/server/planningRoutes.ts and @web/src/components/PlanningView.vue: panels Recommendation, Roadmap, Inputs, Decisions.
-- @web/src/server/oidcAuth.ts: adding a request is the only write that a viewer may do.
+- @api/Python-Service/app/planning/jira/: connection, client, links and sync. @api/Python-Service/app/infra/public_https.py makes every outbound request.
+- @web/src/server/oidcAuth.ts: a viewer may add a request and say who they are in Jira, and write nothing else.
+- @api/Python-Service/app/planning/team.py, @api/Python-Service/app/planning/velocity.py, @api/Python-Service/app/planning/assignment.py and the panels Assign and My work.
 
-Planned, no file exists yet: Jira, velocity, assignment, GitLab and next task; the panels Assign and My next task; GitLab merge request events in @web/src/server/gitWebhookRoutes.ts; a notification that links to DIA in `ide/vscode/` and `ide/jetbrains/`.
+- @api/Python-Service/app/planning/gitlab.py, @api/Python-Service/app/planning/next_task.py and @api/Python-Service/app/planning/merge_http.py: linked GitLab repositories, merges and next tasks. GitHub is not supported.
+- GitLab merge request events in @web/src/server/gitWebhookRoutes.ts, and a check of every linked repository each 10 minutes.
+- `GET /api/ide/next-tasks` in @web/src/server/ideRoutes.ts, for personal tokens; @ide/vscode/src/nextTasks.ts and @ide/jetbrains/src/main/kotlin/core/NextTasks.kt tell the developer and link to My work.
 
 | Role | May do |
 |---|---|
@@ -53,10 +57,10 @@ Ranking
 Jira
 14. WHEN Planning syncs Jira, it MUST leave out issues that have a security level.
 15. WHEN Planning stores an issue, it MUST NOT store its description or comments.
-16. WHEN a stored issue row is older than 180 days, Planning MUST delete it.
+16. WHEN an issue was finished more than 180 days ago, or left every link, Planning MUST delete its row at the next sync that finds this.
 
 Velocity and assignment
-17. WHEN Planning computes velocity, it MUST use the board's last 6 closed sprints, or the last 12 weeks without sprints.
+17. WHEN Planning computes velocity, it MUST use the last 6 closed sprints of the newest board, or the last 12 weeks when fewer than 3 sprints closed.
 18. WHEN at least 80% of finished issues have points, Planning MUST use points; otherwise finished issues and cycle time.
 19. WHEN fewer than 3 periods hold data, Planning MUST answer "not enough data".
 20. WHEN someone who is not an operator asks for another person's velocity, Planning MUST refuse.
@@ -65,8 +69,8 @@ Velocity and assignment
 
 Next task
 23. WHEN a merge request is merged, Planning MUST suggest one task and at most two alternatives to its author.
-24. WHEN Planning suggests a task, the task MUST be ready, unassigned, not blocked and in the person's area.
-25. WHEN several tasks qualify, Planning MUST order them by roadmap priority before epic, code or newly unblocked work.
+24. WHEN Planning suggests a task, the task MUST be ready, unassigned, not blocked and in the person's area. A task of unknown area qualifies only when nothing in the area does.
+25. WHEN several tasks qualify, Planning MUST order them by roadmap priority before newly unblocked work, epic or component. Priority is similar within 10 points of the best row.
 26. WHEN Planning suggests a task, it MUST hold it for that person for 24 hours.
 27. WHEN a merge event arrives, Planning MUST read the merge request from GitLab instead of trusting the event.
 28. WHEN the same merge is reported twice, Planning MUST keep one suggestion.
@@ -75,9 +79,19 @@ Next task
 ## Constraints & Invariants
 
 - No prompt, MCP answer or export holds a person's velocity or measure, an e-mail address, or a name from the owner and capacity fields. A name that Planning doesn't know can stay in free text, and the consent switch says so.
-- A skipped suggestion and its reason are never a measure.
+- A skipped suggestion and its reason are never a measure. The task is not suggested to that person again for 30 days.
+- A blocker counts as cleared when Jira says it is done or a merged merge request names it. Only Jira's "blocks" links are read, not API contracts.
+- A merge from a long-lived branch such as develop or a release leads to no suggestion.
+- A merge's author is matched by the GitLab user name an operator set, the Jira user name, the full name or a commit address; more than one match counts as none.
+- Linking another DIA project's repository needs an admin of both projects.
+- Velocity credits the assignee at the last move to a finished status. Epics, issues that are open again, and finished statuses named like rejected, cancelled or duplicate count for nobody.
+- A person is linked to an account by an operator, or by an e-mail address that the sign-in provider verified. A member's own claim or a typed address opens nothing.
+- Only assignment suggestions and a person's own page hold a velocity, and only while a project admin has it switched on.
 - Planning works with every other optional module off, and names the source that is off.
-- Tokens never appear in an answer, a log or the browser.
+- Tokens never appear in an answer, a log or the browser. A token is encrypted for one project and one address, so a changed address needs the token again.
+- Every Jira query is limited to the Jira projects that an admin named. Members of the DIA project see all issues of these projects that the shared account can read and that have no security level.
+- Outbound requests use HTTPS, follow no redirect and connect to the address that was checked. Private addresses need `PLANNING_ALLOW_PRIVATE_HOSTS=1`; loopback and link-local addresses are always refused.
+- A refused token stops the timed sync until someone saves the connection or starts a sync, because repeated failures can lock the shared account.
 - Every reason shown for an assignment or next-task suggestion is written by code. Reasons in the ranked list that the model wrote are marked as AI.
 - A move applies to the list it was made on. A new list starts from the computed order.
 
@@ -95,15 +109,13 @@ Next task
 Tests in `api/Python-Service/app/tests/`, run with `python -m pytest tests/<file>`:
 
 - 1–4, F1: @api/Python-Service/app/tests/test_planning_imports.py
+- 5–6, 14–16, F2: @api/Python-Service/app/tests/test_planning_jira.py
 - 7–13, F4: @api/Python-Service/app/tests/test_planning_ranking.py
+- 17–22, F3: @api/Python-Service/app/tests/test_planning_assignment.py
+- 23–29, F5: @api/Python-Service/app/tests/test_planning_next_task.py; the event: @web/tests/gitWebhookRoutes.test.ts
+- Editor plugins: @web/tests/ideNextTaskRoutes.test.ts and the cases in `ide/shared/cases/next_tasks.json`, run by both plugins
 - Endpoints, consent, F6: @api/Python-Service/app/tests/test_planning_http.py
 - Roles: @web/tests/planningRoutes.test.ts and @web/tests/serverMode.test.ts (the sign-in guard)
 - Page: @web/tests/planningView.test.ts
-
-Planned, none exists yet:
-
-- 5–6, 14–16, F2: `test_planning_jira.py`
-- 17–22, F3: `test_planning_assignment.py`
-- 23–29, F5: `test_planning_next_task.py`
 
 Example: Given a back-end merge that adds an endpoint and a front-end task blocked by it, When each developer merges, Then the back-end developer gets the next back-end task and the front-end developer gets the unblocked screen.

@@ -16,7 +16,7 @@ import org.junit.Test
 class SharedCasesTest {
     @Test
     fun `every shared case file is known`() =
-        assertEquals(listOf("anchor.json", "delivery.json", "events.json", "marks.json", "sse.json", "texts.json"), SharedCases.names())
+        assertEquals(listOf("anchor.json", "delivery.json", "events.json", "marks.json", "next_tasks.json", "sse.json", "texts.json"), SharedCases.names())
 
     @Test
     fun anchor() = SharedCases.runAll("anchor.json") { case, _ ->
@@ -96,6 +96,21 @@ class SharedCasesTest {
                 put("level", it.level.name.lowercase()); put("message", it.message); put("eventId", it.eventId); put("operation", it.operation)
             }
         }))
+    }
+
+    @Test
+    fun nextTasks() = SharedCases.runAll("next_tasks.json") { case, file ->
+        fun task(changes: JsonObject?) = wireJson.decodeFromJsonElement<NextTask>(JsonObject(file["task"]!!.jsonObject + changes.orEmpty()))
+        val task = task(case["task"] as? JsonObject)
+        val actual: JsonElement = when (val call = case.text("call")) {
+            "text" -> JsonPrimitive(nextTaskText(task))
+            "link" -> JsonPrimitive(nextTaskLink(case.text("server")!!, task))
+            "news" -> nextTaskNews(case.texts("listed").map { task.copy(nextId = it) }, case.texts("known")).let { news ->
+                buildJsonObject { put("tell", list(news.tell.map { it.nextId })); put("known", list(news.known)) }
+            }
+            else -> error("unknown call $call")
+        }
+        assertEquals(case["expect"], actual)
     }
 
     private fun status(state: JsonObject, file: JsonObject): JsonElement {

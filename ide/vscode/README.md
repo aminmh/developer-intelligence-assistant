@@ -21,6 +21,7 @@ The front-end project must be attached to a contract as a **consumer** (Knowledg
 - Problems-panel errors and warnings on the lines that call a changed operation, re-found after local edits.
 - The **API changes** side panel: changes → operations → calls in this workspace. The number on its icon counts new breaking and risky changes. Acknowledged ones move to the **Seen** group.
 - **AI review running:** when back-end code changes but the contract doesn't, AI checks in the background whether the API changes too. Until then the change is only listed, and marked as information on your lines, without a notification or a count. If the review finds an effect, you are notified once; if it finds none, the change disappears.
+- **Your next task:** after your merge request is merged, DIA can suggest what to do next. The notification says why, and **Open in DIA** leads to the page where you take or skip it. Needs the Planning module and a personal token. Setting: `developerAssistant.nextTasks.notify`.
 - Quick fixes: regenerate the typed client (`developerAssistant.generatedClient.*`), show details, acknowledge.
 
 - Who changed what: each change shows its author, branch, commit and time, plus a timeline in its details.

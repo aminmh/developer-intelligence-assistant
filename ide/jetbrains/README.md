@@ -6,6 +6,7 @@ Warns you in PhpStorm, WebStorm, IntelliJ IDEA and the other JetBrains IDEs (202
 - **Marks** on the lines that call the changed operation, also when you moved them and have not saved. Alt+Enter shows what changed or acknowledges it.
 - **API Changes** tool window: every change, what it breaks and the calls it affects. Double-click a call to open it.
 - **Status bar**: the number of new changes, and which project can't be reached.
+- **Your next task**: after your merge request is merged, DIA can suggest what to do next. The notification says why, and **Open in DIA** leads to the page where you take or skip it. Needs the Planning module and a personal token.
 - **Regenerate API Client…** on a change makes TypeScript models, an Angular service, React hooks or Vue composables from the new contract. You see the differences first, and nothing is written before you confirm. You are told once when the generated code falls behind the contract.
 
 For back-end developers:
@@ -26,6 +27,7 @@ The plugin finds the project by its Git remotes. If it can't, it offers to enter
 | Server address | `http://localhost:3000` |
 | Notify about | Breaking and risky changes |
 | Notify about uncommitted drafts | On |
+| Notify about my suggested next task after a merge | On |
 | Notify about branches that are not merged | Off |
 | Check a contract file when I save it | On |
 

@@ -27,6 +27,11 @@ class AlertSettings : SimplePersistentStateComponent<AlertSettings.Values>(Value
         var notifyDrafts by property(true)
         var notifyBranches by property(false)
 
+        var notifyNextTasks by property(true)
+
+        /** The suggested next tasks the user was told about, in any project window. */
+        var toldNextTasks by list<String>()
+
         /** Check the contract file of a served project when it is saved. Nothing is shared by that. */
         var checkDrafts by property(true)
 
@@ -37,6 +42,13 @@ class AlertSettings : SimplePersistentStateComponent<AlertSettings.Values>(Value
     var serverUrl: String
         get() = state.serverUrl?.trim()?.ifEmpty { null } ?: DEFAULT_SERVER
         set(value) { state.serverUrl = value.trim() }
+
+    /** Keeps what [read] returns about the next tasks the user was told about, one window at a time. */
+    fun <T> toldNextTasks(read: (List<String>) -> Pair<List<String>, T>): T = synchronized(this) {
+        val (told, answer) = read(state.toldNextTasks.toList())
+        state.toldNextTasks = told.toMutableList()
+        answer
+    }
 
     companion object {
         fun get(): AlertSettings = service()

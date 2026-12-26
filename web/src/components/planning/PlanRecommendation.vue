@@ -13,6 +13,8 @@ const operator = computed(() => canOperate(props.overview.role));
 const stale = computed(() => (found.value ? staleSentence(found.value) : ''));
 /** Rejected on this list they still show in their row. */
 const earlier = computed(() => (found.value?.rejected_rows ?? []).filter((row) => !found.value!.rows.some((other) => other.id === row.id)));
+/** A source that is off is named by ModulePartOff. */
+const notes = computed(() => (found.value ? coverageSentences(found.value.coverage.evidence.status === 'off' ? { ...found.value.coverage, evidence: { status: 'ok' } } : found.value.coverage) : []));
 const busy = ref(false);
 const error = ref('');
 /** The row being rejected or moved: both need a reason. */
@@ -62,7 +64,7 @@ const submit = (row: Row) => decide(row.id, asking.action, { reason: asking.reas
     <template v-if="found">
       <p v-if="stale" class="rt-banner" data-tone="warn"><AlertTriangle aria-hidden="true" /><span>{{ stale }}</span></p>
       <ModulePartOff module="check-ins" part="Problems DIA found" />
-      <template v-if="found.coverage.evidence.status !== 'off'"><p v-for="line in coverageSentences(found.coverage)" :key="line" class="rt-note rt-m0"><Info aria-hidden="true" /><span>{{ line }}</span></p></template>
+      <p v-for="line in notes" :key="line" class="rt-note rt-m0"><Info aria-hidden="true" /><span>{{ line }}</span></p>
       <section v-if="found.summary" class="rt-card" aria-label="Summary">
         <p class="rt-m0"><span class="rt-kind" data-kind="ai">Written by AI</span> {{ found.summary }}</p>
         <p class="rt-hint">{{ found.model }} explained this list. DIA computed the order.</p>
@@ -90,7 +92,8 @@ const submit = (row: Row) => decide(row.id, asking.action, { reason: asking.reas
             <h3 class="pl-title">{{ row.title }}</h3>
             <p class="pl-tags">
               <span class="rt-tag">{{ SOURCES[row.source] }}<template v-if="row.source !== 'request' && row.origin">: {{ row.origin }}</template></span>
-              <span v-if="row.jira_key" class="rt-tag">{{ row.jira_key }}</span>
+              <a v-if="row.jira_url" class="rt-tag" :href="row.jira_url" target="_blank" rel="noopener noreferrer">{{ row.jira_key }}</a>
+              <span v-else-if="row.jira_key" class="rt-tag">{{ row.jira_key }}</span>
               <span v-if="row.decision" class="rt-tag" :data-tone="row.decision.action === 'accept' ? 'ok' : 'warn'">{{ ACTIONS[row.decision.action] }} by {{ row.decision.actor }}</span>
               <span v-if="row.moved" class="rt-tag" data-tone="warn">Moved, was {{ row.computed_position }}</span>
               <span v-if="fitSentence(row, found.capacity_days)" class="rt-tag" :data-tone="row.fit === 'fits' ? 'ok' : undefined">{{ fitSentence(row, found.capacity_days) }}</span>

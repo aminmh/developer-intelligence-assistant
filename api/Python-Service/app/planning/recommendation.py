@@ -42,8 +42,8 @@ def _texts(value: Any, count: int = 4) -> list[str]:
 
 
 def known_names(inputs: dict[str, Any]) -> set[str]:
-    """People named in the owner column and in the capacity list; the parts of a full name count too."""
-    names = {row.get("owner") or "" for row in inputs["items"]} | {row["label"] for row in inputs["capacity"]}
+    """People named in the owner column, the capacity list and on the team list; the parts of a full name count too."""
+    names = {row.get("owner") or "" for row in inputs["items"]} | {row["label"] for row in inputs["capacity"]} | set(inputs.get("people", ()))
     parts = {part for name in names for full in re.split(r"[,;/&]", name) for part in [full.strip(), *full.split()]}
     return {part for part in parts if len(part) > 2}
 
@@ -118,6 +118,13 @@ def _ask(prompt: str, system: str, model_call: ModelCall | None) -> tuple[dict[s
         return parse_model_json(content), str(model)
     except AnalysisError as exc:
         raise ModelAnswerError("The model did not return a usable answer.") from exc
+
+
+def with_descriptions(ranking: dict[str, Any], read: Callable[[list[str]], dict[str, str]]) -> dict[str, Any]:
+    """The ranking for the prompt only: rows without a text get their Jira description, which is never stored (clause 15)."""
+    wanted = [row["jira_key"] for row in ranking["rows"][:MAX_CANDIDATES] if row["jira_url"] and not row["detail"]]
+    texts = read(wanted) if wanted else {}
+    return ranking | {"rows": [row | {"detail": row["detail"] or texts.get(row["jira_key"], "")} for row in ranking["rows"]]}
 
 
 def explain(ranking: dict[str, Any], inputs: dict[str, Any],

@@ -10,7 +10,7 @@ const ID = `prq_${'a'.repeat(32)}`;
 
 /** A stub Python API that records what reached it, and the web routes with a fixed signed-in user. */
 async function withServers(user: string | null, run: (base: string, received: any[]) => Promise<void>,
-  answer: (req: http.IncomingMessage) => { status: number; body?: unknown } = () => ({ status: 200, body: { ok: true } })) {
+  answer: (req: http.IncomingMessage) => { status: number; body?: unknown } = () => ({ status: 200, body: { ok: true } }), who: object = {}) {
   const received: any[] = [];
   const python = http.createServer((req, res) => {
     const parts: Buffer[] = [];
@@ -23,9 +23,9 @@ async function withServers(user: string | null, run: (base: string, received: an
   await new Promise((resolve) => python.once('listening', resolve));
   const app = express();
   app.use(express.json());
-  app.use((_req, res, next) => { if (user) res.locals.authUser = { sub: user }; next(); });
+  app.use((_req, res, next) => { if (user) res.locals.authUser = { sub: user, ...who }; next(); });
   registerPlanningRoutes(app, { apiUrl: `http://127.0.0.1:${(python.address() as AddressInfo).port}`, internalSecret: 'secret',
-    getUser: (res) => res.locals.authUser, projectRole: (who, project) => (project === 'shop' ? ROLES[who?.sub ?? ''] ?? null : null) });
+    getUser: (res) => res.locals.authUser, projectRole: (who, project) => (project === 'shop' ? ROLES[who?.sub ?? ''] ?? null : project === 'mine' && who?.sub === 'ada' ? 'admin' : project === 'half' ? 'operator' : null) });
   const web = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => web.once('listening', resolve));
   try { await run(`http://127.0.0.1:${(web.address() as AddressInfo).port}/api/planning/projects`, received); } finally { web.close(); python.close(); }
@@ -33,9 +33,11 @@ async function withServers(user: string | null, run: (base: string, received: an
 
 const OPERATOR: [string, string][] = [['PATCH', `/requests/${ID}`], ['DELETE', `/requests/${ID}`], ['POST', '/imports/apply'], ['POST', '/imports/preview'],
   ['DELETE', `/roadmaps/${ID}`], ['PATCH', `/items/${ID}`], ['POST', '/goals'], ['PUT', `/goals/${ID}`], ['DELETE', `/goals/${ID}`], ['POST', '/capacity'],
-  ['DELETE', `/capacity/${ID}`], ['POST', '/recommendations'], ['POST', `/recommendations/${ID}/decisions`], ['PUT', `/suggestions/${ID}`]];
-const MEMBER: [string, string][] = [['GET', ''], ['GET', '/decisions'], ['POST', '/requests']];
-const ADMIN: [string, string][] = [['PUT', '/settings']];
+  ['DELETE', `/capacity/${ID}`], ['POST', '/recommendations'], ['POST', `/recommendations/${ID}/decisions`], ['PUT', `/suggestions/${ID}`],
+  ['POST', '/jira/links'], ['DELETE', `/jira/links/${ID}`], ['POST', '/jira/sync'], ['GET', '/team'], ['PATCH', `/team/${ID}`], ['GET', '/assignments'],
+  ['POST', '/assignments'], ['GET', '/next-tasks'], ['PUT', `/next-tasks/${ID}`], ['DELETE', `/next-tasks/${ID}`], ['PUT', `/merges/${ID}/author`]];
+const MEMBER: [string, string][] = [['GET', ''], ['GET', '/decisions'], ['POST', '/requests'], ['GET', '/me'], ['POST', '/me/claim'], ['POST', `/me/tasks/${ID}/accept`], ['POST', `/me/tasks/${ID}/skip`]];
+const ADMIN: [string, string][] = [['PUT', '/settings'], ['PUT', '/jira'], ['DELETE', '/jira'], ['POST', '/jira/check'], ['POST', '/repositories'], ['DELETE', `/repositories/${ID}`]];
 
 async function statuses(base: string, project: string, routes: [string, string][]) {
   return Promise.all(routes.map(async ([method, address]) => (await fetch(`${base}/${project}${address}`, { method,
@@ -85,6 +87,15 @@ test('a file is passed on as it is, with its name and options', async () => {
   });
 });
 
+test("another project's repository is linked only by someone who administers both", async () => {
+  await withServers('ada', async (base, received) => {
+    const link = (body: object) => fetch(`${base}/shop/repositories`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((answer) => answer.status);
+    assert.deepEqual([await link({ source_project_id: 'mine' }), await link({ url: 'https://gitlab.example.com/a/b', token: 't' })], [200, 200]);
+    assert.deepEqual([await link({ source_project_id: 'half' }), await link({ source_project_id: 'other' }), await link({ source_project_id: ['mine'] })], [403, 403, 403]);
+    assert.equal(received.length, 2);
+  });
+});
+
 test('answers keep their status, say what is wrong with a field, and never forward an odd id', async () => {
   await withServers('olga', async (base, received) => {
     const bad = await fetch(`${base}/shop/requests`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
@@ -96,8 +107,26 @@ test('answers keep their status, say what is wrong with a field, and never forwa
   }, (req) => (req.method === 'DELETE' ? { status: 204 } : { status: 422, body: { detail: [{ msg: 'Value error, A Jira key looks like SHOP-123.' }] } }));
 });
 
-test('only adding a request is a write that every member may do', () => {
+test('an address reaches the API only when the provider verified it, and only for the caller\'s own page', async () => {
+  const about = async (who: object, address: string) => {
+    let headers: any;
+    await withServers('vera', async (base, received) => {
+      await fetch(`${base}/shop${address}`, { headers: { 'X-User-Verified-Email': 'ann@example.com', 'X-User-Label': 'Ann' } });
+      headers = received[0].headers;
+    }, undefined, who);
+    return [headers['x-user-verified-email'], headers['x-user-label']];
+  };
+  assert.deepEqual(await about({ email: 'vera@example.com', email_verified: true, name: 'Véra' }, '/me'), ['vera@example.com', 'V%C3%A9ra']);
+  assert.deepEqual(await about({ email: 'vera@example.com', name: 'Vera' }, '/me'), [undefined, 'Vera']);
+  assert.deepEqual(await about({ email: 'a@b.c\r\nX-User-Id: ada', email_verified: true }, '/me').then(([email]) => email), undefined);
+  assert.deepEqual(await about({ email: 'vera@example.com', email_verified: true }, ''), [undefined, undefined]);
+});
+
+test('a viewer writes a request and what concerns only themselves', () => {
   assert.equal(isMemberRequest('POST', '/planning/projects/shop/requests'), true);
+  assert.equal(isMemberRequest('POST', '/planning/projects/shop/me/claim'), true);
+  assert.equal(isMemberRequest('POST', `/planning/projects/shop/me/tasks/${ID}/accept`), true);
+  assert.equal(isMemberRequest('POST', '/planning/projects/shop/me/tasks/x/../../goals'), false);
   for (const [method, address] of [['PATCH', '/planning/projects/shop/requests'], ['POST', `/planning/projects/shop/requests/${ID}`], ['POST', '/planning/projects/shop/goals'],
     ['POST', '/x/planning/projects/shop/requests'], ['POST', '/planning/projects/a/b/requests']]) assert.equal(isMemberRequest(method, address), false, `${method} ${address}`);
 });

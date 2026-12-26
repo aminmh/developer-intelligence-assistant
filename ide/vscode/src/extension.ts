@@ -13,9 +13,11 @@ import { DraftWatcher, gitHead } from './drafts';
 import { atLeast, callSitesNote, canProposeContractPatch, canRegenerate, CLIENT_MANIFEST, clientIsBehind, describe, EventList,
   originLine, projectOf, shownSeverity, statusLines, staysInside, title, underReview, type ChangeEvent, type ClientManifest, type EventDetail,
   type Severity } from './model';
+import { nextTaskLink, nextTaskNews, nextTaskText, NEXT_TASKS_EVERY_MS } from './nextTasks';
 import { ChangesTree } from './tree';
 
 const TOKEN_KEY = 'developerAssistant.token';
+const NEXT_TASKS_KEY = 'developerAssistant.nextTasks';
 const PROJECTS_KEY = 'developerAssistant.projects';
 const GENERATED_SCHEME = 'devassistant-generated';
 const CHANGE_SCHEME = 'devassistant-change';
@@ -132,6 +134,7 @@ class Controller implements vscode.Disposable {
       return;
     }
     if (!projects) return;                                         // a newer start took over
+    this.watchNextTasks(api, signal);
     this.projects = projects;
     if (!projects.length) {
       this.setStatus('noProject', '$(question) Developer Assistant: no project', 'Choose which Developer Assistant project this workspace is.');
@@ -148,6 +151,29 @@ class Controller implements vscode.Disposable {
     if (signal.aborted) return;
     void this.drafts.refresh(this.roots);
     void this.checkGeneratedClients();
+  }
+
+  /** Tell the developer about the task DIA suggests next, now and every few minutes. */
+  private watchNextTasks(api: DeveloperAssistantApi, signal: AbortSignal): void {
+    if (!setting('nextTasks.notify', true)) return;
+    const look = async () => {
+      try {
+        const { tasks } = await api.nextTasks();
+        if (signal.aborted) return;
+        // Remembered for all windows, and before the message shows, so a second window does not repeat it.
+        const { tell, known } = nextTaskNews(tasks, this.context.globalState.get<string[]>(NEXT_TASKS_KEY, []));
+        await this.context.globalState.update(NEXT_TASKS_KEY, known);
+        for (const task of tell) {
+          const link = nextTaskLink(setting('serverUrl', 'http://localhost:3000'), task);
+          void vscode.window.showInformationMessage(`Developer Assistant: ${nextTaskText(task)}`, ...(link ? ['Open in DIA'] : [])).then((choice) => {
+            if (choice && link) void vscode.env.openExternal(vscode.Uri.parse(link));
+          });
+        }
+      } catch { /* an older server, Planning switched off, or a teammate token: API alerts go on without it */ }
+    };
+    void look();
+    const timer = setInterval(() => void look(), NEXT_TASKS_EVERY_MS);
+    signal.addEventListener('abort', () => clearInterval(timer), { once: true });
   }
 
   private tokenRejected(): void {

@@ -168,6 +168,7 @@ test('registers one webhook per source: a new GitLab hook carries the secret, ev
     assert.equal(created.body.url, HOOK_URL);
     assert.equal(created.body.push_events, true);
     assert.equal(created.body.deployment_events, true);
+    assert.equal(created.body.merge_requests_events, true);
     assert.equal(created.body.enable_ssl_verification, true);
     const stored = h.calls.find((call) => call.method === 'PUT' && call.url.endsWith('/webhook-secret'))!;
     assert.equal(stored.body.secret, created.body.token, 'the app keeps exactly the secret GitLab received');
@@ -203,7 +204,7 @@ test('registers one webhook per source: a token that cannot manage webhooks gets
   try {
     const result = await h.run(REGISTER, { params: { projectId: 'shop' } });
     assert.equal(result.statusCode, 422);
-    assert.deepEqual(result.body.manual, { webhook_url: HOOK_URL, events: ['Push events', 'Deployment events'] });
+    assert.deepEqual(result.body.manual, { webhook_url: HOOK_URL, events: ['Push events', 'Merge request events', 'Deployment events'] });
     const read = await h.run('GET /api/code-quality/projects/:projectId/git-source/handshake', { params: { projectId: 'shop' } });
     const webhook = read.body.steps.find((item: any) => item.name === 'webhook');
     assert.equal(webhook.state, 'failed');

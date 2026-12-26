@@ -7,7 +7,7 @@ import logging
 from typing import Any, Callable
 
 from planning import candidates
-from planning.recommendation import ModelAnswerError, ModelCall, explain
+from planning.recommendation import ModelAnswerError, ModelCall, explain, with_descriptions
 from planning.store import Conflict, PlanningStore, now_iso
 from runtime.remote_answer import failure_message
 
@@ -43,7 +43,7 @@ def recommend(store: PlanningStore, project_id: str, *, actor: str, model_call: 
     note = model_blocked(store, project_id)
     if note is None:
         try:
-            narrative, proposals, model = explain(ranking, candidates.local_inputs(store, project_id), model_call)
+            narrative, proposals, model = explain(with_descriptions(ranking, lambda keys: _descriptions(store, project_id, keys)), candidates.prompt_inputs(store, project_id), model_call)
         except ModelAnswerError as exc:
             note = f"{exc} The ranking is complete without its reasons."
         except Exception as exc:  # noqa: BLE001 — the model's error text may echo the prompt; keep the type only
@@ -51,6 +51,19 @@ def recommend(store: PlanningStore, project_id: str, *, actor: str, model_call: 
             note = f"{failure_message(exc)} The ranking is complete without its reasons."
     return store.save_recommendation(project_id, ranking, narrative=narrative, model=model, model_note=note,
                                      suggestions=proposals, created_by=actor)
+
+
+def _descriptions(store: PlanningStore, project_id: str, keys: list[str]) -> dict[str, str]:
+    """Issue texts for one prompt; without them the reasons are only shorter. A security level set since the sync counts."""
+    from infra.public_https import RemoteError
+    from planning.jira.connection import client_for
+
+    try:
+        rows = client_for(store, project_id).search(f"key in ({', '.join(keys)})", ("description", "security"), history=False)
+        return {row["key"]: str(row["fields"].get("description") or "")[:1_000] for row in rows if not row["fields"].get("security")}
+    except RemoteError as exc:
+        logger.info("planning_descriptions_unavailable project=%s code=%s", project_id, exc.code)
+        return {}
 
 
 def view(store: PlanningStore, project_id: str) -> dict[str, Any] | None:

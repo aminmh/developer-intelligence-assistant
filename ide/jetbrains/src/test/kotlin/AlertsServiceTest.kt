@@ -79,6 +79,19 @@ class AlertsServiceTest : BasePlatformTestCase() {
 
     private fun marks() = myFixture.doHighlighting().filter { it.description.orEmpty().contains("GET /pets") }
 
+    fun `test a suggested next task is told once, also after a restart`() {
+        server.answers["/next-tasks"] = """{"tasks":[{"project_id":"web","next_id":"nxt_1","issue_key":"SHOP-12","title":"Add <the> cart page","reason":"","merge":null}]}"""
+        connect()
+        until("the next task") { told.size == 1 }
+        assertEquals("Your next task could be SHOP-12: Add &lt;the&gt; cart page.", told[0].content)
+        assertEquals(listOf("Open in DIA"), told[0].actions.map { it.templatePresentation.text })
+        val asked = server.asked.count { "/next-tasks" in it }
+        connect()
+        until("a new start asks again") { server.asked.count { "/next-tasks" in it } > asked }
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        assertEquals(1, told.size)
+    }
+
     fun `test a change is announced once, marked, opened and acknowledged`() {
         val file = myFixture.addFileToProject("src/pets.ts", "// moved\n\nexport const load = () => fetch('/pets');\n")
         myFixture.configureFromExistingVirtualFile(file.virtualFile)

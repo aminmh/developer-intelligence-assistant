@@ -4,6 +4,8 @@ import { AlertTriangle, FileUp, Trash2 } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 import ConfirmModal from '../ConfirmModal.vue';
 import PlanImport from './PlanImport.vue';
+import PlanJira from './PlanJira.vue';
+import PlanRepositories from './PlanRepositories.vue';
 import { PRIORITIES, STATUSES, canOperate, day, messageOf, plural, type Call, type Item, type Overview, type Roadmap } from './planningView';
 
 const props = defineProps<{ overview: Overview; call: Call }>();
@@ -57,6 +59,8 @@ const saved = () => { importing.value = null; emit('reload'); };
           <template v-else><td>{{ STATUSES[item.status] }}</td><td>{{ item.due_on }}</td><td>{{ item.size }}</td><td>{{ PRIORITIES[item.priority ?? ''] }}</td><td>{{ item.goal }}</td></template>
           <td>{{ item.jira_key }}</td></tr></tbody></table></div>
     </section>
+    <PlanJira :overview="overview" :call="call" @reload="emit('reload')" />
+    <PlanRepositories :overview="overview" :call="call" @reload="emit('reload')" />
     <ConfirmModal :show="!!removing" title="Delete this roadmap?" :message="`${removing?.name} and its ${plural(removing?.items.length ?? 0, 'task')} are removed from Planning. Past decisions stay.`" :busy="busy" @confirm="remove" @cancel="removing = null" />
   </div>
 </template>

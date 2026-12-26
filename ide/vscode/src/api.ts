@@ -1,5 +1,6 @@
 /** HTTP client for the Developer Assistant `/api/ide` routes (no editor APIs). */
 import { withoutCredentials, type ChangeEvent, type ContractPatch, type DraftPreview, type EventDetail } from './model';
+import type { NextTask } from './nextTasks';
 import { SseParser } from './sse';
 
 export class ApiError extends Error {
@@ -34,6 +35,11 @@ export class DeveloperAssistantApi {
 
   me() {
     return this.request<{ user: { sub: string; name?: string }; projects: string[] | null }>('/me');
+  }
+
+  /** The next tasks suggested to the token's owner, in every project they can open. */
+  nextTasks() {
+    return this.request<{ tasks: NextTask[] }>('/next-tasks');
   }
 
   matchProjects(remote: string) {

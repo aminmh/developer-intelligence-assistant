@@ -20,4 +20,5 @@ SENTRY_SYNC = "sentry_sync"
 ASSESSMENT = "assessment"
 AI_SUGGESTION = "ai_suggestion"
 PLANNING_RECOMMENDATION = "planning_recommendation"  # .archcore/planning/planning.spec.md
+PLANNING_JIRA_SYNC = "planning_jira_sync"
 IMPROVEMENT_PLAN = "improvement_plan"  # .archcore/check-in-calendar/check-in-improvement-plan.spec.md

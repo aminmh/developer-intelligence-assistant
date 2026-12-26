@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from handoff.history import clean_co_authors, read_range
+from infra.commit_history import clean_co_authors, read_range
 from tests.test_history_secrets import GIT_ENV, _artifact, _git
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="Git is not installed here")

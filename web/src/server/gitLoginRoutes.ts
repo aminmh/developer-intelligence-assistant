@@ -64,7 +64,7 @@ export function registerGitSignIn(app: Express, deps: GitLoginDependencies) {
       ({ token, expires } = await exchangeCode(login, redirectUri(login), req.query.code, verifier, fetchFn));
       identity = await identify(login, token, fetchFn);
     } catch { return res.redirect('/?signin=failed'); }
-    const user = { sub: identity.sub, name: identity.name, ...(identity.email ? { email: identity.email } : {}) };
+    const user = { sub: identity.sub, name: identity.name, ...(identity.email ? { email: identity.email, email_verified: true } : {}) };
     try {
       const sources = (await gitSources()).filter((source) => authTrustsGitSource(source))
         .flatMap((source) => { const path = pathOn(login, source.repository); return path ? [{ ...source, path }] : []; });

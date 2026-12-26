@@ -1196,6 +1196,16 @@
       "source": "planning/planning.spec.md",
       "target": "planning/planning-is-two-modules-and-ranks-in-code.adr.md",
       "type": "depends_on"
+    },
+    {
+      "source": "planning/developer-measures.spec.md",
+      "target": "planning/developers-can-be-measured-for-project-admins-only.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "planning/implement-planning.plan.md",
+      "target": "planning/developer-measures.spec.md",
+      "type": "implements"
     }
   ]
 }

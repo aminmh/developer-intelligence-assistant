@@ -7,10 +7,11 @@ import { registerGitLabWebhook, GITLAB_WEBHOOK_PATH, type GitTarget } from '../s
 
 const SECRET = 's'.repeat(32);
 
-async function harness(branch = 'release.5.6.0', syncOk = true, sourceSecret = '', envSecret = SECRET) {
+async function harness(branch = 'release.5.6.0', syncOk = true, sourceSecret = '', envSecret = SECRET, off: string[] = []) {
   const synced: Array<{ target: GitTarget; pushedBy?: string }> = [];
   const lookups: string[] = [];
   const deploys: unknown[] = [];
+  const merges: unknown[] = [];
   const verified: unknown[] = [];
   const api = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://api');
@@ -28,6 +29,13 @@ async function harness(branch = 'release.5.6.0', syncOk = true, sourceSecret = '
         res.end(JSON.stringify({ recorded: true })); });
       return;
     }
+    if (url.pathname === '/planning/merges/events') {
+      assert.equal(req.headers['x-internal-secret'], 'internal');
+      let raw = '';
+      req.on('data', (chunk) => { raw += chunk; });
+      req.on('end', () => { merges.push(JSON.parse(raw)); res.writeHead(202, { 'Content-Type': 'application/json' }); res.end('{}'); });
+      return;
+    }
     lookups.push(url.searchParams.get('repository') || '');
     assert.equal(req.headers['x-internal-secret'], 'internal');
     if (url.searchParams.get('repository') !== 'https://gitlab.example.test/skiplanner/skiplanner-api') {
@@ -41,6 +49,7 @@ async function harness(branch = 'release.5.6.0', syncOk = true, sourceSecret = '
   await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', resolve));
   const app = express();
   app.use(express.json());
+  app.locals.modules = { off: async (name: string) => (off.includes(name) ? { name } : null) };
   registerGitLabWebhook(app, {
     apiUrl: `http://127.0.0.1:${(api.address() as any).port}`, internalSecret: 'internal', secret: () => envSecret,
     syncGitTarget: async (target, pushedBy) => { synced.push({ target, pushedBy }); return syncOk; },
@@ -52,7 +61,7 @@ async function harness(branch = 'release.5.6.0', syncOk = true, sourceSecret = '
     method: 'POST', body: JSON.stringify(body),
     headers: { 'Content-Type': 'application/json', 'X-Gitlab-Token': SECRET, 'X-Gitlab-Event': 'Push Hook', ...headers },
   });
-  return { synced, lookups, deploys, verified, send, close: () => { server.close(); api.close(); } };
+  return { synced, lookups, deploys, merges, verified, send, close: () => { server.close(); api.close(); } };
 }
 
 const PUSH = { ref: 'refs/heads/release.5.6.0', after: 'a'.repeat(40), user_name: 'Sara',
@@ -123,6 +132,28 @@ test('a successful GitLab deployment records the release baseline; other deploym
     assert.equal(h.deploys.length, 1);
     assert.deepEqual(h.synced, [], 'a deployment never syncs the branch');
   } finally { h.close(); }
+});
+
+test('a verified merge is passed on by repository and number only', async () => {
+  const event = (action: string, iid: unknown = 7) => ({ object_kind: 'merge_request', object_attributes: { action, iid, title: 'SHOP-1 forged', state: 'merged' },
+    user: { username: 'mallory' }, project: PUSH.project });
+  const HOOK = { 'X-Gitlab-Event': 'Merge Request Hook' };
+  const h = await harness();
+  try {
+    assert.deepEqual(await (await h.send(event('merge'), HOOK)).json(), { accepted: true });
+    assert.deepEqual(h.merges, [{ repository: 'gitlab.example.test/skiplanner/skiplanner-api', iid: 7 }]);
+    for (const body of [event('open'), event('update'), event('merge', '7'), event('merge', 0), { project: PUSH.project }]) {
+      assert.deepEqual(await (await h.send(body, HOOK)).json(), { accepted: true, ignored: true });
+    }
+    assert.equal((await h.send(event('merge'), { ...HOOK, 'X-Gitlab-Token': 'x'.repeat(32) })).status, 401);
+    assert.equal(h.merges.length, 1);
+    assert.deepEqual(h.synced, []);
+  } finally { h.close(); }
+  const off = await harness('release.5.6.0', true, '', SECRET, ['planning']);
+  try {
+    assert.deepEqual(await (await off.send(event('merge'), HOOK)).json(), { accepted: true, ignored: true });
+    assert.deepEqual(off.merges, []);
+  } finally { off.close(); }
 });
 
 const SOURCE_SECRET = 'q'.repeat(43);

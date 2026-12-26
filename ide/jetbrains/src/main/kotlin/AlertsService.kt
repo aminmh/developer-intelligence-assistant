@@ -1,5 +1,6 @@
 package io.github.aminmh.developerassistant
 
+import com.intellij.ide.BrowserUtil
 import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.ide.trustedProjects.TrustedProjectsListener
 import com.intellij.notification.Notification
@@ -35,6 +36,9 @@ import io.github.aminmh.developerassistant.core.StatusLine
 import io.github.aminmh.developerassistant.core.callSitesNote
 import io.github.aminmh.developerassistant.core.describe
 import io.github.aminmh.developerassistant.core.escape
+import io.github.aminmh.developerassistant.core.nextTaskLink
+import io.github.aminmh.developerassistant.core.nextTaskNews
+import io.github.aminmh.developerassistant.core.nextTaskText
 import io.github.aminmh.developerassistant.core.marksOf
 import io.github.aminmh.developerassistant.core.readGit
 import io.github.aminmh.developerassistant.core.retryUntilReachable
@@ -146,7 +150,11 @@ class AlertsService(private val project: Project, private val scope: CoroutineSc
             val api = DeveloperAssistantApi(AlertSettings.get().serverUrl, token, client, log::warn)
             val roots = retryUntilReachable(onUnreachable = { show(Phase.UNREACHABLE, reason(it)) }) { findProjects(api) }
             val session = Session(api, roots).also { session = it }
-            if (roots.isEmpty()) show(Phase.NO_PROJECT) else coroutineScope {
+            if (roots.isEmpty()) {
+                show(Phase.NO_PROJECT)
+                watchNextTasks(api)                                  // they do not depend on the checkout
+            } else coroutineScope {
+                launch { watchNextTasks(api) }
                 launch { for (request in refreshes) refresh(session) }
                 launch { readContracts(session) }
                 val delivery = Delivery(api, this@AlertsService, roots.keys.toList()).also { session.delivery = it }
@@ -162,6 +170,24 @@ class AlertsService(private val project: Project, private val scope: CoroutineSc
             delay(RESTART_AFTER_MS)
             restart()
         } finally { client.shutdownNow() }
+    }
+
+    /** Tells the user about the task DIA suggests next, now and every few minutes. The user takes or skips it in the browser. */
+    private suspend fun watchNextTasks(api: DeveloperAssistantApi) {
+        while (true) {
+            if (AlertSettings.get().state.notifyNextTasks) try {
+                val listed = api.nextTasks()
+                val news = AlertSettings.get().toldNextTasks { known -> nextTaskNews(listed, known).let { it.known to it.tell } }
+                for (task in news) {
+                    val link = nextTaskLink(AlertSettings.get().serverUrl, task)
+                    tell(nextTaskText(task), NotificationType.INFORMATION,
+                        *listOfNotNull(link?.let { NotificationAction.createSimpleExpiring("Open in DIA") { BrowserUtil.browse(it) } }).toTypedArray())
+                }
+            } catch (error: CancellationException) { throw error } catch (error: Exception) {
+                log.debug("No next tasks: ${error.message}")         // an older server, Planning switched off, or a teammate token
+            }
+            delay(NEXT_TASKS_EVERY_MS)
+        }
     }
 
     /** Which contract files are served from here, and whether generated client code fell behind. Alerts work without either. */
@@ -341,6 +367,7 @@ class AlertsService(private val project: Project, private val scope: CoroutineSc
 
     companion object {
         private const val RESTART_AFTER_MS = 60_000L
+        private const val NEXT_TASKS_EVERY_MS = 5 * 60_000L
 
         /** After a change that concerns every project: the server address or the token. */
         fun restartAll() = ProjectManager.getInstance().openProjects.forEach { it.serviceIfCreated<AlertsService>()?.restart() }

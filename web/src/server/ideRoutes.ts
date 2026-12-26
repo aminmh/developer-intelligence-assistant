@@ -20,6 +20,7 @@
  * - The test tools (test targets, test changes, verification) read for any reader of the project; uploading a
  *   test report needs a personal token of a project operator
  *   (.archcore/agent-test-checks/coding-agents-reach-dia-through-an-mcp-adapter-over-the-ide-api.adr.md).
+ * - A personal token lists the next tasks that Planning suggests to its owner (.archcore/planning/planning.spec.md clause 29).
  * - A project CI token reads only the release gate and project matching, and records the deployed commit
  *   (.archcore/release/projects-have-ci-tokens-that-never-accept.adr.md). It never accepts findings.
  * - `/api/ide-tokens` lets a signed-in user create, list, and revoke their own tokens.
@@ -164,6 +165,16 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     res.json({ user: { sub: user.sub, name: user.name, email: user.email },
       projects: user.projects ? user.projects.filter((projectId) => deps.canAccessProject(user, projectId)) : null });
   });
+
+  // The next task suggested to the token's owner after a merge, in every project they can open. Accepting happens in the
+  // browser: editor tokens stay read-only (planning spec, clause 29).
+  app.get('/api/ide/next-tasks', needs('planning'), guard('Next tasks are unavailable.', async (_req, res) => {
+    const user = userOf(res);
+    if (user.issued_by) return res.status(403).json({ detail: 'Next tasks need a personal IDE token.' });
+    const { response, data } = await python('/planning/next-tasks/mine', { headers: { 'X-User-Id': user.sub } });
+    if (!response.ok) return res.status(502).json({ detail: 'Next tasks are unavailable.' });
+    return res.json({ tasks: (data.tasks || []).filter((task: any) => deps.canAccessProject(user, task.project_id)) });
+  }));
 
   // Which projects a workspace's git remote belongs to, among those the user can read.
   app.get('/api/ide/projects/match', guard('Project matching is unavailable.', async (req, res) => {

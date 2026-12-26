@@ -32,6 +32,7 @@ def sqlite_files() -> dict[str, Path]:
         "knowledge_cache": root / "knowledge_cache.sqlite",
         "handoffs": root / "handoffs.sqlite",
         "planning": root / "planning.sqlite",
+        "measures": root / "measures.sqlite",
         "data_checks": root / "data_checks.sqlite",
         "settings": settings_db,
         "bug_reports": settings_db.with_name("bug-reports.db"),

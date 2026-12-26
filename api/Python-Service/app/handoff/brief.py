@@ -47,7 +47,7 @@ def _impact(project_id: str, head_id: str, base_id: str) -> dict[str, Any]:
 
 
 def _history(project_id: str, head: dict[str, Any]) -> bytes | None:
-    from handoff.history import load_for_revision
+    from infra.commit_history import load_for_revision
 
     return load_for_revision(project_id, head)
 
@@ -247,7 +247,7 @@ def _impact_section(store: HandoffStore, project_id: str, member: str, baseline:
 
 def _commit_section(project_id: str, baseline: dict[str, Any], head: dict[str, Any] | None,
                     sources: BriefSources) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    from handoff.history import read_range
+    from infra.commit_history import read_range
 
     if not head or not head.get("commit_sha"):
         return [], {"status": "unavailable", "reasons": ["no_history"]}  # F3: uploads carry no history

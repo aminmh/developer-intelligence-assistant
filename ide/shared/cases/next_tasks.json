@@ -1,0 +1,23 @@
+{
+  "about": "What a client tells the developer about the tasks that `GET /api/ide/next-tasks` lists. `known` holds the `next_id`s it told them about before, in any window.",
+  "task": {
+    "project_id": "shop",
+    "next_id": "nxt_1",
+    "issue_key": "SHOP-12",
+    "title": "Add the cart page",
+    "reason": "It is number 1 on the roadmap.",
+    "merge": "Cart API",
+    "created_at": "2026-12-26T10:00:00Z"
+  },
+  "cases": [
+    { "name": "a task is told with the merge it follows", "call": "text", "expect": "“Cart API” was merged. Your next task could be SHOP-12: Add the cart page. It is number 1 on the roadmap." },
+    { "name": "a task without a merge or a reason", "call": "text", "task": { "merge": null, "reason": "" }, "expect": "Your next task could be SHOP-12: Add the cart page." },
+    { "name": "line breaks in a title do not break the message", "call": "text", "task": { "merge": null, "reason": "", "title": "Add\n the   cart page" }, "expect": "Your next task could be SHOP-12: Add the cart page." },
+    { "name": "the link opens My work of that project", "call": "link", "server": "https://dia.example.com/", "expect": "https://dia.example.com/?tab=planning&panel=mine&project=shop" },
+    { "name": "a project ID is escaped in the link", "call": "link", "server": "http://localhost:3000", "task": { "project_id": "a&b c" }, "expect": "http://localhost:3000/?tab=planning&panel=mine&project=a%26b%20c" },
+    { "name": "only a web address is opened", "call": "link", "server": "file:///etc", "expect": null },
+    { "name": "a new task is told, a known one is not", "call": "news", "listed": ["nxt_1", "nxt_2"], "known": ["nxt_1"], "expect": { "tell": ["nxt_2"], "known": ["nxt_1", "nxt_2"] } },
+    { "name": "a task that is gone is forgotten", "call": "news", "listed": ["nxt_2"], "known": ["nxt_1", "nxt_2"], "expect": { "tell": [], "known": ["nxt_2"] } },
+    { "name": "nothing listed", "call": "news", "listed": [], "known": ["nxt_1"], "expect": { "tell": [], "known": [] } }
+  ]
+}

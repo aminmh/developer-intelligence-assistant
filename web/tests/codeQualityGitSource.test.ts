@@ -419,7 +419,7 @@ test('the webhook secret route returns a new secret once, with the address to en
     assert.equal(response.statusCode, 200);
     assert.equal(response.body.secret, 'z'.repeat(43));
     assert.equal(response.body.webhook_url, 'https://dia.example.com/api/git/gitlab/webhook');
-    assert.deepEqual(response.body.events, ['Push events', 'Deployment events']);
+    assert.deepEqual(response.body.events, ['Push events', 'Merge request events', 'Deployment events']);
     assert.equal(headers['Cache-Control'], 'no-store');
     assert.deepEqual(calls, ['POST http://python-api/telemetry/git/projects/pizza/webhook-secret',
       'GET http://python-api/telemetry/git/webhook-address']);
