@@ -20,6 +20,10 @@ import type { SavedSchemaDraft } from '../types';
 import RuleLinksPanel from './code-quality/RuleLinksPanel.vue';
 import type { SchemaSelection } from '../utils/drawioBridge';
 import { diffSchemas, relationshipKeys, tableChangeKey, type SchemaChanges, type TableChange } from '../utils/schemaChanges';
+import { useModules } from '../composables/useModules';
+import ModulePartOff from './ModulePartOff.vue';
+
+const modules = useModules();
 
 const draftPanel = ref<InstanceType<typeof SchemaDraftPanel> | null>(null);
 const draftStatus = ref<DraftStatus>({ hasDraft: false, dirty: false, editorActive: false, busy: false, revision: 0 });
@@ -79,6 +83,7 @@ const busyTableCounts = computed(() => Object.fromEntries((runtimeData.value?.te
 
 const loadRuntime = async () => {
   runtimeError.value = '';
+  if (!modules.on('runtime')) return;
   try {
     if (!runtimeProjects.value.length) {
       const response = await makeRequest('/api/runtime/projects');
@@ -346,7 +351,7 @@ watch(runtimeScope, () => { void loadRuntime(); });
 let stopRuntimeUpdates: (() => void) | undefined;
 onMounted(async () => {
   await Promise.all([loadAnalyses(), loadRuntime()]);
-  stopRuntimeUpdates = subscribeRuntimeUpdates(() => { void loadRuntime(); });
+  if (modules.on('runtime')) stopRuntimeUpdates = subscribeRuntimeUpdates(() => { void loadRuntime(); });
 });
 onUnmounted(() => stopRuntimeUpdates?.());
 
@@ -414,7 +419,7 @@ const tableRuntimeMax = computed(() => Math.max(1, ...tableRuntime.value.map((ro
       </div>
       <!-- Toolbar -->
       <div class="sc-bar">
-        <OpenDrawioButton label="Blank Draw.io" hint="Opens an empty Draw.io that is not connected to any draft. To edit a draft, open it below and choose Open in Draw.io." />
+        <OpenDrawioButton v-if="modules.on('schema')" label="Blank Draw.io" hint="Opens an empty Draw.io that is not connected to any draft. To edit a draft, open it below and choose Open in Draw.io." />
         <div class="sc-seg" role="group" aria-label="Schema source">
           <button v-for="option in sourceOptions" :key="option.id" type="button" :aria-pressed="sourceType === option.id" @click="sourceType = option.id">
             <component :is="option.icon" aria-hidden="true" />{{ option.label }}
@@ -432,7 +437,7 @@ const tableRuntimeMax = computed(() => Math.max(1, ...tableRuntime.value.map((ro
           </label>
           <button v-if="selectedAnalysis" type="button" class="sc-btn sc-btn-icon" data-variant="danger" :disabled="deletingAnalysis" title="Remove selected analyzed project" aria-label="Remove selected analyzed project" @click="requestDeleteAnalysis"><Trash2 aria-hidden="true" /></button>
         </template>
-        <label class="sc-pick">
+        <label v-if="modules.on('runtime')" class="sc-pick">
           <Activity aria-hidden="true" />
           <span class="sr-only">Runtime project for table usage</span>
           <select v-model="runtimeScope">
@@ -443,6 +448,8 @@ const tableRuntimeMax = computed(() => Math.max(1, ...tableRuntime.value.map((ro
         </label>
         <button type="button" class="sc-btn sc-btn-icon sc-push" title="Refresh analyses" aria-label="Refresh analyses" @click="loadAnalyses"><RefreshCw :class="{ 'sc-spin': loadingAnalyses }" aria-hidden="true" /></button>
       </div>
+
+      <ModulePartOff module="runtime" part="How often tables are used" />
 
       <!-- Import -->
       <section v-if="sourceType !== 'saved'" class="sc-card" aria-labelledby="sc-import-title">
@@ -459,11 +466,13 @@ const tableRuntimeMax = computed(() => Math.max(1, ...tableRuntime.value.map((ro
               <button type="button" class="sc-btn" @click="loadSample"><Sparkles aria-hidden="true" />Sample</button>
               <button type="button" class="sc-btn" @click="clearImport"><Eraser aria-hidden="true" />Clear</button>
             </div>
-            <p class="sc-hint">Imports stay in this session until you create a draft. Unsupported or ambiguous references appear as warnings.</p>
+            <p class="sc-hint">{{ modules.on('schema') ? 'Imports stay in this session until you create a draft.' : 'Imports stay in this session.' }} Unsupported or ambiguous references appear as warnings.</p>
           </div>
         </div>
       </section>
 
+      <ModulePartOff module="schema" part="Drafts and editing in Draw.io" />
+      <template v-if="modules.on('schema')">
       <RuntimeSchemaLoader :project-id="scope.projectId.value" :accept-draft="acceptRuntimeDraft" :can-load="canLoadRuntimeDraft" />
 
       <SchemaDraftPanel ref="draftPanel" :schema="schema" :schema-is-draft="schemaFromDraft" :source-type="sourceType" :analysis-id="selectedAnalysisId" :runtime-counts="busyTableCounts" :selection="selectedEntity" @select-entity="selectEditorEntity" @editor-schema="onEditorSchema" @draft-schema="onDraftSchema" @status="draftStatus = $event" />
@@ -474,8 +483,10 @@ const tableRuntimeMax = computed(() => Math.max(1, ...tableRuntime.value.map((ro
         <button v-if="!draftStatus.editorActive" type="button" class="sc-btn sc-btn-sm sc-push" data-variant="primary" :disabled="draftStatus.busy" title="Opens this draft in Draw.io in a new tab. Close any older Draw.io tab first: it does not update by itself." @click="draftPanel?.openEditor()"><ExternalLink aria-hidden="true" />Open in Draw.io</button>
         <button type="button" class="sc-btn sc-btn-sm" :class="{ 'sc-push': draftStatus.editorActive }" :data-variant="draftStatus.dirty ? 'primary' : undefined" :disabled="!draftStatus.dirty || draftStatus.busy" @click="draftPanel?.saveDraft()"><Save aria-hidden="true" />Save draft</button>
       </div>
+      </template>
 
-      <DataChecksPanel :project-id="scope.projectId.value" :schema="schema" :selected-table="selectedTable" />
+      <ModulePartOff module="data-checks" part="Data checks" />
+      <DataChecksPanel v-if="modules.on('data-checks')" :project-id="scope.projectId.value" :schema="schema" :selected-table="selectedTable" />
 
       <div v-if="runtimeError" class="sc-banner" data-tone="warn"><AlertTriangle aria-hidden="true" /><span>{{ runtimeError }}</span></div>
       <div v-if="loading" class="sc-card sc-loading" role="status"><RefreshCw class="sc-spin" aria-hidden="true" />Loading schema…</div>
@@ -499,7 +510,7 @@ const tableRuntimeMax = computed(() => Math.max(1, ...tableRuntime.value.map((ro
               <button type="button" class="sc-btn sc-btn-sm" @click="exportJson"><Download aria-hidden="true" />JSON</button>
             </div>
           </div>
-          <p class="sc-hint">{{ schemaFromDraft ? 'This list shows the saved draft.' : 'This list shows the original source.' }} Edit the draft in Draw.io: your edits can be shown here with Show new changes, and the draft is saved only when you choose Save draft.</p>
+          <p class="sc-hint">{{ schemaFromDraft ? 'This list shows the saved draft.' : 'This list shows the original source.' }}<template v-if="modules.on('schema')"> Edit the draft in Draw.io: your edits can be shown here with Show new changes, and the draft is saved only when you choose Save draft.</template></p>
           <div v-if="shownChanges" class="sc-changes-bar" role="status">
             <GitCompare aria-hidden="true" /><span><b>Changes from Draw.io</b> · {{ changeSummary }}</span>
             <button type="button" class="sc-btn sc-btn-sm sc-push" @click="hideChanges"><EyeOff aria-hidden="true" />Hide changes</button>

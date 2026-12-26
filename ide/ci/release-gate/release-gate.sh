@@ -26,7 +26,7 @@
 # Commit status: posted when GITHUB_TOKEN (GitHub Actions) or DIA_GITLAB_TOKEN (GitLab, api scope) is set.
 # A status that cannot be posted is reported and never fails the step.
 #
-# Exit codes: 0 pass, 1 block or incomplete, 2 conditional, 3 project not matched, 4 bad settings.
+# Exit codes: 0 pass, 1 block or incomplete, 2 conditional, 3 project not matched, 4 bad settings, 22 no usable answer.
 set -euo pipefail
 
 fail() { echo "release gate: $2" >&2; exit "$1"; }
@@ -48,8 +48,21 @@ echo "$environment" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$' \
   || fail 4 "invalid environment name '${environment}'."
 
 get() { curl -fsS --retry 2 -H "Authorization: Bearer $DIA_TOKEN" "$base$1"; }
-send() { curl -fsS --retry 2 -X "$1" -H "Authorization: Bearer $DIA_TOKEN" -H 'Content-Type: application/json' \
-  --data "$3" "$base$2"; }
+
+# call METHOD PATH [JSON]: puts the answer in $answer. $module_off gets the reason when the Release gate module is
+# switched off (.archcore/modules/optional-modules.spec.md clauses 5 and 28); any other refusal ends the step.
+call() {
+  local body code
+  body="$(mktemp)"
+  code="$(curl -sS --retry 2 -o "$body" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $DIA_TOKEN" \
+    -H 'Content-Type: application/json' ${3:+--data "$3"} "$base$2")" || { rm -f "$body"; fail 22 "$base could not be reached."; }
+  answer="$(cat "$body")"; rm -f "$body"
+  module_off=""
+  if [ "$code" = 404 ]; then
+    module_off="$(jq -r 'select(.code == "module_disabled") | .detail // "The module Release gate is switched off."' <<<"$answer" 2>/dev/null || true)"
+  fi
+  [ -n "$module_off" ] || [ "$code" -lt 400 ] || fail 22 "Developer Assistant answered HTTP $code to $1 ${2%%\?*}."
+}
 
 project="${DIA_PROJECT:-}"
 if [ -z "$project" ]; then
@@ -106,8 +119,13 @@ if [ "${DIA_MODE:-gate}" = upload-reports ]; then
 fi
 
 if [ "${DIA_MODE:-gate}" = record-baseline ]; then
-  send PUT "/api/ide/projects/$(uri "$project")/release-baselines/$environment" \
-    "$(jq -cn --arg c "$candidate" '{commit_sha: $c}')" >/dev/null
+  call PUT "/api/ide/projects/$(uri "$project")/release-baselines/$environment" \
+    "$(jq -cn --arg c "$candidate" '{commit_sha: $c}')"
+  if [ -n "$module_off" ]; then   # the deploy already happened, so the job stays green
+    [ "${GITHUB_ACTIONS:-}" != true ] || printf '::warning::'
+    echo "release gate: nothing was recorded for $environment. $module_off"
+    exit 0
+  fi
   echo "Recorded ${candidate:0:12} as the commit running in $environment for $project."
   exit 0
 fi
@@ -117,7 +135,9 @@ upload_reports
 path="/api/ide/projects/$(uri "$project")/release-gate?candidate=$candidate&environment=$environment"
 deadline=$(( $(date +%s) + ${DIA_WAIT_SECONDS:-1800} ))
 while :; do
-  gate="$(get "$path")"
+  call GET "$path"
+  gate="$answer"
+  [ -z "$module_off" ] || gate="$(jq -cn --arg m "$module_off" '{outcome: "incomplete", reason: "module_disabled", message: $m}')"
   outcome="$(jq -r .outcome <<<"$gate")"
   reason="$(jq -r .reason <<<"$gate")"
   if [ "$outcome" = incomplete ] && [ "$reason" = check_running ] && [ "$(date +%s)" -lt "$deadline" ]; then

@@ -5,6 +5,9 @@ import RegressionBoundaries from './RegressionBoundaries.vue';
 import RowsPager from './RowsPager.vue';
 import VerdictFilter from './VerdictFilter.vue';
 import { useRegressionRows } from './useRegressionRows';
+import { useModules } from '../../composables/useModules';
+
+const modules = useModules();
 
 type NoteExcerpt = { provider: string; version_or_ref: string; path_or_url: string; line: number | null; section: string; text: string; versioned: boolean };
 type PackageChange = { name: string; from: string | null; to: string | null; change: string; dev: boolean;
@@ -59,7 +62,7 @@ const draftUpgradeChecks = (pkg: PackageChange) => {
           <span class="font-mono">{{ pkg.name }}</span>
           <span class="text-slate-400">{{ pkg.from ?? '—' }} → {{ pkg.to ?? '—' }}</span>
           <span :class="pkg.change === 'major' || pkg.change === 'downgrade' ? 'text-amber-200' : 'text-slate-500'">{{ pkg.change }}{{ pkg.dev ? ', dev' : '' }}</span>
-          <button v-if="majorUpgrade(pkg)" type="button" class="ml-auto rounded border border-slate-700 px-2 py-0.5 text-slate-200 hover:bg-slate-800" @click="draftUpgradeChecks(pkg)">Draft upgrade checks with the agent</button>
+          <button v-if="majorUpgrade(pkg) && modules.on('chat')" type="button" class="ml-auto rounded border border-slate-700 px-2 py-0.5 text-slate-200 hover:bg-slate-800" @click="draftUpgradeChecks(pkg)">Draft upgrade checks with the agent</button>
         </div>
         <details v-if="pkg.notes?.excerpts.length" class="mt-1 pl-3">
           <summary class="cursor-pointer text-slate-300">Upgrade notes ({{ pkg.notes.versions_found.join(', ') || pkg.notes.coverage }})</summary>

@@ -3,6 +3,10 @@ import { computed, ref, watch } from 'vue';
 import { AlertTriangle, Check, ExternalLink, LoaderCircle, Scale, X } from 'lucide-vue-next';
 import { toast } from '../../composables/useToasts';
 import { outlineHref, ruleKnowledgePath, ruleRequest, symbolLabel, syncedAgo, type RuleLink, type RuleLinkState } from './ruleKnowledge';
+import { useModules } from '../../composables/useModules';
+import ModulePartOff from '../../components/ModulePartOff.vue';
+
+const modules = useModules();
 
 // Shows the business rules linked to the code a developer is looking at (methods, routes or tables).
 const props = withDefaults(defineProps<{ projectId: string; symbolIds?: string[]; file?: string; revisionId?: string; compact?: boolean }>(),
@@ -29,7 +33,7 @@ const grouped = computed(() => {
 
 const load = async () => {
   const current = ++sequence;
-  if (!props.projectId || (!ids.value.length && !props.file)) { links.value = []; return; }
+  if (!props.projectId || (!ids.value.length && !props.file) || !modules.on('business-rules')) { links.value = []; return; }
   loading.value = true; error.value = '';
   try {
     const query = props.file ? `file=${encodeURIComponent(props.file)}`
@@ -62,7 +66,8 @@ defineExpose({ reload: load });
 <template>
   <section class="rounded-lg border border-slate-800 bg-slate-950/40" :class="compact ? 'p-2.5' : 'p-3'" aria-label="Business rules for this code">
     <h4 class="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400"><Scale :size="13" />Business rules</h4>
-    <p v-if="loading && !links.length" class="mt-2 flex items-center gap-1.5 text-xs text-slate-500"><LoaderCircle :size="12" class="motion-safe:animate-spin" />Looking up rules…</p>
+    <ModulePartOff v-if="!modules.on('business-rules')" module="business-rules" part="Rules linked to this code" />
+    <p v-else-if="loading && !links.length" class="mt-2 flex items-center gap-1.5 text-xs text-slate-500"><LoaderCircle :size="12" class="motion-safe:animate-spin" />Looking up rules…</p>
     <p v-else-if="error" role="alert" class="mt-2 text-xs text-rose-200">{{ error }}</p>
     <p v-else-if="!grouped.length" class="mt-2 text-xs text-slate-500">No business rule is linked to this code. Link rules from Knowledge Base → Business rules.</p>
     <ul v-else class="mt-2 space-y-2">

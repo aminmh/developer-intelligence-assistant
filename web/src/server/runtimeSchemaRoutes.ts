@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
+import { moduleRoutes } from './modules';
 
 type User = { sub: string } | null;
 type Dependencies = {
@@ -27,7 +28,8 @@ function validSource(value: unknown): value is Source {
     && row.state === 'running';
 }
 
-export function registerRuntimeSchemaRoutes(app: Express, dependencies: Dependencies) {
+export function registerRuntimeSchemaRoutes(server: Express, dependencies: Dependencies) {
+  const app = moduleRoutes(server, 'schema');
   function authorize(req: Request, res: Response, write: boolean): User {
     const user = dependencies.getUser(res);
     if (!user?.sub) { res.status(401).json({ detail: 'Sign in to load Runtime database schemas.' }); return null; }

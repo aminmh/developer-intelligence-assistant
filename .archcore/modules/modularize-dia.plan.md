@@ -255,7 +255,69 @@ T40 and T41 move routes with no change to behavior. T42 to T45 add the selection
 
 ### Phase 5: The web app and the CI step follow the selection
 
-Covers: optional-modules#4-5, optional-modules#7-9, optional-modules#18, optional-modules#F5; expand when Phase 4 is proven.
+Measured on `4c8fffcc`: every API path belongs to exactly one module, and the web server has 377 routes. Nearly every web route calls the API paths of one module, so a route can name its module where it is registered. No list of web addresses is kept next to the manifest.
+
+1. [x] T46 Answer `module_disabled` for every web route of a module that is off
+
+   - files: @web/src/server/modules.ts (new: reads and briefly keeps `GET /modules`, serves `GET /api/modules`, and wraps the routes of one module) @web/server.ts (chat, runtime and schema routes) @web/src/server/ideRoutes.ts @web/src/server/checkinIngress.ts @web/src/server/checkinRoutes.ts @web/src/server/sentryRoutes.ts @web/src/server/githubCheckins.ts @web/src/server/contractRoutes.ts @web/src/server/frontendRoutes.ts @web/src/server/handoffRoutes.ts @web/src/server/regressionRoutes.ts @web/src/server/releaseGateRoutes.ts @web/src/server/releaseStatusPublisher.ts @web/src/server/codeQualityRoutes.ts (holds core, `code-quality` and `business-rules` routes) @web/src/server/dataCheckRoutes.ts @web/src/server/schemaDraftRoutes.ts @web/src/server/runtimeSchemaRoutes.ts @web/tests/modules.test.ts (new)
+   - also: `/code-tools/impact` and `/code-tools/read` move from `chat` to the core, paths unchanged, because change impact belongs to the core; the revision resolver they share with `chat` moves along (@api/Python-Service/app/index/revision_source.py): @api/Python-Service/app/config/modules.yml @api/Python-Service/app/rag/module.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_module_boundaries.py
+   - rule: the check runs after sign-in or the token check, so nobody signed out learns which modules run
+   - rule: the test keeps the list of core addresses; a new route that is neither on it nor names a module fails
+   - rule: timed jobs skip their round while their module is off; today Handoff would log a false warning every 10 minutes
+   - covers: optional-modules#4, optional-modules#32, optional-modules#F7
+   - done when: `npx tsx --test --test-name-pattern="disabled module answers module_disabled for browser, IDE and CI" tests/modules.test.ts` in @web/ passes
+   - proof: `npx tsx --test --test-name-pattern="disabled module answers module_disabled for browser, IDE and CI" tests/modules.test.ts` @ c031354e
+
+2. [x] T47 Report a switched-off gate as `incomplete` in the CI step instead of a curl error
+
+   - files: @ide/ci/release-gate/release-gate.sh @ide/ci/release-gate/test_release_gate_step.py @ide/ci/release-gate/README.md
+   - gate: prints the module's name, sets `outcome=incomplete` and `reason=module_disabled`, posts the commit status and exits 1
+   - baseline: prints a warning that nothing was recorded, and exits 0; every other error still fails the job
+   - note: a pipeline that pins an older version of the step keeps the curl error (exit 22); the README says so
+   - order: after T46, whose answer it reads
+   - covers: optional-modules#5, optional-modules#28
+   - done when: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py -k test_module_that_is_off` passes
+   - proof: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py -k test_module_that_is_off` @ d6e6f61b
+
+3. [x] T48 Build the sidebar, tabs and Settings sections from `GET /api/modules`
+
+   - files: @web/src/utils/modules.ts (new: which views show, the first view, and the reason for one that is off) @web/src/composables/useModules.ts (new) @web/src/components/ModuleOff.vue (new) @web/src/App.vue @web/src/components/CodeQualityView.vue @web/src/components/KnowledgeBaseView.vue @web/src/components/RAGConfig.vue @web/tests/modulesNav.test.ts (new) @api/Python-Service/app/config/modules.yml (`chat` gains the view `config/prompt`, which it lacks today)
+   - rule: a view of two modules, such as Database schema, stays while one of them runs
+   - rule: a link to a view that is off opens a page with the module's name, the reason, and that whoever runs this install turns it on with `DIA_MODULES`
+   - rule: a degraded module keeps its views, with its reason shown; if the list cannot be read, every view shows (optional-modules#F7)
+   - order: after T46, which serves the list
+   - covers: optional-modules#7-8, optional-modules#29, optional-modules#F5
+   - done when: `npx tsx --test --test-name-pattern="navigation follows the modules of the API" tests/modulesNav.test.ts` in @web/ passes
+   - proof: `npx tsx --test --test-name-pattern="navigation follows the modules of the API" tests/modulesNav.test.ts` @ c7d181ac
+
+4. [x] T49 Show parts of a switched-off module as off, and hide buttons leading into it
+
+   - files: @web/src/utils/modules.ts @web/src/App.vue (loading saved chats, and Hand off in the members panel) @web/src/components/CodeQualityView.vue, @web/src/components/regression/RegressionCheck.vue, @web/src/components/regression/RegressionDependencies.vue, @web/src/components/regression/TestsView.vue and @web/src/components/regression/TestPriorities.vue (Ask the agent, Open tests, test changes) @web/src/components/release/ReleaseGate.vue (saving a drafted rule needs `code-quality`) @web/src/components/checkins/SonarQubePanel.vue (`code-quality`) @web/src/components/UiMapView.vue and @web/src/components/LiveSetup.vue (`runtime`) @web/src/components/DatabaseSchemaView.vue (`data-checks`, `runtime`, `schema`) @web/src/components/KnowledgeBaseView.vue (contracts badge) @web/src/components/code-quality/performance/RunResult.vue (link to Runtime) @web/src/components/ModulePartOff.vue (new: the note shown in place of such a part) @web/tests/modulesNav.test.ts
+   - also, found while building: @web/src/components/code-quality/RuleLinksPanel.vue and @web/src/components/RuntimeView.vue (`business-rules`), and @web/src/components/config/ExternalModelCard.vue (route feedback of `chat`)
+   - rule: an enabled page makes no call to a module that is off
+   - order: after T48
+   - covers: optional-modules#30-31
+   - done when: `npx tsx --test --test-name-pattern="parts of a module that is off say so" tests/modulesNav.test.ts` in @web/ passes
+   - proof: `npx tsx --test --test-name-pattern="parts of a module that is off say so" tests/modulesNav.test.ts` @ 2bb39b0c
+
+5. [x] T50 Offer accepting findings and recording baselines only to operators
+
+   - files: @web/src/App.vue @web/src/components/CodeQualityView.vue @web/src/components/release/ReleaseGate.vue @web/src/utils/releaseGate.ts @web/tests/modulesNav.test.ts
+   - why: today the page shows both to everyone, and the server refuses them only after the click
+   - rule: the server's own check stays as it is
+   - covers: optional-modules#18
+   - done when: `npx tsx --test --test-name-pattern="only operators are offered gate actions" tests/modulesNav.test.ts` in @web/ passes
+   - proof: `npx tsx --test --test-name-pattern="only operators are offered gate actions" tests/modulesNav.test.ts` @ 6f76609a
+
+6. [x] T51 List every module under Settings, and offer `DIA_MODULES` in Compose and the docs
+
+   - files: @web/src/components/config/ModulesCard.vue (new) @web/src/components/RAGConfig.vue @web/src/utils/modules.ts @web/tests/modulesNav.test.ts @api/Python-Service/app/config/modules.yml (gains `purpose`, one sentence per module) @api/Python-Service/app/modules/http.py @api/Python-Service/app/tests/test_modules_registry.py @api/docker-compose.yml (`DIA_MODULES: ${DIA_MODULES:-}`) @api/.env.example @docs/installation.md @docs/architecture.md @README.md
+   - shows: audience, purpose, status, reason and missing settings of each module, read-only, for every signed-in user
+   - docs: switching a module off starts no fewer containers yet, and its data is kept
+   - order: last, because it makes the setting known to users
+   - covers: optional-modules#9
+   - done when: `npx tsx --test --test-name-pattern="Modules lists every module with its status and reason" tests/modulesNav.test.ts` in @web/ passes
+   - proof: `npx tsx --test --test-name-pattern="Modules lists every module with its status and reason" tests/modulesNav.test.ts` @ 87272b30
 
 ### Phase 6: Deferred: planner, installer and My commits
 
@@ -332,6 +394,8 @@ Hazards for whoever moves the code:
 - Phase 4: every API method and path is the same as before with `DIA_MODULES` unset.
 - Phase 4: with `DIA_MODULES=release-gate`, the API serves no chat route, indexing and the Knowledge base's calls work, and the gate can still reach `pass`.
 - Phase 5: with `DIA_MODULES=release-gate`, a chat request answers `module_disabled` and the CI gate step returns an outcome.
+- Phase 5: with `DIA_MODULES=team`, the app opens the Knowledge base, and no page shows a raw "Not Found" or a call that failed because a module is off.
+- Phase 5: with `DIA_MODULES=developer`, the CI gate step reports `incomplete` with the module's name, and recording a deployed commit passes with a warning.
 - With `DIA_MODULES` unset, routes, views and agent tools match today's install.
 - The existing API test suite passes after each task, with no change to paths, response shapes or stored data.
 
@@ -353,6 +417,8 @@ Hazards for whoever moves the code:
 - `amend` — @.archcore/modules/optional-modules.spec.md: bundles follow the audience, and the audience hides no page (clause 7).
 - `amend` — @.archcore/modules/one-codebase-optional-modules-over-shared-core.adr.md: `uses` by exact file, and the two alternatives turned down.
 - `amend` — Specs whose Surface names a file T31 to T38 move, such as @.archcore/regression/regression-check.spec.md and @.archcore/release/release-readiness-gate.spec.md: the new paths, in the task that moves the file.
+- `amend` — @.archcore/modules/optional-modules.spec.md: clauses 28 to 32 and F7 say what the web app, the web server and the CI step do with a module that is off (T46 to T49).
+- `amend` — @.archcore/release/release-readiness-gate.spec.md: the CI step's answer while the gate is off, and gate actions shown only to operators (T47 and T50).
 - `preserve` — Paths, response shapes, stored data, and worker and gate behavior during Phases 1 to 3.
 
 ## Clarifications
@@ -365,4 +431,5 @@ Hazards for whoever moves the code:
 - 2026-12-25: the user chose how a module declares that it reads another one only when it is there: a `uses` list of exact files. Turned down: listing whole modules, and no direct links at all. Phase 3 was then expanded into T31 to T39.
 - 2026-12-26: Phase 3 was merged into `release.1.10.0`, and Phase 4 was expanded into T40 to T45. It was split, because all of it would be more than six tasks: Phase 4 now ends with the API, Phase 5 takes the web app and the CI step, and the deferred work became Phase 6.
 - 2026-12-26: the user chose bundles by audience, `runtime` excepted, and that nobody loses a page because of their role.
+- 2026-12-26: Phase 4 was merged into `release.1.10.0`, and Phase 5 was expanded into T46 to T51. Each web route names its module in code; turned down: a list of web addresses in the manifest, which would have to follow 377 routes. The user chose that recording a deployed commit passes with a warning while the gate is off.
 - 2026-12-25: tasks T1 to T8 and T10 to T19 of the earlier version were removed unproven; their identifiers are not reused. T9 is the same import check, moved first.

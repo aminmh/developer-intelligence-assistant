@@ -21,16 +21,19 @@ import LiveAuthModal, { type LiveAuthRequest } from './code-quality/LiveAuthModa
 import LiveChecksReport from './code-quality/LiveChecksReport.vue';
 import BusinessRuleReviews from './code-quality/BusinessRuleReviews.vue';
 import { useUrlTab } from '../composables/useUrlTab';
+import { useModules } from '../composables/useModules';
+import { QUALITY_PANELS } from '../utils/modules';
+import ModuleOff from './ModuleOff.vue';
 import { useProjectScope } from '../composables/useProjectScope';
 import type { UploadedFile } from '../types';
-import { openLegacyGateLink } from '../utils/releaseGate';
+import { mayOperate, openLegacyGateLink } from '../utils/releaseGate';
 import { captureHtml, documentHtml, downloadHtml } from '../utils/exportRenderedHtml';
 import { commitSubject } from '../utils/chatRevisions';
 import { assessmentRevisions, isWorkingTreeRevision, revisionKey, type ProjectRevision } from '../code-quality/projectRevisions';
 import { liveDifferences, producerDifferences, withoutRunLocation, type ProducerRow } from '../code-quality/reportEquivalence';
 import { confirmationLabel, confirmationTone, type Confirmation, type LiveReport } from '../code-quality/liveReport';
 
-const props = defineProps<{ files: UploadedFile[] }>();
+const props = defineProps<{ files: UploadedFile[]; roles: { project_id: string; role: string }[] }>();
 const emit = defineEmits<{ openKnowledgeBase: []; revisionRemoved: []; askAgent: [prompt: string] }>();
 
 const categories = [
@@ -92,13 +95,18 @@ type HistoryRow = Pick<Report, 'report_id' | 'project_id' | 'revision_id' | 'com
 
 const registeredRevisions = ref<ProjectRevision[]>([]);
 const projects = computed(() => assessmentRevisions(props.files, registeredRevisions.value));
-type QualityTab = 'assessment' | 'compare' | 'regression' | 'tests' | 'release-gate' | 'performance' | 'rules';
+type QualityTab = typeof QUALITY_PANELS[number];
+const modules = useModules();
 type ReportSection = 'diagnostics' | 'plan' | 'findings' | 'live';
 // The sections of one report, as tabs under the scores; kept in the URL (?section=) so a reload or a shared link opens the same one.
 const reportSection = useUrlTab<ReportSection>({ values: ['diagnostics', 'plan', 'findings', 'live'], fallback: 'findings', queryKey: 'section' });
 // Gate links posted before the release gate had its own tab named `panel=regression`; open them on the gate tab.
 openLegacyGateLink();
-const activeTab = useUrlTab<QualityTab>({ values: ['assessment', 'compare', 'regression', 'tests', 'release-gate', 'performance', 'rules'], fallback: 'assessment' });
+const activeTab = useUrlTab<QualityTab>({ values: QUALITY_PANELS, fallback: () => modules.first(QUALITY_PANELS, 'code-quality') });
+const visibleTabs = computed(() => qualityTabs.filter((tab) => modules.shown(`code-quality/${tab.id}`)));
+// This page also holds the regression check, the tests and the release gate, which run without the assessment.
+const assessmentOn = computed(() => modules.on('code-quality'));
+const panelOff = computed(() => modules.stopped(`code-quality/${activeTab.value}`).length > 0);
 // The check a link on the Regression check tab opens on the Tests tab; opening Tests any other way shows the newest one.
 const testsCheckId = ref('');
 const openTests = (checkId: string) => { testsCheckId.value = checkId; activeTab.value = 'tests'; };
@@ -375,13 +383,13 @@ const loadProjectsAndPreferences = async () => {
   error.value = '';
   try {
     const [projectResponse, preferenceResponse] = await Promise.all([
-      makeRequest('/api/code-quality/projects'), makeRequest('/api/code-quality/preferences'),
+      makeRequest('/api/code-quality/projects'), assessmentOn.value ? makeRequest('/api/code-quality/preferences') : null,
     ]);
     if (!projectResponse.ok) throw new Error(await readError(projectResponse, 'Indexed projects are unavailable.'));
     registeredRevisions.value = (await projectResponse.json()).projects || [];
-    if (!preferenceResponse.ok) throw new Error(await readError(preferenceResponse, 'Assessment preferences are unavailable.'));
-    const preference = await preferenceResponse.json();
-    if (preference.weights) { weights.value = preference.weights; savedWeights.value = { ...preference.weights }; }
+    if (preferenceResponse && !preferenceResponse.ok) throw new Error(await readError(preferenceResponse, 'Assessment preferences are unavailable.'));
+    const preference = await preferenceResponse?.json();
+    if (preference?.weights) { weights.value = preference.weights; savedWeights.value = { ...preference.weights }; }
     applyScope(false);
   } catch (cause: any) {
     recoveryAction.value = 'projects';
@@ -395,7 +403,7 @@ const loadProjectExclusions = async (projectId = selectedProject.value?.project_
   const requestId = ++exclusionsRequest;
   exclusionMessage.value = '';
   exclusionSettingsUnavailable.value = false;
-  if (!projectId) {
+  if (!projectId || !assessmentOn.value) {
     exclusionPatterns.value = [];
     savedExclusionPatterns.value = [];
     loadingExclusions.value = false;
@@ -427,7 +435,7 @@ const loadSourceDirectories = async () => {
   const project = selectedProject.value;
   const requestId = ++sourceDirectoriesRequest;
   sourceDirectoryError.value = '';
-  if (!project?.revision_id || project.state !== 'ready') {
+  if (!project?.revision_id || project.state !== 'ready' || !assessmentOn.value) {
     sourceDirectories.value = [];
     sourceWrapper.value = '';
     loadingSourceDirectories.value = false;
@@ -587,7 +595,7 @@ const fpError = ref('');
 const fpPath = (suffix = '') => `/api/code-quality/projects/${encodeURIComponent(selectedProject.value?.project_id || '')}/false-positives${suffix}`;
 const loadFalsePositives = async () => {
   falsePositiveMarks.value = [];
-  if (!selectedProject.value) return;
+  if (!selectedProject.value || !assessmentOn.value) return;
   try {
     const response = await makeRequest(fpPath());
     if (response.ok) falsePositiveMarks.value = (await response.json()).marks || [];
@@ -634,7 +642,7 @@ const loadHistory = async (options: { preserveReport?: boolean; preferredReportI
     leftCompareId.value = '';
     rightCompareId.value = '';
   }
-  if (!project) return;
+  if (!project || !assessmentOn.value) return;
   loadingHistory.value = true;
   error.value = '';
   try {
@@ -849,7 +857,7 @@ const resumeAssessment = async () => {
   assessmentFollow += 1;
   assessing.value = false;
   const project = selectedProject.value;
-  if (!project?.revision_id) return;
+  if (!project?.revision_id || !assessmentOn.value) return;
   try {
     const response = await makeRequest(assessmentRunPath(project.project_id, project.revision_id));
     if (!response.ok) return;
@@ -887,6 +895,7 @@ const checkIndex = async () => {
   const requestId = ++indexCheckRequest;
   const project = selectedProject.value;
   indexReadiness.value = null;
+  if (!assessmentOn.value) return false;
   checkingIndex.value = true;
   try {
     if (!project?.revision_id) {
@@ -1125,7 +1134,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
           </select>
           <ChevronsUpDown aria-hidden="true" />
         </label>
-        <span class="cq-state" :data-tone="indexState === 'ready' ? 'ok' : indexState === 'blocked' ? 'warn' : undefined" role="status">
+        <span v-if="assessmentOn" class="cq-state" :data-tone="indexState === 'ready' ? 'ok' : indexState === 'blocked' ? 'warn' : undefined" role="status">
           <LoaderCircle v-if="indexState === 'checking' || indexState === 'loading'" class="cq-spin" aria-hidden="true" />
           <CircleCheck v-else-if="indexState === 'ready'" aria-hidden="true" />
           <TriangleAlert v-else aria-hidden="true" />
@@ -1139,7 +1148,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
           <button v-if="currentReport" type="button" class="cq-btn cq-btn-sm" title="Save this report as an HTML file that looks like the screen" @click="exportReportHtml">
             <Download aria-hidden="true" />Export HTML
           </button>
-          <button type="button" class="cq-btn cq-btn-lg" data-variant="primary" :disabled="!canAssess" @click="startAssessment">
+          <button v-if="assessmentOn" type="button" class="cq-btn cq-btn-lg" data-variant="primary" :disabled="!canAssess" @click="startAssessment">
             <LoaderCircle v-if="assessing" class="cq-spin" aria-hidden="true" /><Play v-else aria-hidden="true" />
             {{ assessing ? 'Assessing revision…' : weightsChanged ? 'Save weights and assess' : 'Assess this revision' }}
           </button>
@@ -1148,7 +1157,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
 
         <nav class="cq-tabs" role="tablist" aria-label="Code Quality sections">
           <button
-            v-for="tab in qualityTabs"
+            v-for="tab in visibleTabs"
             :id="tab.domId"
             :key="tab.id"
             type="button"
@@ -1168,6 +1177,8 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
         <button v-if="selectedProject" type="button" class="cq-btn" @click="loadProjectsAndPreferences().then(checkIndex)"><RefreshCw aria-hidden="true" />Check again</button>
       </div>
 
+      <ModuleOff :view="`code-quality/${activeTab}`" />
+      <template v-if="!panelOff">
       <!-- ================= Assessment ================= -->
       <div v-if="activeTab === 'assessment'" id="quality-assessment-panel" role="tabpanel" aria-labelledby="quality-assessment-tab" class="cq-layout">
         <div class="cq-main">
@@ -1531,7 +1542,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                       <p v-if="aiFixFor(row.evidenceId)!.tests.length" class="cq-hint">Test: {{ aiFixFor(row.evidenceId)!.tests.join(' · ') }}</p>
                       <p class="cq-hint">AI advice from {{ aiModelOf('fix', row.evidenceId) }}. It is not applied; review it before using it.</p>
                       <div class="cq-fp-actions">
-                        <button type="button" class="cq-btn cq-btn-sm" @click="askAgentToApplyAiFix(row.finding, aiFixFor(row.evidenceId)!)">Ask the agent to apply</button>
+                        <button v-if="modules.on('chat')" type="button" class="cq-btn cq-btn-sm" @click="askAgentToApplyAiFix(row.finding, aiFixFor(row.evidenceId)!)">Ask the agent to apply</button>
                         <button type="button" class="cq-btn cq-btn-sm" @click="startAi('fix', row.evidenceId)"><RefreshCw aria-hidden="true" />Regenerate</button>
                       </div>
                     </details>
@@ -1539,7 +1550,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                   <details v-if="row.finding?.fix_diff" class="cq-finding-more">
                     <summary>Suggested fix from {{ ruleLabel(row.finding.rule) }}</summary>
                     <pre class="cq-fix-diff">{{ row.finding.fix_diff }}</pre>
-                    <button type="button" class="cq-btn cq-btn-sm" @click="askAgentToApplyFix(row.finding)">Ask the agent to apply</button>
+                    <button v-if="modules.on('chat')" type="button" class="cq-btn cq-btn-sm" @click="askAgentToApplyFix(row.finding)">Ask the agent to apply</button>
                   </details>
                   <ol v-if="row.evidence?.trace?.nodes?.length" class="cq-trace">
                     <li v-for="(node, index) in row.evidence.trace.nodes" :key="`${node.file}:${node.start_line}:${node.symbol}`">
@@ -1664,7 +1675,8 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                    :revisions="projects.filter((item) => item.project_id === selectedProject?.project_id)" :preferred-check-id="testsCheckId" />
       </div>
       <div v-else-if="activeTab === 'release-gate'" id="quality-release-gate-panel" role="tabpanel" aria-labelledby="quality-release-gate-tab" class="cq-legacy">
-        <ReleaseGate :project-id="selectedProject?.project_id || ''" :candidate-commit="selectedProject?.commit_sha || ''" />
+        <ReleaseGate :project-id="selectedProject?.project_id || ''" :candidate-commit="selectedProject?.commit_sha || ''"
+                     :can-operate="mayOperate(roles, selectedProject?.project_id || '')" />
       </div>
       <div v-else-if="activeTab === 'performance'" id="quality-performance-panel" role="tabpanel" aria-labelledby="quality-performance-tab" class="cq-legacy">
         <PerformanceSetup :project-id="selectedProject?.project_id || ''" :revision-id="selectedProject?.revision_id || ''" />
@@ -1672,6 +1684,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
       <div v-else-if="activeTab === 'rules'" id="quality-rules-panel" role="tabpanel" aria-labelledby="quality-rules-tab" class="cq-legacy">
         <RuleManager :project-id="selectedProject?.project_id || ''" :revision-id="selectedProject?.revision_id || ''" />
       </div>
+      </template>
     </div>
     <LiveAuthModal v-if="liveAuth" :key="liveAuth.runId" :request="liveAuth.request"
       :url="`${assessmentRunPath(liveAuth.projectId, liveAuth.revisionId)}/${encodeURIComponent(liveAuth.runId)}/authenticate`"

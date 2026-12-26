@@ -1,5 +1,6 @@
 import type { Express, Request, Response } from 'express';
 import { buildCalendar, type FeedCheckIn } from './ics';
+import { refusedAsOff } from './modules';
 
 /**
  * Check-in endpoints that work without a browser session
@@ -38,6 +39,7 @@ export function registerCheckinIngress(app: Express, dependencies: CheckinIngres
     if (!dependencies.canOperateProject(token.issuer, token.project_id)) {
       return res.status(403).json({ detail: 'The person who created this event token can no longer manage the project.' });
     }
+    if (await refusedAsOff(req, res, 'check-ins')) return;
     const events = req.body?.events;
     const complete = req.body?.complete_types ?? [];
     if (!Array.isArray(events) || events.length > MAX_EVENTS || !events.every((event) => event && typeof event === 'object')) {
@@ -62,6 +64,7 @@ export function registerCheckinIngress(app: Express, dependencies: CheckinIngres
     const match = FEED_FILE.exec(req.params.file || '');
     const user = match && dependencies.userForFeedToken ? dependencies.userForFeedToken(match[1]) : null;
     if (!user) return res.status(404).json({ detail: 'Calendar feed not found.' });
+    if (await refusedAsOff(req, res, 'check-ins')) return;
     try {
       const upstream = await internal(`/checkins?${new URLSearchParams({ owner_sub: user.sub, limit: '1000' })}`, user.sub);
       if (!upstream.ok) return res.status(503).json({ detail: 'Check-ins are unavailable; try again later.' });

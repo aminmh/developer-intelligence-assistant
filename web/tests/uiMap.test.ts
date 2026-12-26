@@ -32,7 +32,7 @@ test('the application picker names a workspace and its applications', () => {
 
 test('ui map route checks access and validates its query', async () => {
   let handler: (req: any, res: any) => Promise<any> = async () => undefined;
-  const app = { get: (_path: string, fn: typeof handler) => { handler = fn; } };
+  const app = { get: (_path: string, ...chain: Array<typeof handler>) => { handler = chain.at(-1)!; } };
   registerFrontendRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 'secret',
     getUser: () => ({ sub: 'alice' }), canAccessProject: (_user, projectId) => projectId === 'web' });
   const response = () => ({ statusCode: 200, body: undefined as any,
@@ -62,7 +62,7 @@ test('check findings group by file and the checks route validates access', async
   assert.deepEqual(findingsByFile(checks, 'accessibility', 'A.VUE').map((group) => group.file), ['a.vue']);
 
   const handlers = new Map<string, (req: any, res: any) => Promise<any>>();
-  registerFrontendRoutes({ get: (path: string, fn: any) => handlers.set(path, fn) } as any, { apiUrl: 'http://python-api', internalSecret: 'secret',
+  registerFrontendRoutes({ get: (path: string, ...chain: any[]) => handlers.set(path, chain.at(-1)) } as any, { apiUrl: 'http://python-api', internalSecret: 'secret',
     getUser: () => ({ sub: 'alice' }), canAccessProject: (_user, projectId) => projectId === 'web' });
   const run = async (projectId: string, query: Record<string, string> = {}) => {
     const res = { statusCode: 200, body: undefined as any, status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } };
@@ -105,7 +105,7 @@ test('profiling helpers describe interaction phases and comparison verdicts', as
 
 test('the screen comparison route checks access and both revisions', async () => {
   const handlers = new Map<string, (req: any, res: any) => Promise<any>>();
-  registerFrontendRoutes({ get: (path: string, fn: any) => handlers.set(path, fn) } as any, { apiUrl: 'http://python-api', internalSecret: 'secret',
+  registerFrontendRoutes({ get: (path: string, ...chain: any[]) => handlers.set(path, chain.at(-1)) } as any, { apiUrl: 'http://python-api', internalSecret: 'secret',
     getUser: () => ({ sub: 'alice' }), canAccessProject: (_user, projectId) => projectId === 'web' });
   const run = async (projectId: string, query: Record<string, string> = {}) => {
     const res = { statusCode: 200, body: undefined as any, status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } };

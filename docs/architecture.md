@@ -55,10 +55,15 @@ app/
   and timed work, and runs only when the module is on. `keep_data` registers the data to remove or keep with a
   revision and the recovery of interrupted runs, and runs also when the module is off. A module that cannot be
   loaded is logged and the others start; an unknown name in the selection stops the API.
-  `GET /modules` (`modules/http.py`) gives each module's status with a reason, its pages (`views`) and the
-  `settings` it lacks. A module adds its own checks in `start`, with `host.check_health` and `host.check_setting`.
+  `GET /modules` (`modules/http.py`) gives each module's `purpose`, its status with a reason, its pages (`views`) and
+  the `settings` it lacks. A module adds its own checks in `start`, with `host.check_health` and `host.check_setting`.
   `tests/test_module_boundaries.py` fails on any other import across a boundary, on a `uses` file imported at the
   top of a file, and on an entry no import needs.
+- **The web app follows that list.** `web/src/server/modules.ts` reads it for the web server: each route names its module
+  with `needs('<module>')` where it is registered, and answers `module_disabled` (404) while that module is off. A route
+  without a module belongs to the core and must be on the list in `web/tests/modules.test.ts`. In the browser,
+  `useModules()` builds the sidebar, tabs and Settings sections from `GET /api/modules`. A page that shows something of
+  another module asks `modules.on('<module>')` before it calls it, and puts `ModulePartOff.vue` in its place.
 - **No main-app module imports framework/language internals.** Framework
   resolution is reached through the canonical-profile contract
   (`project_knowledge.py` renderer) and generic adapters (`lsp`, `agent` registry,

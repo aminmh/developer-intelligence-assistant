@@ -1,6 +1,7 @@
 import type { Express, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { createCredentialHelper } from './codeQualityRoutes';
+import { moduleRoutes, moduleRunning } from './modules';
 
 /**
  * Sentry as a runtime evidence source: per-project connection, sync and imported issues.
@@ -28,7 +29,8 @@ export type SentryRouteDependencies = {
 const SCHEDULE_USER = { sub: 'system:sentry-sync' };
 const RUN_STATUSES = new Set(['queued', 'running', 'succeeded', 'failed', 'cancelled']);
 
-export function registerSentryRoutes(app: Express, dependencies: SentryRouteDependencies) {
+export function registerSentryRoutes(server: Express, dependencies: SentryRouteDependencies) {
+  const app = moduleRoutes(server, 'check-ins');
   const { helperAuthorization } = createCredentialHelper(dependencies);
   const forward = (path: string, user: AuthUser, init: RequestInit = {}) => fetch(`${dependencies.apiUrl}${path}`, {
     ...init,
@@ -195,8 +197,8 @@ export function registerSentryRoutes(app: Express, dependencies: SentryRouteDepe
     } catch { return res.status(502).json({ detail: 'The source is unavailable.' }); }
   });
 
-  // Background runs of a project (.archcore/runs/analysis-run-store.spec.md clause 13).
-  app.get('/api/runtime/projects/:projectId/runs', async (req, res) => {
+  // Background runs of a project belong to the core, whichever modules run (.archcore/runs/analysis-run-store.spec.md clause 13).
+  server.get('/api/runtime/projects/:projectId/runs', async (req, res) => {
     try {
       const user = reader(res, req.params.projectId); if (!user) return;
       const params = new URLSearchParams({ project_id: req.params.projectId });
@@ -211,6 +213,7 @@ export function registerSentryRoutes(app: Express, dependencies: SentryRouteDepe
   // Every 10 minutes, sync each connected project. A stopped helper, a missing token or a sync
   // that is still running only skips that project for this round.
   const runScheduledSync = async () => {
+    if (!await moduleRunning(server, 'check-ins')) return;
     try {
       const listed = await forward('/telemetry/sentry/connections', SCHEDULE_USER);
       if (!listed.ok) return;

@@ -14,8 +14,12 @@ import {
   inferredBy, needsGitSource, outcomeView, replacementReady, shouldPoll, withSuggestion,
   type BoundaryRule, type BoundarySuggestion, type BranchList, type DraftedRule, type Gate, type GateFinding,
 } from '../../utils/releaseGate';
+import { useModules } from '../../composables/useModules';
+import ModulePartOff from '../../components/ModulePartOff.vue';
 
-const props = defineProps<{ projectId: string; candidateCommit: string }>();
+const modules = useModules();
+
+const props = defineProps<{ projectId: string; candidateCommit: string; canOperate: boolean }>();
 
 const environment = ref('production');
 const candidate = ref(props.candidateCommit);
@@ -368,7 +372,7 @@ async function recordBaseline() {
               <p v-if="finding.acceptance" class="mt-1.5 text-emerald-300">
                 Accepted by {{ finding.acceptance.user }} until {{ new Date(finding.acceptance.expires_at).toLocaleDateString() }}: {{ finding.acceptance.reason }}
               </p>
-              <template v-else-if="finding.effect === 'needs_acceptance'">
+              <template v-else-if="finding.effect === 'needs_acceptance' && canOperate">
                 <button v-if="!draftFor(finding).open" type="button" class="mt-2 min-h-9 rounded-lg border border-slate-700 px-3 text-xs"
                         @click="draftFor(finding).open = true">Accept…</button>
                 <form v-else class="mt-2 grid gap-2 sm:grid-cols-[1fr_6rem_auto] sm:items-end" @submit.prevent="accept(finding)">
@@ -401,6 +405,7 @@ async function recordBaseline() {
               <pre class="mt-1 max-h-64 overflow-auto whitespace-pre rounded bg-slate-950/70 p-2 font-mono text-[11px] text-slate-300">{{ rule.yaml }}</pre>
             </details>
             <p v-if="saved[`rule:${rule.pack_id}`]" class="mt-2 text-emerald-300">Saved as a project rule pack.</p>
+            <ModulePartOff v-else-if="!modules.on('code-quality')" module="code-quality" part="Saving this as a rule pack" />
             <button v-else type="button" class="mt-2 min-h-9 rounded-lg border border-slate-700 px-3 disabled:opacity-50"
                     :disabled="busy || !projectId" @click="saveDraftedRule(rule)">Save as project rule pack</button>
           </li>
@@ -425,7 +430,7 @@ async function recordBaseline() {
       </template>
     </template>
 
-    <details class="mt-6 rounded-lg border border-slate-800 p-3 text-xs">
+    <details v-if="canOperate" class="mt-6 rounded-lg border border-slate-800 p-3 text-xs">
       <summary class="cursor-pointer text-sm font-semibold text-slate-200">Record the commit running in {{ environment || 'an environment' }}</summary>
       <p class="mt-2 text-slate-500">
         Operators record which commit runs in an environment when the runtime monitor cannot tell, or reports more than one.

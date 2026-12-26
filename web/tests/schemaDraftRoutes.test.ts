@@ -5,7 +5,7 @@ import { registerSchemaDraftRoutes } from '../src/server/schemaDraftRoutes';
 test('schema draft proxy enforces administrator and origin before forwarding', async () => {
   const routes = new Map<string, (...args: any[]) => Promise<any>>();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map((method) => [method,
-    (path: string, handler: (...args: any[]) => Promise<any>) => routes.set(`${method.toUpperCase()} ${path}`, handler)]));
+    (path: string, ...chain: Array<(...args: any[]) => Promise<any>>) => routes.set(`${method.toUpperCase()} ${path}`, chain.at(-1)!)]));
   let admin = false;
   registerSchemaDraftRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 's'.repeat(40),
     webOrigin: 'http://localhost:3000', getUser: () => ({ sub: 'alice' }), isGlobalAdmin: () => admin });
@@ -35,7 +35,7 @@ test('schema draft proxy enforces administrator and origin before forwarding', a
 test('migration proxy forwards JSON and streams only safely named attachments', async () => {
   const routes = new Map<string, (...args: any[]) => Promise<any>>();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map((method) => [method,
-    (path: string, handler: (...args: any[]) => Promise<any>) => routes.set(`${method.toUpperCase()} ${path}`, handler)]));
+    (path: string, ...chain: Array<(...args: any[]) => Promise<any>>) => routes.set(`${method.toUpperCase()} ${path}`, chain.at(-1)!)]));
   registerSchemaDraftRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 'secret', webOrigin: 'https://app', getUser: () => ({ sub: 'alice' }), isGlobalAdmin: () => true });
   const response = () => ({ statusCode: 200, body: undefined as any, headers: {} as Record<string, string>,
     status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; },
@@ -66,7 +66,7 @@ test('migration proxy forwards JSON and streams only safely named attachments', 
 test('migration preview forwards its saved revision and enforces the request limit', async () => {
   const routes = new Map<string, (...args: any[]) => Promise<any>>();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map((method) => [method,
-    (path: string, handler: (...args: any[]) => Promise<any>) => routes.set(`${method.toUpperCase()} ${path}`, handler)]));
+    (path: string, ...chain: Array<(...args: any[]) => Promise<any>>) => routes.set(`${method.toUpperCase()} ${path}`, chain.at(-1)!)]));
   registerSchemaDraftRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 'secret', webOrigin: 'https://app', getUser: () => ({ sub: 'alice' }), isGlobalAdmin: () => true });
   const response = () => ({ statusCode: 200, body: undefined as any, status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } });
   const payload = { framework: 'symfony', database: 'postgresql', revision: 3, migration_timestamp: '2026_11_02_120000' };
@@ -95,7 +95,7 @@ test('migration preview forwards its saved revision and enforces the request lim
 test('inspection proxy forwards consent only after administrator and origin checks', async () => {
   const routes = new Map<string, (...args: any[]) => Promise<any>>();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map(method => [method,
-    (path: string, handler: (...args: any[]) => Promise<any>) => routes.set(`${method.toUpperCase()} ${path}`, handler)]));
+    (path: string, ...chain: Array<(...args: any[]) => Promise<any>>) => routes.set(`${method.toUpperCase()} ${path}`, chain.at(-1)!)]));
   registerSchemaDraftRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 'secret', webOrigin: 'https://app', getUser: () => ({ sub: 'alice' }), isGlobalAdmin: () => true });
   const response = () => ({ statusCode: 200, body: undefined as any, status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } });
   const original = globalThis.fetch; let calls = 0;
@@ -118,7 +118,7 @@ test('inspection proxy forwards consent only after administrator and origin chec
 test('draft deletion forwards DELETE only for administrators from the application origin', async () => {
   const routes = new Map<string, (...args: any[]) => Promise<any>>();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map((method) => [method,
-    (path: string, handler: (...args: any[]) => Promise<any>) => routes.set(`${method.toUpperCase()} ${path}`, handler)]));
+    (path: string, ...chain: Array<(...args: any[]) => Promise<any>>) => routes.set(`${method.toUpperCase()} ${path}`, chain.at(-1)!)]));
   let admin = false;
   registerSchemaDraftRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 's'.repeat(40),
     webOrigin: 'http://localhost:3000', getUser: () => ({ sub: 'alice' }), isGlobalAdmin: () => admin });
@@ -148,7 +148,7 @@ test('draft deletion forwards DELETE only for administrators from the applicatio
 test('copying a draft forwards the working schema and layout only for administrators from the application origin', async () => {
   const routes = new Map<string, (...args: any[]) => Promise<any>>();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map((method) => [method,
-    (path: string, handler: (...args: any[]) => Promise<any>) => routes.set(`${method.toUpperCase()} ${path}`, handler)]));
+    (path: string, ...chain: Array<(...args: any[]) => Promise<any>>) => routes.set(`${method.toUpperCase()} ${path}`, chain.at(-1)!)]));
   let admin = false;
   registerSchemaDraftRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 's'.repeat(40),
     webOrigin: 'http://localhost:3000', getUser: () => ({ sub: 'alice' }), isGlobalAdmin: () => admin });

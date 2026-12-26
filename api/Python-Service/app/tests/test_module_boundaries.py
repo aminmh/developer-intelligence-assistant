@@ -260,6 +260,7 @@ def test_routes_of_core_pages_belong_to_the_core():
         ("POST", f"{project}/external-analyzers/worker/check"), ("POST", f"{project}/external-analyzers/worker/fingerprint"),
         ("POST", f"{project}/tool-reports"),
         ("GET", "/telemetry/runtime/projects"),
+        ("POST", "/code-tools/read"), ("POST", "/code-tools/impact"),   # cited lines and change impact
     ]
     assert {route: owners.get(route) for route in routes} == dict.fromkeys(routes, CORE)
 

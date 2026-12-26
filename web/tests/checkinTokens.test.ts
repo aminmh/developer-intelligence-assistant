@@ -16,7 +16,7 @@ const storeText = () => fs.readFileSync(process.env.AUTH_STORE_PATH!, 'utf8');
 function harness(options: { canOperate?: boolean; user?: typeof alice | null } = {}) {
   const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map((method) => [method,
-    (route: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`${method.toUpperCase()} ${route}`, handler)]));
+    (route: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`${method.toUpperCase()} ${route}`, chain.at(-1)!)]));
   registerCheckInRoutes(app as any, {
     apiUrl: 'http://python-api', internalSecret: 'x'.repeat(40),
     getUser: () => (options.user === undefined ? alice : options.user), canAccessProject: () => true,

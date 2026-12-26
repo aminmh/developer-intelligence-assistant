@@ -7,6 +7,10 @@ import { makeRequest } from '../../ui/makeRequest';
 import { setupPanelRequested } from '../../utils/externalAnalyzersLink';
 import { SEVERITIES, filterIssues, severityRank, type SonarIssue, type SonarIssueFilter } from './sonarFindings';
 import ExternalAnalyzerSetup from './ExternalAnalyzerSetup.vue';
+import { useModules } from '../../composables/useModules';
+import ModulePartOff from '../../components/ModulePartOff.vue';
+
+const modules = useModules();
 
 const props = defineProps<{ projectId: string }>();
 
@@ -35,7 +39,7 @@ const severityCounts = computed(() => {
   for (const issue of issues.value) counts.set(issue.severity, (counts.get(issue.severity) ?? 0) + 1);
   return counts;
 });
-const peek = computed(() => notConfigured.value ? 'Not set up'
+const peek = computed(() => !modules.on('code-quality') ? 'Off' : notConfigured.value ? 'Not set up'
   : loading.value ? 'Loading…' : error.value ? 'Unavailable' : `${total.value.toLocaleString()} open findings`);
 const label = (value: string) => value.replace(/_/g, ' ');
 const sonarLink = (issue: SonarIssue) => settings.value?.server_url
@@ -51,7 +55,7 @@ const loadSettings = async () => {
 };
 const loadIssues = async () => {
   error.value = ''; notConfigured.value = false;
-  if (!props.projectId) return;
+  if (!props.projectId || !modules.on('code-quality')) return;
   loading.value = true;
   try {
     await loadSettings();
@@ -93,6 +97,8 @@ watch(setupOpen, (value) => { if (!value) void loadIssues(); });
       <span v-if="!open" class="rt-hint rt-m0 sq-peek">{{ peek }}</span>
     </div>
     <div id="sq-body" class="sq-collapse" :data-open="open"><div class="sq-collapse-inner" :inert="!open">
+      <ModulePartOff module="code-quality" part="SonarQube findings and setup" />
+      <template v-if="modules.on('code-quality')">
       <p class="rt-hint sq-sub">Open code findings SonarQube holds for this project, worst first. Reading them uploads no source.</p>
       <div class="sq-bar">
         <span class="sq-status" aria-live="polite">{{ serverVersion ? `SonarQube ${serverVersion}` : 'SonarQube' }}</span>
@@ -138,6 +144,7 @@ watch(setupOpen, (value) => { if (!value) void loadIssues(); });
       <div v-if="setupOpen" id="sq-setup" class="cq-legacy sq-setup">
         <ExternalAnalyzerSetup :project-id="projectId" @saved="onSetupSaved" />
       </div>
+      </template>
     </div></div>
   </section>
 </template>

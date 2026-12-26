@@ -5,11 +5,11 @@ import { registerCodeQualityRoutes } from '../src/server/codeQualityRoutes';
 test('benchmark proxy keeps OS credential retrieval purpose- and target-scoped', async () => {
   const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
   const app = {
-    get: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`GET ${path}`, handler),
-    post: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`POST ${path}`, handler),
-    patch: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`PATCH ${path}`, handler),
-    delete: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`DELETE ${path}`, handler),
-    put: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`PUT ${path}`, handler),
+    get: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`GET ${path}`, chain.at(-1)!),
+    post: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`POST ${path}`, chain.at(-1)!),
+    patch: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`PATCH ${path}`, chain.at(-1)!),
+    delete: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`DELETE ${path}`, chain.at(-1)!),
+    put: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`PUT ${path}`, chain.at(-1)!),
   };
   const originalFetch = globalThis.fetch;
   const calls: Array<{ url: string; init?: RequestInit }> = [];
@@ -62,11 +62,11 @@ test('benchmark proxy keeps OS credential retrieval purpose- and target-scoped',
 test('assessment history deletion is authenticated and project-scoped', async () => {
   const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
   const app = {
-    get: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`GET ${path}`, handler),
-    post: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`POST ${path}`, handler),
-    patch: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`PATCH ${path}`, handler),
-    delete: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`DELETE ${path}`, handler),
-    put: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`PUT ${path}`, handler),
+    get: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`GET ${path}`, chain.at(-1)!),
+    post: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`POST ${path}`, chain.at(-1)!),
+    patch: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`PATCH ${path}`, chain.at(-1)!),
+    delete: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`DELETE ${path}`, chain.at(-1)!),
+    put: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`PUT ${path}`, chain.at(-1)!),
   };
   const originalFetch = globalThis.fetch;
   let call: { url: string; init?: RequestInit } | undefined;
@@ -103,11 +103,11 @@ test('assessment history deletion is authenticated and project-scoped', async ()
 test('revision source proxy checks project access and forwards the exact source location', async () => {
   const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
   const app = {
-    get: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`GET ${path}`, handler),
-    post: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`POST ${path}`, handler),
-    patch: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`PATCH ${path}`, handler),
-    delete: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`DELETE ${path}`, handler),
-    put: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`PUT ${path}`, handler),
+    get: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`GET ${path}`, chain.at(-1)!),
+    post: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`POST ${path}`, chain.at(-1)!),
+    patch: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`PATCH ${path}`, chain.at(-1)!),
+    delete: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`DELETE ${path}`, chain.at(-1)!),
+    put: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`PUT ${path}`, chain.at(-1)!),
   };
   const originalFetch = globalThis.fetch;
   const calls: Array<{ url: string; init?: RequestInit }> = [];
@@ -144,7 +144,7 @@ test('revision source proxy checks project access and forwards the exact source 
 test('revision source proxy rejects access to a project before contacting the API', async () => {
   const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
   const app = {
-    get: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`GET ${path}`, handler),
+    get: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`GET ${path}`, chain.at(-1)!),
     post: () => undefined, patch: () => undefined, delete: () => undefined, put: () => undefined,
   };
   const originalFetch = globalThis.fetch;
@@ -177,11 +177,11 @@ test('revision source proxy rejects access to a project before contacting the AP
 test('project exclusion proxy authenticates project access and forwards saved patterns', async () => {
   const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
   const app = {
-    get: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`GET ${path}`, handler),
-    post: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`POST ${path}`, handler),
-    patch: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`PATCH ${path}`, handler),
-    delete: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`DELETE ${path}`, handler),
-    put: (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`PUT ${path}`, handler),
+    get: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`GET ${path}`, chain.at(-1)!),
+    post: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`POST ${path}`, chain.at(-1)!),
+    patch: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`PATCH ${path}`, chain.at(-1)!),
+    delete: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`DELETE ${path}`, chain.at(-1)!),
+    put: (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`PUT ${path}`, chain.at(-1)!),
   };
   const originalFetch = globalThis.fetch;
   const calls: Array<{ url: string; init?: RequestInit }> = [];
@@ -228,7 +228,7 @@ test('project exclusion proxy authenticates project access and forwards saved pa
 test('viewers can read benchmark results but cannot configure targets or start runs', async () => {
   const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete', 'patch'].map((method) => [method,
-    (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`${method.toUpperCase()} ${path}`, handler)]));
+    (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`${method.toUpperCase()} ${path}`, chain.at(-1)!)]));
   const originalFetch = globalThis.fetch;
   const upstream: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => { upstream.push(String(input)); return new Response(JSON.stringify({ runs: [] })); }) as typeof fetch;

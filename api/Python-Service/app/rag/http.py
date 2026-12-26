@@ -497,7 +497,7 @@ def answer_prompt(
     x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
     x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
 ):
-    from rag.revision_source import RevisionUnavailable, resolve_revision
+    from index.revision_source import RevisionUnavailable, resolve_revision
 
     try:
         body = resolve_revision(body)
@@ -530,7 +530,7 @@ def answer_stream(
 ):
     if not isinstance(body.get("query"), str) or not body.get("query"):
         raise HTTPException(status_code=400, detail="Missing or invalid query")
-    from rag.revision_source import RevisionUnavailable, resolve_revision
+    from index.revision_source import RevisionUnavailable, resolve_revision
 
     try:
         # Resolved before streaming starts, so an unavailable revision is a clean 409, not a broken stream.

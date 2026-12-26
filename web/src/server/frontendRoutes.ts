@@ -1,6 +1,7 @@
 /** Front-end project understanding: the UI map of an Angular, React, Vue, or Svelte project revision. */
 import type { Express, Response } from 'express';
 import { visibleCandidates, visibleChanges, visibleStatus } from './liveSetupAccess';
+import { needs } from './modules';
 
 type User = { sub: string } | null | undefined;
 
@@ -43,12 +44,12 @@ export function registerFrontendRoutes(app: Express, deps: FrontendDependencies)
     return { ...body, requests: [], requests_hidden: requests.length,
       requests_hidden_reason: 'These requests were served by a back-end project you cannot open. Ask its owner for access to see them.' };
   };
-  app.get('/api/projects/:projectId/screens', screens);
-  app.get('/api/projects/:projectId/screens/:traceId', screens);
+  app.get('/api/projects/:projectId/screens', needs('runtime'), screens);
+  app.get('/api/projects/:projectId/screens/:traceId', needs('runtime'), screens);
 
   // The changes that set up Live screen views: one diff per repository, as JSON or as a .patch download. The back end's
   // part is shown only to someone who can open that project; candidates to choose from likewise.
-  app.get('/api/projects/:projectId/screens-setup/patch', async (req, res) => {
+  app.get('/api/projects/:projectId/screens-setup/patch', needs('frontend'), async (req, res) => {
     const user = deps.getUser(res);
     if (!user?.sub) return res.status(401).json({ detail: 'Sign in to set up screen views.' });
     const projectId = req.params.projectId;
@@ -76,7 +77,7 @@ export function registerFrontendRoutes(app: Express, deps: FrontendDependencies)
 
   // What the browser snippet has sent for a project, so the Live tab can say which setup step is missing. Back ends that
   // send views naming no front end are listed only when the user can open them.
-  app.get('/api/projects/:projectId/screens-setup', async (req, res) => {
+  app.get('/api/projects/:projectId/screens-setup', needs('runtime'), async (req, res) => {
     const user = deps.getUser(res);
     if (!user?.sub) return res.status(401).json({ detail: 'Sign in to view screen views.' });
     const projectId = req.params.projectId;
@@ -94,7 +95,7 @@ export function registerFrontendRoutes(app: Express, deps: FrontendDependencies)
 
   // The setup test views as stored (spec live-screens-setup-adapts, clauses 11-15). The relay's back end is named only
   // to users who can open it.
-  app.get('/api/projects/:projectId/screens-setup/verify', async (req, res) => {
+  app.get('/api/projects/:projectId/screens-setup/verify', needs('runtime'), async (req, res) => {
     const user = deps.getUser(res);
     if (!user?.sub) return res.status(401).json({ detail: 'Sign in to test the setup.' });
     const projectId = req.params.projectId;
@@ -116,7 +117,7 @@ export function registerFrontendRoutes(app: Express, deps: FrontendDependencies)
   });
 
   // Two revisions of the same screens compared: 75th percentiles and a verdict per vital and developer measure.
-  app.get('/api/projects/:projectId/screen-comparison', async (req, res) => {
+  app.get('/api/projects/:projectId/screen-comparison', needs('runtime'), async (req, res) => {
     const user = deps.getUser(res);
     if (!user?.sub) return res.status(401).json({ detail: 'Sign in to compare screen views.' });
     const projectId = req.params.projectId;
@@ -135,7 +136,7 @@ export function registerFrontendRoutes(app: Express, deps: FrontendDependencies)
     }
   });
 
-  app.get('/api/projects/:projectId/frontend-checks', async (req, res) => {
+  app.get('/api/projects/:projectId/frontend-checks', needs('frontend'), async (req, res) => {
     const user = deps.getUser(res);
     if (!user?.sub) return res.status(401).json({ detail: 'Sign in to view front-end checks.' });
     const projectId = req.params.projectId;
@@ -153,7 +154,7 @@ export function registerFrontendRoutes(app: Express, deps: FrontendDependencies)
     }
   });
 
-  app.get('/api/projects/:projectId/ui-map', async (req, res) => {
+  app.get('/api/projects/:projectId/ui-map', needs('frontend'), async (req, res) => {
     const user = deps.getUser(res);
     if (!user?.sub) return res.status(401).json({ detail: 'Sign in to view the UI map.' });
     const projectId = req.params.projectId;

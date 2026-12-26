@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
+import { moduleRoutes } from './modules';
 
 /**
  * Data checks of a project (.archcore/data-repair/data-checks-and-repair.spec.md, clauses 23-26).
@@ -58,7 +59,8 @@ function isSource(value: unknown): value is Source {
     && DIGEST.test(value.container_id as string) && value.state === 'running';
 }
 
-export function registerDataCheckRoutes(app: Express, dependencies: DataCheckDependencies) {
+export function registerDataCheckRoutes(server: Express, dependencies: DataCheckDependencies) {
+  const app = moduleRoutes(server, 'data-checks');
   function authorize(req: Request, res: Response, role: Role): { user: NonNullable<User>; project: string } {
     const user = dependencies.getUser(res);
     const project = req.params.projectId;

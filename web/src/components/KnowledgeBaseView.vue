@@ -3,6 +3,9 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { Files, FileJson, GitBranch, Scale, UploadCloud, FileArchive, CircleCheck, CircleAlert, Filter, GitCommitHorizontal, TriangleAlert, Check, RefreshCw, LoaderCircle, X } from 'lucide-vue-next';
 import type { UploadedFile, RAGConfig } from '../types';
 import { useUrlTab } from '../composables/useUrlTab';
+import { useModules } from '../composables/useModules';
+import { KNOWLEDGE_PANELS } from '../utils/modules';
+import ModuleOff from './ModuleOff.vue';
 import { makeRequest } from '../ui/makeRequest';
 import RAGFiles from './RAGFiles.vue';
 import GitSourceSetup from './code-quality/GitSourceSetup.vue';
@@ -34,8 +37,9 @@ const emit = defineEmits<{
   'update:commitSha': [value: string];
 }>();
 
-type KnowledgeTab = 'files' | 'git-source' | 'business-rules' | 'api-contracts';
-const activeTab = useUrlTab<KnowledgeTab>({ values: ['files', 'git-source', 'business-rules', 'api-contracts'], fallback: 'files' });
+type KnowledgeTab = typeof KNOWLEDGE_PANELS[number];
+const modules = useModules();
+const activeTab = useUrlTab<KnowledgeTab>({ values: KNOWLEDGE_PANELS, fallback: 'files' });
 
 // ---- Upload identity (owned by App; this card edits it) --------------------
 const projectInput = ref<HTMLInputElement | null>(null);
@@ -190,8 +194,8 @@ const loadStatus = async (projectId: string) => {
       return response.ok ? await response.json() : null;
     } catch { return null; }
   };
-  const [git, outline, contracts] = await Promise.all([read(`${base}/git-source`), read(`${base}/outline`),
-    read(`/api/projects/${encodeURIComponent(projectId)}/contracts`)]);
+  const [git, outline, contracts] = await Promise.all([read(`${base}/git-source`), modules.on('business-rules') ? read(`${base}/outline`) : null,
+    modules.on('frontend') ? read(`/api/projects/${encodeURIComponent(projectId)}/contracts`) : null]);
   if (sequence !== statusSequence) return;
   gitReady.value = git?.source?.status === 'ready';
   rulesConnected.value = !!outline?.connection;
@@ -208,7 +212,7 @@ const tabs = computed(() => [
   { id: 'git-source' as const, label: 'Git source', icon: GitBranch, ready: gitReady.value, readyLabel: 'Synced' },
   { id: 'business-rules' as const, label: 'Business rules', icon: Scale, ready: rulesConnected.value, readyLabel: 'Connected' },
   { id: 'api-contracts' as const, label: 'API contracts', icon: FileJson, ready: hasContracts.value, readyLabel: 'Has contracts' },
-]);
+].filter((tab) => modules.shown(`files/${tab.id}`)));
 </script>
 
 <template>
@@ -236,6 +240,8 @@ const tabs = computed(() => [
         </div>
       </div>
 
+      <ModuleOff :view="`files/${activeTab}`" />
+      <template v-if="!modules.stopped(`files/${activeTab}`).length">
       <div v-if="activeTab === 'files'" role="tabpanel" aria-label="Files and indexing" class="kb-grid">
         <div class="kb-main">
         <div v-if="props.projectId.trim()" class="kb-scope">
@@ -375,6 +381,7 @@ const tabs = computed(() => [
       <div v-else role="tabpanel" aria-label="API contracts">
         <ApiContractManager :project-id="props.projectId" @changed="hasContracts = $event" />
       </div>
+      </template>
     </div>
   </section>
 </template>

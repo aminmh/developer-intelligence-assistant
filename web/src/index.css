@@ -2715,6 +2715,7 @@ details[open] > summary > .sc-chev { transform: rotate(180deg); }
 .fu-table th { padding: 0.375rem 0.5rem; border-bottom: 1px solid var(--shell-line); color: var(--shell-text-3); font-weight: 500; text-align: left; white-space: nowrap; }
 .fu-table td { padding: 0.5rem; border-bottom: 1px solid var(--shell-line); color: var(--shell-text-2); vertical-align: top; }
 .fu-table small { display: block; margin-top: 0.25rem; color: var(--shell-text-3); }
+.mod-table th:first-child { width: 45%; }
 .fu-status { padding: 0.125rem 0.5rem; border-radius: 999px; background: var(--shell-field); font-size: 0.75rem; font-weight: 600; white-space: nowrap; }
 .fu-status[data-status="verified"] { background: rgb(52 211 153 / 0.14); color: #34d399; }
 .fu-status[data-status="newer"], .fu-status[data-status="no_verified_release"] { background: rgb(251 191 36 / 0.12); color: #fcd34d; }

@@ -39,7 +39,7 @@ test('automatic upload revisions appear without Git commits and remain isolated 
 function harness(canAccess: boolean) {
   const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete', 'patch'].map((method) => [method,
-    (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`${method.toUpperCase()} ${path}`, handler)]));
+    (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`${method.toUpperCase()} ${path}`, chain.at(-1)!)]));
   registerCodeQualityRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 'x'.repeat(40),
     getUser: () => ({ sub: 'alice' }), canAccessProject: () => canAccess, isGlobalAdmin: () => false,
     helperUrl: 'http://helper', webOrigin: 'http://localhost:3000' });

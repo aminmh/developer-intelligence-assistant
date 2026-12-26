@@ -94,7 +94,8 @@ def _run(name: str, check: Callable[[], str | None]) -> str | None:
 def _module(name: str, spec: dict[str, Any], missing: dict[str, str | None], unhealthy: str | None) -> dict[str, Any]:
     shown = [_setting(setting, missing) for setting in spec.get("settings", ())]
     status, reason, detail = _status(name, spec, shown, unhealthy)
-    return {"name": name, "title": spec["title"], "audience": spec["audience"], "requires": spec["requires"],
+    return {"name": name, "title": spec["title"], "purpose": spec["purpose"], "audience": spec["audience"],
+            "requires": spec["requires"],
             "status": status, "reason": reason, "detail": detail, "views": spec["views"], "settings": shown}
 
 

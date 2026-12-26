@@ -9,6 +9,7 @@
  * read them; ranking, selecting, probes, settings, recording and tests need operator access.
  */
 import type { Express, Response } from 'express';
+import { needs } from './modules';
 
 type User = { sub: string } | null | undefined;
 
@@ -54,12 +55,12 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
     }
   };
 
-  app.get('/api/regression/projects/:projectId/checks', async (req, res) => {
+  app.get('/api/regression/projects/:projectId/checks', needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, false); if (!user) return;
     return forward(res, user, checksPath(req.params.projectId), 'Regression checks are unavailable.');
   });
 
-  app.post('/api/regression/projects/:projectId/checks', async (req, res) => {
+  app.post('/api/regression/projects/:projectId/checks', needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const forwarded = { base_revision_id: body.base_revision_id, candidate_revision_id: body.candidate_revision_id };
@@ -67,14 +68,14 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
       { method: 'POST', body: JSON.stringify(forwarded) });
   });
 
-  app.get('/api/regression/projects/:projectId/checks/:checkId', async (req, res) => {
+  app.get('/api/regression/projects/:projectId/checks/:checkId', needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, false); if (!user) return;
     return forward(res, user, checksPath(req.params.projectId, req.params.checkId), 'The regression check is unavailable.');
   });
 
   // One page of a report section (@.archcore/regression/regression-report-triage.spec.md clause 12).
   const ROW_PARAMS = ['section', 'verdict', 'role', 'coverage', 'q', 'sort', 'offset', 'limit'];
-  app.get('/api/regression/projects/:projectId/checks/:checkId/rows', async (req, res) => {
+  app.get('/api/regression/projects/:projectId/checks/:checkId/rows', needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, false); if (!user) return;
     const query = new URLSearchParams();
     for (const key of ROW_PARAMS) {
@@ -88,11 +89,11 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
   // Module boundary rules (@.archcore/regression/dependency-and-boundary-diff.spec.md): readers see them,
   // operators replace them. Only the documented rule fields are forwarded.
   const rulesPath = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/boundary-rules`;
-  app.get('/api/regression/projects/:projectId/boundary-rules', async (req, res) => {
+  app.get('/api/regression/projects/:projectId/boundary-rules', needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, false); if (!user) return;
     return forward(res, user, rulesPath(req.params.projectId), 'Boundary rules are unavailable.');
   });
-  app.put('/api/regression/projects/:projectId/boundary-rules', async (req, res) => {
+  app.put('/api/regression/projects/:projectId/boundary-rules', needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     const rules = Array.isArray(req.body?.rules) ? req.body.rules : null;
     if (!rules) return res.status(400).json({ detail: 'rules must be a list.' });
@@ -103,7 +104,7 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
       { method: 'PUT', body: JSON.stringify({ rules: forwarded }) });
   });
 
-  app.delete('/api/regression/projects/:projectId/checks/:checkId', async (req, res) => {
+  app.delete('/api/regression/projects/:projectId/checks/:checkId', needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     return forward(res, user, checksPath(req.params.projectId, req.params.checkId), 'The regression check could not be deleted.',
       { method: 'DELETE' });
@@ -121,34 +122,34 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
     return { response, data: await response.json().catch(() => ({})) as any };
   };
 
-  app.get('/api/regression/projects/:projectId/checks/:checkId/replay', async (req, res) => {
+  app.get('/api/regression/projects/:projectId/checks/:checkId/replay', needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, false); if (!user) return;
     return forward(res, user, checkPath(req, '/replay'), 'Replay details are unavailable.');
   });
 
-  app.get('/api/regression/projects/:projectId/checks/:checkId/replay-runs/:runId', async (req, res) => {
+  app.get('/api/regression/projects/:projectId/checks/:checkId/replay-runs/:runId', needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, false); if (!user) return;
     return forward(res, user, checkPath(req, `/replay-runs/${encodeURIComponent(req.params.runId)}`), 'The replay run is unavailable.');
   });
 
-  app.put('/api/regression/projects/:projectId/checks/:checkId/probes', async (req, res) => {
+  app.put('/api/regression/projects/:projectId/checks/:checkId/probes', needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     return forward(res, user, checkPath(req, '/probes'), 'The probes could not be saved.',
       { method: 'PUT', body: JSON.stringify(pick(body(req), ['probes'])) });
   });
 
-  app.post('/api/regression/projects/:projectId/checks/:checkId/probes/generate', async (req, res) => {
+  app.post('/api/regression/projects/:projectId/checks/:checkId/probes/generate', needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     return forward(res, user, checkPath(req, '/probes/generate'), 'Probes could not be proposed.', { method: 'POST', body: '{}' });
   });
 
-  app.post('/api/regression/projects/:projectId/checks/:checkId/probes/import', async (req, res) => {
+  app.post('/api/regression/projects/:projectId/checks/:checkId/probes/import', needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     return forward(res, user, checkPath(req, '/probes/import'), 'The requests could not be imported.',
       { method: 'POST', body: JSON.stringify(pick(body(req), ['text', 'target_id', 'mode'])) });
   });
 
-  app.put('/api/regression/projects/:projectId/checks/:checkId/replay-settings', async (req, res) => {
+  app.put('/api/regression/projects/:projectId/checks/:checkId/replay-settings', needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     return forward(res, user, checkPath(req, '/replay-settings'), 'Replay settings could not be saved.', {
       method: 'PUT',
@@ -177,7 +178,7 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
       return res.status(502).json({ detail: 'Tests could not be generated.' });
     }
   };
-  app.post('/api/regression/projects/:projectId/checks/:checkId/tests', async (req, res) => {
+  app.post('/api/regression/projects/:projectId/checks/:checkId/tests', needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     return testBundle(req, res, user, checkPath(req, '/tests'), `regression-tests-${req.params.checkId}.zip`);
   });
@@ -211,7 +212,7 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
       return res.status(502).json({ detail: fallback });
     }
   };
-  app.post('/api/regression/projects/:projectId/checks/:checkId/replay-runs', async (req, res) => {
+  app.post('/api/regression/projects/:projectId/checks/:checkId/replay-runs', needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     const { kind } = body(req);
     if (kind !== 'baseline' && kind !== 'candidate') return res.status(422).json({ detail: 'kind must be baseline or candidate.' });
@@ -233,41 +234,41 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
     return forward(res, user, baselinePath(req), 'The baseline could not be created.',
       { method: 'POST', body: JSON.stringify(pick(body(req), ['revision', 'packages'])) });
   });
-  app.get(`${B}/:baselineId`, async (req, res) => {
+  app.get(`${B}/:baselineId`, needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, false); if (!user) return;
     return forward(res, user, baselinePath(req), 'The baseline is unavailable.');
   });
-  app.get(`${B}/:baselineId/runs/:runId`, async (req, res) => {
+  app.get(`${B}/:baselineId/runs/:runId`, needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, false); if (!user) return;
     return forward(res, user, baselinePath(req, `/runs/${encodeURIComponent(req.params.runId)}`), 'The recording run is unavailable.');
   });
-  app.put(`${B}/:baselineId/selection`, async (req, res) => {
+  app.put(`${B}/:baselineId/selection`, needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     const selection = Array.isArray(body(req).selection)
       ? body(req).selection.map((row: any) => (row && typeof row === 'object' ? pick(row, ['method', 'path']) : row)) : body(req).selection;
     return forward(res, user, baselinePath(req, '/selection'), 'The selection could not be saved.',
       { method: 'PUT', body: JSON.stringify({ selection }) });
   });
-  app.post(`${B}/:baselineId/probes/generate`, async (req, res) => {
+  app.post(`${B}/:baselineId/probes/generate`, needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     return forward(res, user, baselinePath(req, '/probes/generate'), 'Probes could not be proposed.', { method: 'POST', body: '{}' });
   });
-  app.put(`${B}/:baselineId/probes`, async (req, res) => {
+  app.put(`${B}/:baselineId/probes`, needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     return forward(res, user, baselinePath(req, '/probes'), 'The probes could not be saved.',
       { method: 'PUT', body: JSON.stringify(pick(body(req), ['probes'])) });
   });
-  app.put(`${B}/:baselineId/replay-settings`, async (req, res) => {
+  app.put(`${B}/:baselineId/replay-settings`, needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     return forward(res, user, baselinePath(req, '/replay-settings'), 'Replay settings could not be saved.', {
       method: 'PUT', body: JSON.stringify(pick(body(req), ['baseline_target_id', 'disposable', 'reset_path', 'ignore'])),
     });
   });
-  app.post(`${B}/:baselineId/runs`, async (req, res) => {
+  app.post(`${B}/:baselineId/runs`, needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     return startRun(req, res, user, baselinePath(req), baselinePath(req, '/runs'), 'baseline', false);
   });
-  app.post(`${B}/:baselineId/tests`, async (req, res) => {
+  app.post(`${B}/:baselineId/tests`, needs('regression'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     return testBundle(req, res, user, baselinePath(req, '/tests'), `baseline-tests-${req.params.baselineId}.zip`);
   });
@@ -275,7 +276,7 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
   // --- legacy test bootstrapper (@.archcore/test-bootstrapper/legacy-test-bootstrapper.spec.md) -------------
   // Where to test first is read-only. Uploading or deleting a report changes the check, so it is an operator
   // action like saving probes; the report itself is the developer's own test output, parsed and summarized upstream.
-  app.get('/api/regression/projects/:projectId/test-priorities', async (req, res) => {
+  app.get('/api/regression/projects/:projectId/test-priorities', needs('test-checks'), async (req, res) => {
     const user = access(res, req.params.projectId, false); if (!user) return;
     const revisionId = typeof req.query.revision_id === 'string' ? req.query.revision_id : '';
     if (!revisionId) return res.status(422).json({ detail: 'Choose a revision.' });
@@ -283,12 +284,12 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
       'Test priorities are unavailable.');
   });
 
-  app.get('/api/regression/projects/:projectId/checks/:checkId/reports', async (req, res) => {
+  app.get('/api/regression/projects/:projectId/checks/:checkId/reports', needs('test-checks'), async (req, res) => {
     const user = access(res, req.params.projectId, false); if (!user) return;
     return forward(res, user, checkPath(req, '/reports'), 'Reports are unavailable.');
   });
 
-  app.post('/api/regression/projects/:projectId/checks/:checkId/reports', async (req, res) => {
+  app.post('/api/regression/projects/:projectId/checks/:checkId/reports', needs('test-checks'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     const value = pick(body(req), ['role', 'kind', 'label', 'content']);
     if (typeof value.content !== 'string' || value.content.length > 10 * 1024 * 1024) {
@@ -298,19 +299,19 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
       { method: 'POST', body: JSON.stringify(value) });
   });
 
-  app.delete('/api/regression/projects/:projectId/checks/:checkId/reports/:reportId', async (req, res) => {
+  app.delete('/api/regression/projects/:projectId/checks/:checkId/reports/:reportId', needs('test-checks'), async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     return forward(res, user, checkPath(req, `/reports/${encodeURIComponent(req.params.reportId)}`),
       'The report could not be deleted.', { method: 'DELETE' });
   });
 
-  app.get('/api/regression/projects/:projectId/checks/:checkId/verification', async (req, res) => {
+  app.get('/api/regression/projects/:projectId/checks/:checkId/verification', needs('test-checks'), async (req, res) => {
     const user = access(res, req.params.projectId, false); if (!user) return;
     return forward(res, user, checkPath(req, '/verification'), 'Verification is unavailable.');
   });
 
   // Weakened tests in the pair (.archcore/agent-test-checks/agent-written-test-checks.spec.md); read only.
-  app.get('/api/regression/projects/:projectId/checks/:checkId/test-changes', async (req, res) => {
+  app.get('/api/regression/projects/:projectId/checks/:checkId/test-changes', needs('test-checks'), async (req, res) => {
     const user = access(res, req.params.projectId, false); if (!user) return;
     return forward(res, user, checkPath(req, '/test-changes'), 'Test changes are unavailable.');
   });

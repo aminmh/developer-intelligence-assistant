@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -30,6 +31,7 @@ class Stub:
         self.requests: list[dict] = []
         self.matches: dict[str, list[str]] = {}
         self.gates: list[dict] = [{"outcome": "pass", "reason": "no_blocking_findings", "findings": []}]
+        self.off = False   # the Release gate module is switched off
         stub = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -47,7 +49,15 @@ class Stub:
                 stub.requests.append({"method": self.command, "path": url.path, "query": query, "body": sent,
                                       "auth": self.headers.get("Authorization"),
                                       "private_token": self.headers.get("PRIVATE-TOKEN")})
-                if self.command in ("PUT", "POST"):
+                if url.path.startswith("/api/ide/projects/missing/"):
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                off = stub.off and re.search(r"/release-(gate|baselines/[^/]+)$", url.path)
+                if off:
+                    body = {"code": "module_disabled", "module": "release-gate", "title": "Release gate",
+                            "detail": "The module Release gate is switched off. DIA_MODULES does not select it."}
+                elif self.command in ("PUT", "POST"):
                     body = {"ok": True, **(sent or {})}
                 elif url.path == "/api/ide/projects/match":
                     body = {"repository": query.get("remote"), "projects": stub.matches.get(query.get("remote", ""), [])}
@@ -58,7 +68,7 @@ class Stub:
                     self.end_headers()
                     return
                 data = json.dumps(body).encode()
-                self.send_response(200)
+                self.send_response(404 if off else 200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -165,6 +175,34 @@ class ReleaseGateStepTest(unittest.TestCase):
         bad = self.run_step(DIA_PROJECT="p", CANDIDATE_SHA="main")
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("commit", bad.stderr.lower())
+
+    def test_module_that_is_off(self):
+        # Modules spec clauses 5 and 28: the gate is incomplete and fails the job; a deploy that happened stays green.
+        self.stub.off = True
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "out"
+            gate = self.run_step(DIA_PROJECT="shop", GITHUB_SHA=SHA, GITHUB_OUTPUT=str(output), GITHUB_REPOSITORY="acme/shop-api",
+                                 GITHUB_TOKEN="gh_token", GITHUB_API_URL=self.stub.url + "/github")
+            self.assertEqual(gate.returncode, 1, gate.stdout + gate.stderr)
+            self.assertIn("incomplete (module_disabled)", gate.stdout)
+            self.assertIn("The module Release gate is switched off.", gate.stdout)
+            self.assertIn("outcome=incomplete\nreason=module_disabled\n", output.read_text())
+        [status] = self.stub.writes()
+        self.assertEqual((status["body"]["state"], status["body"]["description"]), ("error", "incomplete (module_disabled)"))
+        recorded = self.run_step(DIA_MODE="record-baseline", DIA_PROJECT="shop", CANDIDATE_SHA=SHA, DEPLOY_ENV="staging")
+        self.assertEqual(recorded.returncode, 0, recorded.stdout + recorded.stderr)
+        self.assertIn("nothing was recorded for staging", recorded.stdout)
+        self.assertIn("The module Release gate is switched off.", recorded.stdout)
+        self.assertNotIn("Recorded", recorded.stdout)
+        self.assertTrue(self.run_step(DIA_MODE="record-baseline", DIA_PROJECT="shop", CANDIDATE_SHA=SHA,
+                                      GITHUB_ACTIONS="true").stdout.startswith("::warning::"), "shown on the run's page")
+
+    def test_any_other_refusal_still_fails_the_job(self):
+        for mode in ("gate", "record-baseline"):
+            done = self.run_step(DIA_MODE=mode, DIA_PROJECT="missing", CANDIDATE_SHA=SHA)
+            self.assertEqual(done.returncode, 22, done.stdout + done.stderr)
+            self.assertIn("HTTP 403", done.stderr)
+            self.assertNotIn("ide_ci_token", done.stdout + done.stderr)
 
     # --- T14: record the deployed commit after a deploy (clause 23) ----------------------------------------
 

@@ -9,6 +9,7 @@
  * Only the documented fields are forwarded; the recording user is always the session user.
  */
 import type { Express, Request, Response } from 'express';
+import { moduleRoutes } from './modules';
 
 type User = { sub: string } | null | undefined;
 
@@ -169,7 +170,8 @@ export interface ReleaseGateDependencies {
 
 const projectPath = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 
-export function registerReleaseGateRoutes(app: Express, deps: ReleaseGateDependencies): void {
+export function registerReleaseGateRoutes(server: Express, deps: ReleaseGateDependencies): void {
+  const app = moduleRoutes(server, 'release-gate');
   const access = (req: Request, res: Response, operate: boolean) => {
     if (operate && /^bearer\s+ide_/i.test(req.get('authorization') || '')) {
       res.status(403).json({ detail: 'IDE tokens read release gates only; accept findings and record baselines in the browser.' });

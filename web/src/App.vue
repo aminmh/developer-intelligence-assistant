@@ -38,6 +38,9 @@ import { makeRequest } from './ui/makeRequest';
 import { useProjectFiles } from './composables/useProjectFiles';
 import { validateUploadIdentity } from './services/uploadIdentity';
 import { useAppearancePreferences } from './composables/useAppearancePreferences';
+import { useModules } from './composables/useModules';
+import { APP_TABS, type AppTab } from './utils/modules';
+import ModuleOff from './components/ModuleOff.vue';
 
 import RAGChat from './components/RAGChat.vue';
 import CodeCitationModal from './components/CodeCitationModal.vue';
@@ -57,13 +60,12 @@ const HandoffView = defineAsyncComponent(() => import('./components/HandoffView.
 const handoffSource = ref('');
 const handOff = (subject: string) => { handoffSource.value = subject; memberPanelOpen.value = false; activeTab.value = 'handoff'; };
 
-type AppTab = 'chat' | 'files' | 'config' | 'logs' | 'schema' | 'runtime' | 'code-quality' | 'data' | 'ui-map' | 'check-ins' | 'handoff';
-const VALID_TABS: AppTab[] = ['chat', 'files', 'config', 'logs', 'schema', 'runtime', 'code-quality', 'data', 'ui-map', 'check-ins', 'handoff'];
+const modules = useModules();
 // The External analyzers tab moved from Code quality to Check-ins: open old links there.
 openLegacyExternalAnalyzersLink();
 const tabFromUrl = (): AppTab => {
   const value = new URLSearchParams(window.location.search).get('tab');
-  return VALID_TABS.includes(value as AppTab) ? value as AppTab : 'chat';
+  return APP_TABS.includes(value as AppTab) ? value as AppTab : modules.first(APP_TABS);
 };
 const activeTab = ref<AppTab>(tabFromUrl());
 // The app-wide project selection (header switcher); every page follows it.
@@ -103,11 +105,15 @@ let handlingHistoryNavigation = false;
 watch(activeTab, (tab) => {
   if (handlingHistoryNavigation) return;
   const url = new URL(window.location.href);
-  if (tab === 'chat') url.searchParams.delete('tab');
+  if (tab === modules.first(APP_TABS)) url.searchParams.delete('tab');
   else url.searchParams.set('tab', tab);
   url.searchParams.delete('panel');
   window.history.pushState(window.history.state, '', url);
+  void modules.load();
 }, { flush: 'sync' });
+
+// The list can arrive after the page: an address that names no tab then opens the first one that is on.
+watch(modules.modules, () => syncTabFromHistory());
 
 const syncTabFromHistory = () => {
   handlingHistoryNavigation = true;
@@ -1205,7 +1211,7 @@ const historyRefresh = ref(0);
 let threadSaveTimer: ReturnType<typeof setTimeout> | null = null;
 const saveThread = async () => {
   const id = conversationId.value;
-  if (!id || !authUser.value || messages.value.some((m) => m.streaming)) return;
+  if (!modules.on('chat') || !id || !authUser.value || messages.value.some((m) => m.streaming)) return;
   if (!messages.value.some((m) => m.role === 'user' && m.content.trim())) return;
   try {
     const res = await makeRequest(`/api/chat-history/${encodeURIComponent(id)}`, {
@@ -1284,7 +1290,7 @@ const resumeAnswer = async (msgId: string) => {
 
 const restoreConversation = async () => {
   const key = chatStoreKey();
-  if (!key || messages.value.length) return;
+  if (!key || messages.value.length || !modules.on('chat')) return;
   let restored: Message[] = [];
   try {
     const parsed = JSON.parse(localStorage.getItem(key) || '[]');
@@ -1310,7 +1316,9 @@ onMounted(async () => {
   window.addEventListener('popstate', syncTabFromHistory);
   takeSignInNotice();
   // An unavailable API leaves the sign-in surface below.
-  await Promise.all([loadIdentity().catch(() => undefined), loadGitProviders()]);
+  // The API checks its modules' settings first, which can take seconds: the page opens without the list then.
+  await Promise.all([loadIdentity().catch(() => undefined), loadGitProviders(),
+    Promise.race([modules.load(), new Promise((resolve) => setTimeout(resolve, 2_000))])]);
   authChecked.value = true;
   if (!authUser.value) return;
   if (signInNotice.value) triggerToast(signInNotice.value, false);
@@ -1345,6 +1353,15 @@ const navGroups: Array<{ label: string; items: Array<{ id: AppTab; label: string
     { id: 'config', label: 'Settings', icon: Settings },
   ] },
 ];
+const visibleNavGroups = computed(() => navGroups
+  .map((group) => ({ ...group, items: group.items.filter((item) => modules.shown(item.id)) })).filter((group) => group.items.length));
+// A link to a tab that is off names its panel, so the page can say which module it needs.
+const offView = computed(() => {
+  const tab = activeTab.value;
+  if (!modules.stopped(tab).length) return '';
+  const view = `${tab}/${new URLSearchParams(window.location.search).get('panel') ?? ''}`;
+  return modules.stopped(view).length ? view : tab;
+});
 const pageMeta: Record<AppTab, { title: string; description: string }> = {
   chat: { title: 'Codebase chat', description: 'Ask questions about the indexed code' },
   files: { title: 'Knowledge base', description: 'Upload, version and index projects' },
@@ -1449,7 +1466,7 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
       </div>
 
       <nav class="app-nav" aria-label="Main">
-        <template v-for="group in navGroups" :key="group.label">
+        <template v-for="group in visibleNavGroups" :key="group.label">
           <p v-if="!sidebarIsCollapsed" class="app-nav-group">{{ group.label }}</p>
           <div v-else class="app-nav-divider" aria-hidden="true"></div>
           <button
@@ -1552,7 +1569,7 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
               <span v-for="member in members" :key="member.subject" class="app-tag">
                 <button type="button" class="member-name" :title="`${member.subject}. Click to set the role by hand.`" @click="memberSubject = member.subject; memberRole = member.role">{{ member.name || member.subject }} · {{ member.role }}</button>
                 <small v-if="member.git" :data-paused="!member.git.active">{{ gitMemberNote(member.git) }}</small>
-                <button v-if="isProjectAdmin" type="button" class="app-icon-btn" :aria-label="`Hand off ${member.subject}'s work`" :title="`Hand off ${member.subject}'s work`" @click="handOff(member.subject)">
+                <button v-if="isProjectAdmin && modules.on('handoff')" type="button" class="app-icon-btn" :aria-label="`Hand off ${member.subject}'s work`" :title="`Hand off ${member.subject}'s work`" @click="handOff(member.subject)">
                   <ArrowRightLeft aria-hidden="true" />
                 </button>
                 <button v-if="!member.git" type="button" class="app-icon-btn" :aria-label="`Remove ${member.subject}`" :title="`Remove ${member.subject}`" @click="deleteProjectMember(member.subject)">
@@ -1645,6 +1662,8 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
       <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl">
       <Transition name="app-page" mode="out-in">
       <div :key="activeTab" class="flex min-h-0 flex-1 flex-col">
+      <ModuleOff :view="offView || activeTab" />
+      <template v-if="!offView">
       <RAGChat
         v-if="activeTab === 'chat'"
         :messages="messages"
@@ -1723,7 +1742,8 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
         :source="handoffSource" @source-handled="handoffSource = ''" />
 
       <RuntimeView v-else-if="activeTab === 'runtime'" :use-remote="useRemote" />
-      <CodeQualityView v-else-if="activeTab === 'code-quality'" :files="files" @open-knowledge-base="activeTab = 'files'" @revision-removed="fetchFiles" @ask-agent="askAgentFromView" />
+      <CodeQualityView v-else-if="activeTab === 'code-quality'" :files="files" :roles="authProjects" @open-knowledge-base="activeTab = 'files'" @revision-removed="fetchFiles" @ask-agent="askAgentFromView" />
+      </template>
       </div>
       </Transition>
       </div>

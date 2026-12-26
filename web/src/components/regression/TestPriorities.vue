@@ -6,6 +6,9 @@
  */
 import { ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
+import { useModules } from '../../composables/useModules';
+
+const modules = useModules();
 
 type Row = { rank: number; kind: 'route' | 'page'; method: string; path: string; file: string; priority: number; risk: number;
   reasons: string[]; tested_by: string[] };
@@ -67,7 +70,7 @@ watch(() => [props.projectId, props.revisionId], () => { data.value = null; if (
               <td class="pr-2"><span class="font-mono">{{ row.method }} {{ row.path }}</span><div class="text-slate-500">{{ row.file }}</div></td>
               <td class="pr-2">{{ row.priority }}</td>
               <td class="text-slate-300">{{ row.reasons.join('; ') }}</td>
-              <td><button v-if="row.kind === 'route'" type="button" class="rounded border border-slate-700 px-2 py-1" @click="characterize(row)">Ask agent</button></td>
+              <td><button v-if="row.kind === 'route' && modules.on('chat')" type="button" class="rounded border border-slate-700 px-2 py-1" @click="characterize(row)">Ask agent</button></td>
             </tr>
           </tbody>
         </table>

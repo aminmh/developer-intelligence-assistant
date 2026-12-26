@@ -15,7 +15,7 @@ type Role = 'viewer' | 'operator' | 'admin' | null;
 function harness(role: Role = 'admin', secretValue = secret) {
   const routes = new Map<string, (req: any, res: any) => Promise<any>>();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map(method => [method,
-    (path: string, handler: (req: any, res: any) => Promise<any>) => routes.set(`${method.toUpperCase()} ${path}`, handler)]));
+    (path: string, ...chain: Array<(req: any, res: any) => Promise<any>>) => routes.set(`${method.toUpperCase()} ${path}`, chain.at(-1)!)]));
   const state = {
     role, user: { sub: 'alice' } as { sub: string } | null, calls: [] as { method: string; path: string; body: any; headers: any }[],
     environments: [{ environment: 'staging', enabled: true }] as unknown, sources: [source] as unknown,

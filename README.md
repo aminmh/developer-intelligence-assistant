@@ -470,6 +470,13 @@ names; check its `--help` and package source before selecting a published packag
 [one-step setup guide](docs/runtime-telemetry-overview.md#setting-up-a-php-project-in-one-step)
 for requirements, effects, and recovery.
 
+### Choosing modules
+An install can run only the parts it needs. `DIA_MODULES` in `api/.env` takes module names and the bundles
+`developer`, `team` and `all`; without it, every module runs. The sidebar, tabs and Settings follow the selection, a
+link to a page that is off says which module it needs, and **Settings > Modules** lists every module with its status and
+missing settings. Data of a module that is off is kept. The same containers still start. See
+[Choosing modules](docs/installation.md#choosing-modules).
+
 ### Misc
 Feedback button in chat, step-by-step progress while a query runs, session-scoped skip of
 re-indexing, exception logging to `logs/exceptions.log`, and a shared inset dropdown chevron on
@@ -602,6 +609,7 @@ Key environment variables / flags (with defaults):
 
 | Var | Default | Purpose |
 |---|---|---|
+| `DIA_MODULES` | empty (every module) | Modules and bundles this install runs, separated by commas |
 | `OLLAMA_BASE_URL` | `http://host.docker.internal:11434` | Ollama server |
 | `OLLAMA_EMBED_MODEL` | `BGE-M3` | Embedding model |
 | `OLLAMA_LLM_MODEL` | `gemma3-4b` | Chat/LLM model |

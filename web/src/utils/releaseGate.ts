@@ -14,6 +14,10 @@ export type GateFinding = {
   /** Absent on gates read under policy version 2 or earlier: those findings all came from saved sources. */
   origin?: Origin;
 };
+/** Whether the user may accept findings and record baselines, as the web server decides it; `*` stands for every project. */
+export const mayOperate = (projects: { project_id: string; role: string }[], projectId: string) => projects.some((project) =>
+  (project.project_id === projectId || project.project_id === '*') && ['operator', 'admin'].includes(project.role));
+
 /** A boundary rule the gate proposes from the base revision's dependency direction (gap handling clauses 7-8). */
 export type BoundarySuggestion = {
   rule_id: string; from: string; to: string; kind: 'forbid' | 'allow_only'; severity: 'error' | 'warning'; message: string;

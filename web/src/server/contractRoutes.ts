@@ -11,6 +11,7 @@
  *   the project that owns the contract.
  */
 import express, { type Express, type Request, type Response } from 'express';
+import { moduleRoutes } from './modules';
 
 type User = { sub: string } | null | undefined;
 
@@ -27,7 +28,8 @@ export const MAX_CONTRACT_BYTES = 10 * 1024 * 1024;
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const IDS = { source: /^cs_[0-9a-f]{32}$/, version: /^cv_[0-9a-f]{32}$/, attachment: /^ca_[0-9a-f]{32}$/ };
 
-export function registerContractRoutes(app: Express, deps: ContractDependencies): void {
+export function registerContractRoutes(server: Express, deps: ContractDependencies): void {
+  const app = moduleRoutes(server, 'frontend');
   const python = async (path: string, init: RequestInit = {}, timeoutMs = 15_000) => {
     const response = await fetch(`${deps.apiUrl}/contracts${path}`, {
       ...init,

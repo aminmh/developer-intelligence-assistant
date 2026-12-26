@@ -6,6 +6,7 @@
  * Pass-throughs check project access here and forward only documented fields.
  */
 import type { Express, Response } from 'express';
+import { moduleRoutes, moduleRunning } from './modules';
 
 type User = { sub: string; email?: string } | null | undefined;
 type Membership = { project_id: string; subject: string; role: string | null };
@@ -33,7 +34,8 @@ export interface HandoffNotifier {
   reconcile: () => Promise<boolean>;
 }
 
-export function registerHandoffRoutes(app: Express, deps: HandoffDependencies): HandoffNotifier {
+export function registerHandoffRoutes(server: Express, deps: HandoffDependencies): HandoffNotifier {
+  const app = moduleRoutes(server, 'handoff');
   const log = deps.log ?? ((message: string) => console.warn(message));
   const call = (path: string, sub: string, init: RequestInit = {}, timeout = 30_000) => fetch(`${deps.apiUrl}${path}`, {
     ...init,
@@ -42,6 +44,7 @@ export function registerHandoffRoutes(app: Express, deps: HandoffDependencies): 
     signal: AbortSignal.timeout(timeout),
   });
   const system = async (path: string, body: unknown, what: string) => {
+    if (!await moduleRunning(server, 'handoff')) return false;   // the reconciliation repairs it once the module is on
     try {
       const response = await call(path, HANDOFF_SYSTEM_USER, { method: 'POST', body: JSON.stringify(body) });
       if (!response.ok) log(`Handoff: ${what} was not recorded (HTTP ${response.status}); the next reconciliation repairs it.`);

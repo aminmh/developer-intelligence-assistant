@@ -272,6 +272,7 @@ from inspection.http import router as inspection_router  # noqa: E402 — after 
 from modules.http import modules_router  # noqa: E402 — after app exists
 from modules.startup import start_modules  # noqa: E402 — after app exists
 from routers.bug_reporting import router as bug_reporting_router  # noqa: E402 — after app exists
+from routers.code_tools import router as code_tools_router  # noqa: E402 — after app exists
 from routers.developer_logs import router as developer_logs_router  # noqa: E402 — after app exists
 from routers.embedding_jobs import router as embedding_jobs_router  # noqa: E402 — after app exists
 from routers.framework_updates import router as framework_updates_router  # noqa: E402 — after app exists
@@ -293,7 +294,7 @@ for core_router in (
     telemetry_router, telemetry_host_router, telemetry_git_router, telemetry_chat_router, telemetry_project_list_router,
     telemetry_working_tree_router, inspection_router, developer_logs_router, system_router, embedding_jobs_router,
     revisions_router, project_settings_router, remote_consent_router, runs_router, data_admin_router,
-    bug_reporting_router, framework_updates_router,
+    bug_reporting_router, framework_updates_router, code_tools_router,
 ):
     app.include_router(core_router)
 

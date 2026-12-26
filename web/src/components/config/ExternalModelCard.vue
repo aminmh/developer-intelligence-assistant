@@ -4,6 +4,10 @@ import { Zap, RefreshCw, CheckCircle, AlertTriangle } from 'lucide-vue-next';
 import { RAGConfig } from '../../types';
 import { makeRequest } from '../../ui/makeRequest';
 import { toast } from '../../composables/useToasts';
+import { useModules } from '../../composables/useModules';
+import ModulePartOff from '../../components/ModulePartOff.vue';
+
+const modules = useModules();
 
 const { config, updateField } = defineProps<{
   config: RAGConfig;
@@ -311,7 +315,8 @@ onMounted(() => {
           placeholder="Leave blank to keep the saved key"
         />
         <p class="text-[9px] text-slate-500">Stored by the API service and never returned to the browser. Cohere uses Embed v5 Pro for indexing and Fast for queries.</p>
-        <div class="pt-3 border-t border-slate-800 space-y-2">
+        <ModulePartOff module="chat" part="Route feedback vectors" />
+        <div v-if="modules.on('chat')" class="pt-3 border-t border-slate-800 space-y-2">
           <div class="flex items-center justify-between gap-3">
             <div>
               <p class="text-[10px] text-slate-300">Route feedback vectors</p>

@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from 'express';
+import { moduleRoutes } from './modules';
 
 type User = { sub: string } | null;
 type Dependencies = {
@@ -11,7 +12,8 @@ type Dependencies = {
 
 // Saved analyses and imports currently have no project ownership metadata.
 // Limit drafts to the existing global administrator until that is available.
-export function registerSchemaDraftRoutes(app: Express, dependencies: Dependencies) {
+export function registerSchemaDraftRoutes(server: Express, dependencies: Dependencies) {
+  const app = moduleRoutes(server, 'schema');
   const forward = async (req: Request, res: Response, path: string) => {
     const user = dependencies.getUser(res);
     if (!user?.sub) return res.status(401).json({ detail: 'Sign in to use schema drafts.' });

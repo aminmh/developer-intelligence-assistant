@@ -19,6 +19,8 @@ services:
       TUSD_HOOK_SECRET: ${TUSD_HOOK_SECRET}
       DOWNLOAD_TOKEN_SECRET: ${DOWNLOAD_TOKEN_SECRET}
       RAG_CALLBACK_SECRET: ${RAG_CALLBACK_SECRET}
+      # Modules and bundles to run (docs/installation.md, "Choosing modules"); empty runs all of them.
+      DIA_MODULES: ${DIA_MODULES:-}
       APP_DEPLOYMENT_MODE: ${APP_DEPLOYMENT_MODE:-developer}
       ANALYZER_WORKER_CA_FILE: /run/analyzer-tls/worker-ca.crt
       ANALYZER_WORKER_CLIENT_CERT_FILE: /run/analyzer-tls/api.crt

@@ -100,6 +100,10 @@ The outcome is also posted as a commit status (`release-gate/<environment>`) lin
 
 The step waits while a regression check runs (up to 30 minutes), prints what blocks or needs acceptance, and exits `0` on `pass`, `1` on `block` or `incomplete`, `2` on `conditional` (or `0` with `allow-conditional`), `3` when the repository matches no project or several.
 
+When the Release gate module is switched off in Developer Assistant, the step reports `incomplete (module_disabled)` and
+exits `1`. With `mode: record-baseline` it prints a warning that nothing was recorded and exits `0`, because the deploy
+already happened. A pipeline that pins an older version of the step fails with exit code `22` in both cases.
+
 The runner needs `bash`, `curl` and `jq`. Tests: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py`.
 
 ## Without a CI file

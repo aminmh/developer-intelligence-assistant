@@ -6,6 +6,7 @@ import { deployEventFromGitHub, forwardDeployEvent } from './releaseStatusPublis
 import { CHECKIN_WEBHOOK_EVENTS, mapWebhookEvent } from './githubCheckins';
 import { checkAccess, findHook, providerTarget, registerHook, registryNow, requestTestDelivery, step, waitForDelivery, WEBHOOK_EVENTS,
   type Step } from './gitHandshake';
+import { moduleRunning, needs } from './modules';
 
 type AuthUser = { sub: string; email?: string; name?: string } | null;
 
@@ -540,7 +541,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       // A successful deploy records the environment's release baseline (release-gate-automation spec clause 5).
       let event;
       try { event = deployEventFromGitHub(JSON.parse(rawBody.toString('utf8'))); } catch { event = null; }
-      if (!event) return res.status(202).json({ accepted: true, ignored: true });
+      if (!event || !await moduleRunning(app, 'release-gate')) return res.status(202).json({ accepted: true, ignored: true });
       try {
         const forwarded = await forwardDeployEvent(dependencies.apiUrl, dependencies.internalSecret, event);
         return res.status(forwarded.status).json(forwarded.status === 202 ? { accepted: true, ...(forwarded.body as object) }
@@ -549,6 +550,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
     const githubEvent = req.header('x-github-event') || '';
     if (CHECKIN_WEBHOOK_EVENTS.has(githubEvent)) {
+      if (!await moduleRunning(app, 'check-ins')) return res.status(202).json({ accepted: true, ignored: true });
       // CI runs, closed pull requests and Dependabot alerts become check-in events for the tracked branch
       // (.archcore/check-in-calendar/check-in-source-events.spec.md clause 12).
       try {
@@ -652,7 +654,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   credentialRoute('delete', (id) => callCredentialHelper(id, 'code-quality-bearer-manage', 'DELETE', {}),
     'The Bearer token could not be removed from the OS credential store.');
 
-  app.get('/api/code-quality/projects/:projectId/revisions/:revisionId/performance/routes', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/revisions/:revisionId/performance/routes', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/performance/routes`;
@@ -660,7 +662,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Sampled Runtime routes are unavailable.' }); }
   });
 
-  app.post('/api/code-quality/projects/:projectId/performance/runs', async (req, res) => {
+  app.post('/api/code-quality/projects/:projectId/performance/runs', needs('code-quality'), async (req, res) => {
     try {
       const user = operator(res, req.params.projectId); if (!user) return;
       const targetId = String(req.body?.target_id || '');
@@ -682,14 +684,14 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Performance benchmark could not be started. Check the target and authentication, then retry.' }); }
   });
 
-  app.get('/api/code-quality/projects/:projectId/performance/runs', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/performance/runs', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       return await reply(res, await forward(perfPath(req.params.projectId, '/runs'), user), 'Performance history is unavailable.');
     } catch { return res.status(502).json({ detail: 'Performance history is unavailable.' }); }
   });
 
-  app.get('/api/code-quality/projects/:projectId/performance/runs/:runId', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/performance/runs/:runId', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       return await reply(res, await forward(perfPath(req.params.projectId, `/runs/${encodeURIComponent(req.params.runId)}`), user),
@@ -697,7 +699,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Performance run is unavailable.' }); }
   });
 
-  app.delete('/api/code-quality/projects/:projectId/performance/runs/:runId', async (req, res) => {
+  app.delete('/api/code-quality/projects/:projectId/performance/runs/:runId', needs('code-quality'), async (req, res) => {
     try {
       const user = operator(res, req.params.projectId); if (!user) return;
       return await reply(res, await forward(perfPath(req.params.projectId, `/runs/${encodeURIComponent(req.params.runId)}`), user,
@@ -705,7 +707,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'The benchmark run could not be cancelled or deleted.' }); }
   });
 
-  app.get('/api/code-quality/projects/:projectId/performance/runs/:runId/traces', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/performance/runs/:runId/traces', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       return await reply(res, await forward(perfPath(req.params.projectId, `/runs/${encodeURIComponent(req.params.runId)}/traces`), user),
@@ -713,7 +715,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Traced benchmark requests are unavailable.' }); }
   });
 
-  app.get('/api/code-quality/projects/:projectId/performance/runs/:runId/script', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/performance/runs/:runId/script', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const upstream = await forward(perfPath(req.params.projectId, `/runs/${encodeURIComponent(req.params.runId)}/script`), user);
@@ -724,7 +726,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'The k6 script could not be exported.' }); }
   });
 
-  app.post('/api/code-quality/projects/:projectId/performance/compare', async (req, res) => {
+  app.post('/api/code-quality/projects/:projectId/performance/compare', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       return await reply(res, await forward(perfPath(req.params.projectId, '/compare'), user,
@@ -751,7 +753,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
-  app.get('/api/code-quality/preferences', async (_req, res) => {
+  app.get('/api/code-quality/preferences', needs('code-quality'), async (_req, res) => {
     try {
       const user = authenticated(res);
       if (!user) return;
@@ -761,7 +763,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
-  app.put('/api/code-quality/preferences', async (req, res) => {
+  app.put('/api/code-quality/preferences', needs('code-quality'), async (req, res) => {
     try {
       const user = authenticated(res);
       if (!user) return;
@@ -773,7 +775,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
-  app.get('/api/code-quality/projects/:projectId/exclusions', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/exclusions', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/exclusions`;
@@ -783,7 +785,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
-  app.put('/api/code-quality/projects/:projectId/exclusions', async (req, res) => {
+  app.put('/api/code-quality/projects/:projectId/exclusions', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/exclusions`;
@@ -795,14 +797,14 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
-  app.get('/api/code-quality/projects/:projectId/business-rules', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/business-rules', needs('business-rules'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       return await reply(res, await forward(`/code-quality/projects/${encodeURIComponent(req.params.projectId)}/business-rules`, user), 'Business rules are unavailable.');
     } catch { return res.status(502).json({ detail: 'Business rules are unavailable.' }); }
   });
 
-  app.post('/api/code-quality/projects/:projectId/business-rules', async (req, res) => {
+  app.post('/api/code-quality/projects/:projectId/business-rules', needs('business-rules'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/business-rules`;
@@ -810,7 +812,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Business rule could not be saved.' }); }
   });
 
-  app.put('/api/code-quality/projects/:projectId/business-rules/:ruleId', async (req, res) => {
+  app.put('/api/code-quality/projects/:projectId/business-rules/:ruleId', needs('business-rules'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/business-rules/${encodeURIComponent(req.params.ruleId)}`;
@@ -818,7 +820,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Business rule could not be updated.' }); }
   });
 
-  app.delete('/api/code-quality/projects/:projectId/business-rules/:ruleId', async (req, res) => {
+  app.delete('/api/code-quality/projects/:projectId/business-rules/:ruleId', needs('business-rules'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/business-rules/${encodeURIComponent(req.params.ruleId)}`;
@@ -826,7 +828,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Business rule could not be deleted.' }); }
   });
 
-  app.get('/api/code-quality/projects/:projectId/outline', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/outline', needs('business-rules'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const base = '/code-quality/projects/' + encodeURIComponent(req.params.projectId) + '/outline';
@@ -847,7 +849,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Outline settings are unavailable.' }); }
   });
 
-  app.put('/api/code-quality/projects/:projectId/outline', async (req, res) => {
+  app.put('/api/code-quality/projects/:projectId/outline', needs('business-rules'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const base = '/code-quality/projects/' + encodeURIComponent(req.params.projectId) + '/outline';
@@ -888,7 +890,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Outline settings could not be saved.' }); }
   });
 
-  app.delete('/api/code-quality/projects/:projectId/outline', async (req, res) => {
+  app.delete('/api/code-quality/projects/:projectId/outline', needs('business-rules'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const base = '/code-quality/projects/' + encodeURIComponent(req.params.projectId) + '/outline';
@@ -905,7 +907,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Outline connection could not be removed.' }); }
   });
 
-  app.post('/api/code-quality/projects/:projectId/outline/collections', async (req, res) => {
+  app.post('/api/code-quality/projects/:projectId/outline/collections', needs('business-rules'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const base = '/code-quality/projects/' + encodeURIComponent(req.params.projectId) + '/outline';
@@ -928,7 +930,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Outline collections could not be loaded.' }); }
   });
 
-  app.get('/api/code-quality/projects/:projectId/outline/documents', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/outline/documents', needs('business-rules'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const base = '/code-quality/projects/' + encodeURIComponent(req.params.projectId) + '/outline';
@@ -963,6 +965,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   };
   const ruleSyncUser = { sub: 'system:business-rule-sync' };
   const runScheduledRuleSync = async () => {
+    if (!await moduleRunning(app, 'business-rules')) return;
     try {
       const listed = await forward('/code-quality/outline/connections', ruleSyncUser);
       if (!listed.ok) return;
@@ -979,7 +982,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     setInterval(() => void runScheduledRuleSync(), ruleSyncInterval).unref?.();
   }
 
-  app.post('/api/code-quality/projects/:projectId/outline/sync', async (req, res) => {
+  app.post('/api/code-quality/projects/:projectId/outline/sync', needs('business-rules'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const configResponse = await forward(`/code-quality/projects/${encodeURIComponent(req.params.projectId)}/outline`, user);
@@ -1008,7 +1011,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   };
   const ruleKnowledgeRoute = (method: 'get' | 'post' | 'put', suffix: string, upstreamSuffix: (req: any) => string,
     fallback: string) => {
-    app[method](`/api/code-quality/projects/:projectId/rule-knowledge${suffix}`, async (req, res) => {
+    app[method](`/api/code-quality/projects/:projectId/rule-knowledge${suffix}`, needs('business-rules'), async (req, res) => {
       try {
         const user = allowed(res, req.params.projectId); if (!user) return;
         const init: RequestInit = method === 'get' ? {} : { method: method.toUpperCase(), body: JSON.stringify(req.body ?? {}) };
@@ -1026,7 +1029,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   ruleKnowledgeRoute('get', '/runtime', (req) => '/runtime' + queryString(req.query, ['revision_id']), 'Business rule runtime data is unavailable.');
   ruleKnowledgeRoute('post', '/:docId/tests', (req) => `/${encodeURIComponent(req.params.docId)}/tests`, 'Test skeletons could not be generated.');
 
-  app.post('/api/code-quality/projects/:projectId/outline/credential', async (req, res) => {
+  app.post('/api/code-quality/projects/:projectId/outline/credential', needs('business-rules'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const base = '/code-quality/projects/' + encodeURIComponent(req.params.projectId) + '/outline';
@@ -1077,7 +1080,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
-  app.post('/api/code-quality/projects/:projectId/external-analyzers/sonarqube/check', async (req, res) => {
+  app.post('/api/code-quality/projects/:projectId/external-analyzers/sonarqube/check', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const base = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/external-analyzers`;
@@ -1113,7 +1116,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
 
   // The Check-ins view lists the project's open SonarQube issues next to its Sentry issues. The saved token is read from the
   // OS credential store here and handed to the API for this one call; it never reaches the browser.
-  app.get('/api/code-quality/projects/:projectId/external-analyzers/sonarqube/issues', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/external-analyzers/sonarqube/issues', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const base = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/external-analyzers`;
@@ -1191,7 +1194,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(503).json({ detail: 'The SonarQube token could not be removed from the OS credential store.' }); }
   });
 
-  app.get('/api/code-quality/projects/:projectId/reports', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/reports', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId);
       if (!user) return;
@@ -1202,7 +1205,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
-  app.get('/api/code-quality/projects/:projectId/reports/:reportId', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/reports/:reportId', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId);
       if (!user) return;
@@ -1213,7 +1216,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
-  app.delete('/api/code-quality/projects/:projectId/reports/:reportId', async (req, res) => {
+  app.delete('/api/code-quality/projects/:projectId/reports/:reportId', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId);
       if (!user) return;
@@ -1224,7 +1227,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
-  app.get('/api/code-quality/projects/:projectId/revisions/:revisionId/source', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/revisions/:revisionId/source', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId);
       if (!user) return;
@@ -1243,7 +1246,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
-  app.get('/api/code-quality/projects/:projectId/revisions/:revisionId/directories', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/revisions/:revisionId/directories', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId);
       if (!user) return;
@@ -1308,7 +1311,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Revision removal could not complete. Retry after checking API availability.' }); }
   });
 
-  app.get('/api/code-quality/projects/:projectId/revisions/:revisionId/precheck', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/revisions/:revisionId/precheck', needs('code-quality'), async (req, res) => {
     const user = allowed(res, req.params.projectId);
     if (!user) return;
     try {
@@ -1322,7 +1325,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   // False-positive marks: a reviewer says a finding's rule is not a real problem, with a short reason. Later assessments
   // leave it out of the score and tell the model. Reading needs project access; changing marks needs an operator, and a mark
   // for all projects needs the global administrator because it changes other projects' scores.
-  app.get('/api/code-quality/projects/:projectId/false-positives', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/false-positives', needs('code-quality'), async (req, res) => {
     const user = allowed(res, req.params.projectId);
     if (!user) return;
     try {
@@ -1331,7 +1334,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'The false-positive marks could not be read. Check API availability and retry.' }); }
   });
 
-  app.post('/api/code-quality/projects/:projectId/false-positives', async (req, res) => {
+  app.post('/api/code-quality/projects/:projectId/false-positives', needs('code-quality'), async (req, res) => {
     const user = allowed(res, req.params.projectId);
     if (!user) return;
     if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
@@ -1346,7 +1349,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'The false positive could not be saved. Check API availability and retry.' }); }
   });
 
-  app.delete('/api/code-quality/projects/:projectId/false-positives/:markId', async (req, res) => {
+  app.delete('/api/code-quality/projects/:projectId/false-positives/:markId', needs('code-quality'), async (req, res) => {
     const user = allowed(res, req.params.projectId);
     if (!user) return;
     if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
@@ -1361,7 +1364,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   // AI suggestions on a report: a fix for one piece of evidence, or an improvement plan for the whole assessment. A developer
   // starts each with a button; nothing is applied. Starting one sends report text and source to the remote model, so it needs
   // an operator (and the project's remote-model consent, which the API checks).
-  app.get('/api/code-quality/projects/:projectId/reports/:reportId/suggestions', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/reports/:reportId/suggestions', needs('code-quality'), async (req, res) => {
     const user = allowed(res, req.params.projectId);
     if (!user) return;
     try {
@@ -1370,7 +1373,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'The AI suggestions could not be read. Check API availability and retry.' }); }
   });
 
-  app.post('/api/code-quality/projects/:projectId/reports/:reportId/suggestions', async (req, res) => {
+  app.post('/api/code-quality/projects/:projectId/reports/:reportId/suggestions', needs('code-quality'), async (req, res) => {
     const user = allowed(res, req.params.projectId);
     if (!user) return;
     if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
@@ -1383,7 +1386,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   });
 
   // The newest background assessment of a revision: lets a reloaded or re-opened page follow a run it started.
-  app.get('/api/code-quality/projects/:projectId/revisions/:revisionId/assessment-run', async (req, res) => {
+  app.get('/api/code-quality/projects/:projectId/revisions/:revisionId/assessment-run', needs('code-quality'), async (req, res) => {
     const user = allowed(res, req.params.projectId);
     if (!user) return;
     try {
@@ -1393,7 +1396,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   });
 
   // Only the user who started an assessment may cancel it; the API checks that and stops its live checks.
-  app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/assessment-run/:runId/cancel', async (req, res) => {
+  app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/assessment-run/:runId/cancel', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/assessment-run/${encodeURIComponent(req.params.runId)}/cancel`;
@@ -1402,7 +1405,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   });
 
   // The developer's answer to a live part waiting for authentication. Nothing here stores or logs it.
-  app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/assessment-run/:runId/authenticate', async (req, res) => {
+  app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/assessment-run/:runId/authenticate', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
@@ -1413,7 +1416,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Authentication could not be tried. Check API availability and retry.' }); }
   });
 
-  app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/assess', async (req, res) => {
+  app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/assess', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId);
       if (!user) return;
@@ -1485,7 +1488,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   const ruleUser = (res: Response, projectId: unknown) =>
     typeof projectId === 'string' && projectId ? allowed(res, projectId) : authenticated(res);
 
-  app.get('/api/code-quality/rules', async (req, res) => {
+  app.get('/api/code-quality/rules', needs('code-quality'), async (req, res) => {
     try {
       const projectId = typeof req.query.project_id === 'string' ? req.query.project_id : '';
       const user = ruleUser(res, projectId); if (!user) return;
@@ -1494,28 +1497,28 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Custom rules are unavailable.' }); }
   });
 
-  app.post('/api/code-quality/rules', async (req, res) => {
+  app.post('/api/code-quality/rules', needs('code-quality'), async (req, res) => {
     try {
       const user = ruleUser(res, req.body?.scope === 'project' ? req.body?.project_id : ''); if (!user) return;
       return await reply(res, await forward('/code-quality/rules', user, { method: 'POST', body: JSON.stringify(req.body) }), 'Rule set could not be saved.');
     } catch { return res.status(502).json({ detail: 'Rule set could not be saved.' }); }
   });
 
-  app.post('/api/code-quality/rules/generate', async (req, res) => {
+  app.post('/api/code-quality/rules/generate', needs('code-quality'), async (req, res) => {
     try {
       const user = authenticated(res); if (!user) return;
       return await reply(res, await forward('/code-quality/rules/generate', user, { method: 'POST', body: JSON.stringify(req.body) }), 'The rule could not be generated.');
     } catch { return res.status(502).json({ detail: 'The rule could not be generated. Retry.' }); }
   });
 
-  app.post('/api/code-quality/rules/test', async (req, res) => {
+  app.post('/api/code-quality/rules/test', needs('code-quality'), async (req, res) => {
     try {
       const user = authenticated(res); if (!user) return;
       return await reply(res, await forward('/code-quality/rules/test', user, { method: 'POST', body: JSON.stringify(req.body) }), 'Rule tests could not run.');
     } catch { return res.status(502).json({ detail: 'Rule tests could not run.' }); }
   });
 
-  app.put('/api/code-quality/rules/:ruleId', async (req, res) => {
+  app.put('/api/code-quality/rules/:ruleId', needs('code-quality'), async (req, res) => {
     try {
       const user = ruleUser(res, req.body?.scope === 'project' ? req.body?.project_id : ''); if (!user) return;
       return await reply(res, await forward(`/code-quality/rules/${encodeURIComponent(req.params.ruleId)}`, user,
@@ -1523,7 +1526,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Rule set could not be updated.' }); }
   });
 
-  app.post('/api/code-quality/rules/:ruleId/test', async (req, res) => {
+  app.post('/api/code-quality/rules/:ruleId/test', needs('code-quality'), async (req, res) => {
     try {
       const user = authenticated(res); if (!user) return;
       return await reply(res, await forward(`/code-quality/rules/${encodeURIComponent(req.params.ruleId)}/test`, user,
@@ -1531,7 +1534,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Rule tests could not run.' }); }
   });
 
-  app.patch('/api/code-quality/rules/:ruleId/enabled', async (req, res) => {
+  app.patch('/api/code-quality/rules/:ruleId/enabled', needs('code-quality'), async (req, res) => {
     try {
       const user = authenticated(res); if (!user) return;
       return await reply(res, await forward(`/code-quality/rules/${encodeURIComponent(req.params.ruleId)}/enabled`, user,
@@ -1539,7 +1542,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Rule state could not be changed.' }); }
   });
 
-  app.delete('/api/code-quality/rules/:ruleId', async (req, res) => {
+  app.delete('/api/code-quality/rules/:ruleId', needs('code-quality'), async (req, res) => {
     try {
       const user = authenticated(res); if (!user) return;
       return await reply(res, await forward(`/code-quality/rules/${encodeURIComponent(req.params.ruleId)}`, user,
@@ -1547,7 +1550,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Rule set could not be deleted.' }); }
   });
 
-  app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/rules/preview', async (req, res) => {
+  app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/rules/preview', needs('code-quality'), async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
       const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/rules/preview`;
