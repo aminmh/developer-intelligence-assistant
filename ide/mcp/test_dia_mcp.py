@@ -206,6 +206,13 @@ class Stub:
                                  {"finding_id": "fnd_3", "effect": "advisory", "severity": "low", "category": "runtime",
                                   "summary": "Sentry noise"}],
                     "checks": [{"name": "contracts", "status": "block", "reason": None}], "acceptances": []}, 200
+        if path == f"{shop}/events":
+            return {"events": [row for row in getattr(self, "events", []) if row["seq"] > int(query["after"])],
+                    "latest_seq": max([row["seq"] for row in getattr(self, "events", [])] + [int(query["after"])])}, 200
+        if path.startswith(f"{shop}/events/") and method == "GET":
+            return getattr(self, "details", {}).get(path.rsplit("/", 1)[1], ({"detail": "Its code could not be read."}, 502))
+        if path == f"{shop}/api-handler":
+            return self.handler, 200
         if path == f"{shop}/contracts/consumers" and query.get("field"):
             return {"method": query.get("method"), "path": query.get("path"), "field": query["field"], "sources": [],
                     "consumers": [{"project_id": "web", "contract": "Shop API", "available": True, "operation": "GET /orders",
@@ -253,7 +260,8 @@ class McpServerTest(unittest.TestCase):
                                  "get_component_impact", "get_selected_component",
                                  "find_existing_implementation", "get_ui_map",
                                  "get_component", "list_api_operations", "get_api_operation", "check_api_contract",
-                                 "get_api_consumers", "generate_api_client", "get_project_context",
+                                 "get_api_consumers", "get_api_changes", "get_api_handler",
+                                 "generate_api_client", "get_project_context",
                                  "get_reentry_brief", "get_handoff_notes", "save_handoff_draft", "record_work_log",
                                  "get_work_log"])
         self.assertIn("get_api_consumers", init["result"]["instructions"])
@@ -423,6 +431,95 @@ class McpServerTest(unittest.TestCase):
             {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n", capture_output=True, text=True, timeout=20)
         self.assertEqual(json.loads(done.stdout)["result"]["tools"][0]["name"], "validate_changes")
 
+
+
+class ApiChangesTest(unittest.TestCase):
+    setUp, call = McpServerTest.setUp, McpServerTest.call
+
+    def data(self, args=None, name="get_api_changes"):
+        result = self.call(name, {"project": "shop", **(args or {})})
+        self.assertFalse(result["isError"], result)
+        return result["structuredContent"]
+
+    def event(self, seq, operation="GET /orders/{id}", **more):
+        """One listed event, and its detail with one call in this project."""
+        item = {"severity": "breaking", "code": "field_removed", "message": "customer was removed", "operation": operation}
+        row = {"seq": seq, "event_id": f"ce_{seq}", "source_id": CS1, "to_version_id": CV1, "provider_project_id": "backend", "kind": "contract",
+               "max_severity": "breaking", "created_at": "2026-12-25T10:00:00Z", "headline": [item], "item_count": 1, "acknowledged": False,
+               "origin": {"commit_sha": "c" * 40, "branch": "main", "author": "Amin", "indexed_at": None}, **more}
+        self.stub.events = [row, *getattr(self.stub, "events", [])]
+        self.stub.details = {**getattr(self.stub, "details", {}), row["event_id"]: ({
+            "event": {**row, "items": [item], "origin": {"author_email": "dev@example.com"}}, "contract": {"name": "Shop API"},
+            "entries": [{"operation": operation, "severity": "breaking", "items": [item],
+                         "calls": [{"file": "src/api.ts", "line": 4, "symbol": "load", "request": operation}]}], "notes": []}, 200)}
+
+    def test_changes_come_newest_first_with_commit_and_calls_and_nothing_is_marked_as_seen(self):
+        for seq in range(1, 26):
+            self.event(seq)
+        answer = self.data()
+        self.assertEqual([row["event_id"] for row in answer["changes"]], [f"ce_{seq}" for seq in range(25, 5, -1)])
+        self.assertEqual((answer["changes_total"], answer["cursor"], answer["older_changes_left_out"]), (25, 25, True))
+        first = answer["changes"][0]
+        self.assertEqual((first["kind"], first["severity"], first["final"], first["time"]), ("contract", "breaking", True, "2026-12-25T10:00:00Z"))
+        self.assertEqual(first["commit"], {"commit_sha": "c" * 40, "branch": "main", "author": "Amin"})
+        self.assertEqual(first["operations"][0]["calls"], [{"file": "src/api.ts", "line": 4, "symbol": "load", "request": "GET /orders/{id}"}])
+        self.assertNotIn("example.com", json.dumps(answer))
+        self.assertEqual({request["method"] for request in self.stub.requests}, {"GET"})      # no acknowledgement
+
+    def test_later_changes_and_the_next_cursor(self):
+        self.event(7), self.event(9)
+        later = self.data({"after": 7})
+        self.assertEqual(([row["event_id"] for row in later["changes"]], later["cursor"]), (["ce_9"], 9))
+        self.assertEqual((self.data({"after": 9})["changes"], self.data({"after": 9})["cursor"]), ([], 9))
+        self.assertTrue(self.call("get_api_changes", {"project": "shop", "after": "x"})["isError"])
+
+    def test_one_operation_by_template_or_address_with_or_without_the_base_path(self):
+        self.event(1), self.event(2, "GET /orders"), self.event(3, "DELETE /orders/{id}")
+        for path in ("/orders/{id}", "/orders/42", "/api/orders/{order}", "https://shop.test/api/orders/42?x=1"):
+            self.assertEqual([row["event_id"] for row in self.data({"path": path, "method": "GET"})["changes"]], ["ce_1"], path)
+        self.assertEqual([row["event_id"] for row in self.data({"path": "/orders/{id}"})["changes"]], ["ce_3", "ce_1"])
+        self.assertEqual(self.data({"path": "/admin/orders"})["changes"], [])      # another endpoint, not a base path
+        self.assertTrue(self.call("get_api_changes", {"project": "shop", "method": "GET"})["isError"])
+
+    def test_an_operation_beyond_the_five_listed_changes_is_found(self):
+        self.event(1)
+        self.stub.events[0] |= {"headline": [{"severity": "breaking", "message": "x", "operation": "GET /other"}], "item_count": 6}
+        self.assertEqual(self.data({"path": "/orders/{id}"})["changes_total"], 1)
+
+    def test_drafts_branches_and_running_reviews_are_not_final(self):
+        self.event(1, kind="draft"), self.event(2, lane="feature/x"), self.event(3, kind="code", review="pending"), self.event(4, review="done")
+        rows = {row["event_id"]: row for row in self.data()["changes"]}
+        self.assertEqual([rows[f"ce_{seq}"]["final"] for seq in (1, 2, 3, 4)], [False, False, False, True])
+        for seq, word in ((1, "draft"), (2, "feature/x"), (3, "AI review")):
+            self.assertIn(word, rows[f"ce_{seq}"]["not_final_because"][0])
+
+    def test_a_change_whose_review_found_nothing_is_withdrawn_not_listed(self):
+        self.event(1), self.event(2, kind="code", review="cleared", max_severity=None, headline=[], item_count=0)
+        for args in ({}, {"path": "/orders/{id}"}):
+            answer = self.data(args)
+            self.assertEqual(([row["event_id"] for row in answer["changes"]], answer["changes_total"], answer["cursor"]), (["ce_1"], 1, 2))
+            self.assertEqual([row["event_id"] for row in answer["withdrawn"]], ["ce_2"])
+            self.assertIn("no effect", answer["note"])
+        self.assertEqual(self.stub.requests[0]["query"]["updates"], "1")
+
+    def test_a_change_whose_calls_cannot_be_read_is_still_listed(self):
+        self.event(1)
+        self.stub.details = {}
+        [row] = self.data()["changes"]
+        self.assertEqual(row["changes"], [{"severity": "breaking", "code": "field_removed", "message": "customer was removed", "operation": "GET /orders/{id}"}])
+        self.assertIn("could not be read", row["calls_unavailable"])
+
+    def test_the_back_end_code_of_an_endpoint(self):
+        found = {"handler": "OrderController@show", "file": "app/OrderController.php", "line": 14, "declared": "routes/api.php:3", "route": "GET /orders/{order}"}
+        self.stub.handler = {"hidden": 2, "source_refused": "Source code needs a personal IDE token.", "back_ends": [
+            {"project_id": "api", "matched_by": "contract", "available": True, "framework": "laravel", "commit_sha": "c" * 40, "handlers": [found]},
+            {"project_id": "node", "available": False, "reason": "Its routes could not be read.", "handlers": []}]}
+        answer = self.data({"method": "GET", "path": "/orders/{id}", "source": True}, "get_api_handler")
+        self.assertEqual(self.stub.requests[-1]["query"], {"method": "GET", "path": "/orders/{id}", "source": "1"})
+        self.assertEqual((answer["back_ends"][0]["handlers"], answer["back_ends"][0]["commit_sha"]), ([found], "c" * 40))
+        self.assertEqual(answer["back_ends"][1]["reason"], "Its routes could not be read.")
+        self.assertEqual((answer["back_ends_you_cannot_read"], answer["source_refused"]), (2, "Source code needs a personal IDE token."))
+        self.assertTrue(self.call("get_api_handler", {"project": "shop", "method": "GET"})["isError"])
 
 
 class RouteRequestsTest(unittest.TestCase):

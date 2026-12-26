@@ -96,20 +96,25 @@ class ContractStore:
                 from_revision_id TEXT, to_revision_id TEXT, max_severity TEXT, summary TEXT NOT NULL,
                 items TEXT NOT NULL, created_at TEXT NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS contract_change_events_source ON contract_change_events(source_id, seq)")
-            # Generated documents uploaded for a commit that is not indexed (ready) yet; ingested when it is.
+            # Generated documents uploaded for a commit whose archive is not stored yet; ingested when it is.
             db.execute("""CREATE TABLE IF NOT EXISTS contract_generated (
                 source_id TEXT NOT NULL, commit_sha TEXT NOT NULL, data BLOB NOT NULL, received_at TEXT NOT NULL,
                 PRIMARY KEY(source_id, commit_sha))""")
             # Added later: who changed what (origin), the consumer a usage event came from, draft and branch state,
-            # and the lane: NULL for the tracked branch, else the other branch the change was made on.
+            # and the lane: NULL for the tracked branch, else the other branch the change was made on. review: the state
+            # of a background AI review, NULL for an event that was final when it was recorded.
             columns = {row[1] for row in db.execute("PRAGMA table_info(contract_change_events)")}
-            for column in ("origin", "consumer_project_id", "state", "lane"):
+            for column in ("origin", "consumer_project_id", "state", "lane", "review"):
                 if column not in columns:
                     db.execute(f"ALTER TABLE contract_change_events ADD COLUMN {column} TEXT")
             # Versions per lane: '' is the source's tracked branch (what "latest" means); any other value is the
             # branch a version came from. Attachments remember the branch their own project tracks.
             if "lane" not in {row[1] for row in db.execute("PRAGMA table_info(contract_versions)")}:
                 db.execute("ALTER TABLE contract_versions ADD COLUMN lane TEXT NOT NULL DEFAULT ''")
+            # late=1: read from a revision after a newer one had been read. It is that revision's contract, and never
+            # the latest, so it is left out of the version list.
+            if "late" not in {row[1] for row in db.execute("PRAGMA table_info(contract_versions)")}:
+                db.execute("ALTER TABLE contract_versions ADD COLUMN late INTEGER NOT NULL DEFAULT 0")
             if "branch" not in {row[1] for row in db.execute("PRAGMA table_info(contract_attachments)")}:
                 db.execute("ALTER TABLE contract_attachments ADD COLUMN branch TEXT")
             # An operator-set link: the consumer project calls the provider project's API, with no contract between
@@ -224,7 +229,21 @@ class ContractStore:
     @staticmethod
     def _newest_valid(db: sqlite3.Connection, source_id: str, lane: str = "") -> sqlite3.Row | None:
         return db.execute("""SELECT * FROM contract_versions WHERE source_id=? AND state='valid' AND coalesce(lane,'')=?
-                             ORDER BY seq DESC LIMIT 1""", (source_id, lane or "")).fetchone()
+                             AND late=0 ORDER BY seq DESC LIMIT 1""", (source_id, lane or "")).fetchone()
+
+    @staticmethod
+    def _insert_version(db: sqlite3.Connection, source_id: str, model: dict[str, Any], content_hash: str,
+                        changes: dict[str, Any] | None, revision_id: str | None, lane: str, now: str, *,
+                        late: bool = False) -> str:
+        version_id = "cv_" + uuid4().hex
+        db.execute("""INSERT INTO contract_versions(version_id, source_id, state, content_hash, dialect, title,
+                      api_version, operation_count, schema_count, revision_id, model, changes, created_at, lane, late)
+                      VALUES (?, ?, 'valid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (version_id, source_id, content_hash, model["dialect"], model["title"], model["api_version"],
+                    len(model["operations"]), len(model["schemas"]), revision_id,
+                    json.dumps(model, sort_keys=True, separators=(",", ":")), json.dumps(changes), now, lane or "",
+                    int(late)))
+        return version_id
 
     def record_valid(self, source_id: str, model: dict[str, Any], content_hash: str,
                      revision_id: str | None = None, *, lane: str = "") -> tuple[dict[str, Any], bool]:
@@ -242,14 +261,9 @@ class ContractStore:
             newest = self._newest_valid(db, source_id, lane) or (self._newest_valid(db, source_id) if lane else None)
             created = newest is None or newest["content_hash"] != content_hash
             if created:
-                version_id = "cv_" + uuid4().hex
-                changes = diff_models(_load(newest["model"]) if newest else None, model)
-                db.execute("""INSERT INTO contract_versions(version_id, source_id, state, content_hash, dialect, title,
-                              api_version, operation_count, schema_count, revision_id, model, changes, created_at, lane)
-                              VALUES (?, ?, 'valid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                           (version_id, source_id, content_hash, model["dialect"], model["title"], model["api_version"],
-                            len(model["operations"]), len(model["schemas"]), revision_id,
-                            json.dumps(model, sort_keys=True, separators=(",", ":")), json.dumps(changes), now, lane or ""))
+                version_id = self._insert_version(db, source_id, model, content_hash,
+                                                  diff_models(_load(newest["model"]) if newest else None, model),
+                                                  revision_id, lane, now)
                 if not lane:
                     # A branch whose newest contract is now the tracked one was merged: all its open events close.
                     merged = [row["lane"] for row in db.execute(
@@ -299,10 +313,39 @@ class ContractStore:
             row = db.execute("SELECT * FROM contract_versions WHERE version_id=?", (version_id,)).fetchone()
         return self._version(row)
 
+    def record_late(self, source_id: str, revision_id: str, state: str, *, model: dict[str, Any] | None = None,
+                    content_hash: str | None = None, lane: str = "") -> dict[str, Any] | None:
+        """Record what an older revision carried after a newer one was read: only that revision's own contract.
+
+        The latest version, the source's status and the change events stay as they are. Returns the version.
+        """
+        now, row = _now(), None
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM contract_sources WHERE source_id=?", (source_id,)).fetchone() is None:
+                raise ContractNotFound("No such contract source.")
+            if model is not None:
+                same = db.execute("""SELECT version_id FROM contract_versions WHERE source_id=? AND state='valid'
+                                     AND content_hash=? ORDER BY seq DESC LIMIT 1""", (source_id, content_hash)).fetchone()
+                version_id = same["version_id"] if same else self._insert_version(
+                    db, source_id, model, content_hash or "", None, revision_id, lane, now, late=True)
+                row = db.execute("SELECT * FROM contract_versions WHERE version_id=?", (version_id,)).fetchone()
+            db.execute("""INSERT OR REPLACE INTO contract_revisions(source_id, revision_id, version_id, state, created_at)
+                          VALUES (?, ?, ?, ?, ?)""",
+                       (source_id, revision_id, row["version_id"] if row else None, state, now))
+        return self._version(row) if row else None
+
+    def revisions_read(self, source_id: str) -> set[str]:
+        """Revisions whose contract is known: a valid document, or none at the source's path."""
+        with self._connect() as db:
+            rows = db.execute("SELECT revision_id FROM contract_revisions WHERE source_id=? AND state IN ('valid','missing')",
+                              (source_id,)).fetchall()
+        return {row["revision_id"] for row in rows}
+
     def list_versions(self, source_id: str) -> list[dict[str, Any]]:
         """Newest first, valid versions and failed attempts together, without models."""
         with self._connect() as db:
-            rows = db.execute("SELECT * FROM contract_versions WHERE source_id=? ORDER BY seq DESC LIMIT ?",
+            rows = db.execute("SELECT * FROM contract_versions WHERE source_id=? AND late=0 ORDER BY seq DESC LIMIT ?",
                               (source_id, MAX_LISTED_VERSIONS)).fetchall()
         return [self._version(row) for row in rows]
 
@@ -457,7 +500,7 @@ class ContractStore:
     # ── generated documents waiting for their commit ─────────────────────────
 
     def put_generated(self, source_id: str, commit_sha: str, data: bytes) -> None:
-        """Keep a generated document until its commit's revision is ready (the newest few hundred are kept)."""
+        """Keep a generated document until its commit's archive is stored (the newest few hundred are kept)."""
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT OR REPLACE INTO contract_generated(source_id, commit_sha, data, received_at) VALUES (?, ?, ?, ?)",
@@ -482,7 +525,8 @@ class ContractStore:
     def _event(row: sqlite3.Row, *, with_items: bool = True) -> dict[str, Any]:
         result = {key: row[key] for key in ("seq", "event_id", "source_id", "provider_project_id", "kind",
                                             "from_version_id", "to_version_id", "from_revision_id", "to_revision_id",
-                                            "max_severity", "created_at", "consumer_project_id", "state", "lane")}
+                                            "max_severity", "created_at", "consumer_project_id", "state", "lane",
+                                            "review")}
         result["summary"] = _load(row["summary"], {})
         result["origin"] = _load(row["origin"], None)
         if with_items:
@@ -493,8 +537,12 @@ class ContractStore:
                      max_severity: str | None, summary: dict[str, int], from_version_id: str | None = None,
                      to_version_id: str | None = None, from_revision_id: str | None = None,
                      to_revision_id: str | None = None, origin: dict[str, Any] | None = None,
-                     consumer_project_id: str | None = None, lane: str | None = None) -> dict[str, Any]:
-        """Store one change event. A draft replaces the same author's open draft for the source."""
+                     consumer_project_id: str | None = None, lane: str | None = None,
+                     review: str | None = None) -> dict[str, Any]:
+        """Store one change event. A draft replaces the same author's open draft for the source.
+
+        ``review="pending"`` marks an event that ``finish_review`` completes later.
+        """
         if kind not in EVENT_KINDS:
             raise ValueError("kind must be contract, code, usage, or draft.")
         if kind == "usage" and not consumer_project_id:
@@ -515,12 +563,41 @@ class ContractStore:
                               WHERE source_id=? AND kind='draft' AND state='open'""", (source_id,))
             db.execute("""INSERT INTO contract_change_events(event_id, source_id, provider_project_id, kind,
                           from_version_id, to_version_id, from_revision_id, to_revision_id, max_severity, summary,
-                          items, created_at, origin, consumer_project_id, state, lane)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                          items, created_at, origin, consumer_project_id, state, lane, review)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        (event_id, source_id, provider_project_id, kind, from_version_id, to_version_id,
                         from_revision_id, to_revision_id, max_severity, json.dumps(summary), json.dumps(items), _now(),
                         json.dumps(origin) if origin else None, consumer_project_id,
-                        "open" if kind == "draft" or lane else None, lane or None))
+                        "open" if kind == "draft" or lane else None, lane or None, review))
+            row = db.execute("SELECT * FROM contract_change_events WHERE event_id=?", (event_id,)).fetchone()
+        return self._event(row)
+
+    def pending_reviews(self) -> list[dict[str, Any]]:
+        """Events whose AI review has not ended, oldest first."""
+        with self._connect() as db:
+            rows = db.execute("SELECT * FROM contract_change_events WHERE review='pending' ORDER BY seq").fetchall()
+        return [self._event(row) for row in rows]
+
+    def finish_review(self, event_id: str, items: list[dict[str, Any]], *, max_severity: str | None,
+                      summary: dict[str, int], forget_acknowledgements: bool = False) -> dict[str, Any] | None:
+        """End a pending event's review with its final items; without items the event is ``cleared``.
+
+        The event gets a new, highest ``seq``, so clients that read "everything after my cursor" get it again. Returns
+        None when the event is not pending: its review ended before, or the event was deleted.
+        """
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            # sqlite_sequence remembers the highest seq ever used, also by deleted rows. Moving a row does not raise it.
+            seq = db.execute("SELECT seq FROM sqlite_sequence WHERE name='contract_change_events'").fetchone()
+            if seq is None or not db.execute(
+                    """UPDATE contract_change_events SET seq=?, items=?, max_severity=?, summary=?, review=?
+                       WHERE event_id=? AND review='pending'""",
+                    (seq["seq"] + 1, json.dumps(items), max_severity, json.dumps(summary),
+                     "done" if items else "cleared", event_id)).rowcount:
+                return None
+            db.execute("UPDATE sqlite_sequence SET seq=? WHERE name='contract_change_events'", (seq["seq"] + 1,))
+            if forget_acknowledgements:
+                db.execute("DELETE FROM contract_change_acks WHERE event_id=?", (event_id,))
             row = db.execute("SELECT * FROM contract_change_events WHERE event_id=?", (event_id,)).fetchone()
         return self._event(row)
 
@@ -532,10 +609,13 @@ class ContractStore:
         return self._event(row)
 
     def list_events(self, source_ids: list[str], *, kinds: tuple[str, ...] = EVENT_KINDS, after_seq: int = 0,
-                    limit: int = MAX_LISTED_EVENTS, with_items: bool = False) -> list[dict[str, Any]]:
+                    limit: int = MAX_LISTED_EVENTS, with_items: bool = False,
+                    updates: bool = False) -> list[dict[str, Any]]:
         """Events of the given sources and kinds with ``seq`` above ``after_seq``, newest first.
 
-        Drafts are listed only while open and younger than ``DRAFT_LIFETIME_HOURS``.
+        Drafts are listed only while open and younger than ``DRAFT_LIFETIME_HOURS``. ``updates`` is for clients that
+        know an event can change: they also get events under AI review that are not breaking so far, and, when they
+        ask with a cursor, the ones whose review found nothing.
         """
         if not source_ids or not kinds:
             return []
@@ -549,8 +629,11 @@ class ContractStore:
                                   AND kind IN ({kind_marks}) AND seq>?
                                   AND (kind!='draft' OR (state='open' AND created_at>?))
                                   AND (coalesce(lane,'')='' OR (state='open' AND created_at>?))
+                                  AND (coalesce(review,'done')='done' OR (review='pending' AND (max_severity='breaking' OR ?))
+                                       OR (review='cleared' AND ?))
                                   ORDER BY seq DESC LIMIT ?""",
                               (*source_ids, *kinds, after_seq, draft_cutoff, branch_cutoff,
+                               updates, updates and after_seq > 0,
                                max(1, min(limit, MAX_LISTED_EVENTS)))).fetchall()
         return [self._event(row, with_items=with_items) for row in rows]
 

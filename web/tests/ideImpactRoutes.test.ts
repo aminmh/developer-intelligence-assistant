@@ -17,6 +17,29 @@ test('the back-end code behind requests names only back ends the user can read',
   });
 });
 
+test('the code behind an endpoint: readable back ends only, and source for personal tokens only', async () => {
+  const route = 'GET /api/ide/projects/:projectId/api-handler';
+  const query = { method: 'get', path: '/orders/{id}', source: '1' };
+  const back = (project_id: string) => ({ project_id, available: true, handlers: [{ handler: 'OrderController@show' }] });
+  await withPython(() => ({ back_ends: [back('api'), back('payroll')] }), async (calls) => {
+    const { call } = ideApi(['web', 'api']);
+    assert.equal((await call(route, { params: { projectId: 'payroll' }, query })).statusCode, 403);
+    for (const bad of [{ method: 'FETCH' }, { method: '' }, { path: 'orders' }, { path: ['a'] }, { path: `/${'x'.repeat(500)}` }]) {
+      assert.equal((await call(route, { params: { projectId: 'web' }, query: { ...query, ...bad } })).statusCode, 400, JSON.stringify(bad));
+    }
+    const personal = (await call(route, { params: { projectId: 'web' }, query })).body;
+    assert.deepEqual([personal.back_ends.map((row: any) => row.project_id), personal.hidden, personal.source_refused], [['api'], 1, undefined]);
+    assert.ok(!JSON.stringify(personal).includes('payroll'));
+
+    const teammate = ideApi(['web', 'api'], { tokenUser: { sub: 'mate', issued_by: { sub: 'alice' } } });
+    const answer = (await teammate.call(route, { params: { projectId: 'web' }, query })).body;
+    assert.match(answer.source_refused, /personal IDE token/);
+    assert.equal(answer.back_ends[0].handlers[0].handler, 'OrderController@show');
+    // The service is never asked for source on a teammate's behalf.
+    assert.deepEqual(calls.map((url) => new URL(url.slice(4)).searchParams.get('source')), ['true', 'false']);
+  });
+});
+
 test('what the back end did names only back ends the user can read', async () => {
   const route = 'GET /api/ide/projects/:projectId/request-evidence';
   const query = { method: 'GET', url: '/api/orders/{id}', status: '500', at: '1766500000000', ms: '40', exception: 'ErrorException' };

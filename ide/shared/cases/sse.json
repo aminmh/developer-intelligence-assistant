@@ -1,0 +1,81 @@
+{
+  "about": "`expect` holds the messages that are complete after each chunk.",
+  "cases": [
+    {
+      "name": "messages across chunk borders, comments skipped",
+      "chunks": [
+        "event: connected\ndata: {}\n\n: keep-alive\n\nid: 7\nevent: contract.chan",
+        "ged\r\ndata: {\"a\":1}\r\n\r\n",
+        "data: one\ndata: two\n\n"
+      ],
+      "expect": [
+        [
+          {
+            "event": "connected",
+            "data": "{}"
+          }
+        ],
+        [
+          {
+            "id": "7",
+            "event": "contract.changed",
+            "data": "{\"a\":1}"
+          }
+        ],
+        [
+          {
+            "event": "message",
+            "data": "one\ntwo"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "only one space after the colon is dropped, and a field may have no colon",
+      "chunks": [
+        "data:  two spaces\ndata\n\n"
+      ],
+      "expect": [
+        [
+          {
+            "event": "message",
+            "data": " two spaces\n"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "a message with an id only",
+      "chunks": [
+        "id: 9\n\n"
+      ],
+      "expect": [
+        [
+          {
+            "id": "9",
+            "event": "message",
+            "data": ""
+          }
+        ]
+      ]
+    },
+    {
+      "name": "nothing until the message ends",
+      "chunks": [
+        "data: {",
+        "}\n",
+        "\n"
+      ],
+      "expect": [
+        [],
+        [],
+        [
+          {
+            "event": "message",
+            "data": "{}"
+          }
+        ]
+      ]
+    }
+  ]
+}

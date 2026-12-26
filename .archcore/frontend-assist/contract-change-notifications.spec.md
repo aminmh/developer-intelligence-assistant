@@ -17,7 +17,8 @@ That includes classification, code and usage drift, origin, drafts, event storag
 
 Out of scope:
 - how contract versions are stored (@.archcore/frontend-assist/api-contract-sources-and-versions.spec.md);
-- the shape of the impact and conformance reports (@.archcore/frontend-assist/contract-conformance-findings.spec.md).
+- the shape of the impact and conformance reports (@.archcore/frontend-assist/contract-conformance-findings.spec.md);
+- when contracts are read, how the AI review runs in the background, and how clients poll and reconnect (@.archcore/api-alerts-and-requests/api-change-alert-delivery.spec.md, which amends clauses 1, 10b–10f, 11–13b, 43, 49 and 50 here).
 
 Token rules are decided in @.archcore/frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md. Public exposure is decided in @.archcore/frontend-assist/only-the-ide-api-is-exposed-through-a-gateway.adr.md.
 
@@ -28,7 +29,7 @@ Token rules are decided in @.archcore/frontend-assist/ide-tokens-are-personal-re
 - Code drift: @api/Python-Service/app/api_contracts/code_drift.py (`drift_items`, `changed_handlers`, `handlers_by_operation`).
 - Usage drift: @api/Python-Service/app/api_contracts/usage_drift.py (`usage_items`).
 - Commit metadata: @api/Python-Service/app/telemetry/commit_meta.py. It is stored as `commit` in the revision metadata.
-- Events: tables `contract_change_events` and `contract_change_acks` in @api/Python-Service/app/api_contracts/store.py. Emission, reading and drafts are in @api/Python-Service/app/api_contracts/service.py; push is in @api/Python-Service/app/api_contracts/events.py.
+- Events: tables `contract_change_events` and `contract_change_acks` in @api/Python-Service/app/api_contracts/store.py. Emission, reading and drafts are in @api/Python-Service/app/api_contracts/service.py; push is in @api/Python-Service/app/api_contracts/events.py; the background AI review is in @api/Python-Service/app/api_contracts/review.py.
 - Python routes in @api/Python-Service/app/routers/api_contracts.py:
   - `GET /contracts/events/stream`
   - `GET /contracts/projects/{p}/events`
@@ -43,7 +44,7 @@ Token rules are decided in @.archcore/frontend-assist/ide-tokens-are-personal-re
 
 **Triggers and clients**
 - Automatic triggers: `just install-index-hook` writes Git hooks (@scripts/index-hook.sh) that run @scripts/index-commit.sh. The GitLab webhook and the scheduled Git reconcile also trigger indexing.
-- Client: the VS Code extension in @ide/vscode/ (drafts in @ide/vscode/src/drafts.ts).
+- Client: the VS Code extension in @ide/vscode/ (drafts in @ide/vscode/src/drafts.ts). The JetBrains plugin in @ide/jetbrains/ is a second client. Its own spec says which of these clauses it satisfies: @.archcore/api-alerts-and-requests/jetbrains-api-alert-plugin.spec.md.
 
 **Data shapes**
 - Item fields: `severity` (`breaking`, `risky`, `safe`), `code`, `operation`, `pointer`, `message`, and `location` for usage items.
@@ -54,7 +55,8 @@ Token rules are decided in @.archcore/frontend-assist/ide-tokens-are-personal-re
   - `origin`;
   - `consumer_project_id` (usage events);
   - `state` (drafts: `open`, `superseded`, `closed`; branch events: `open`, `closed`);
-  - `lane` (the other branch a change was made on; empty for the tracked branch).
+  - `lane` (the other branch a change was made on; empty for the tracked branch);
+  - `review` (code events the AI model judges: `pending`, `done` or `cleared`; empty when none was needed).
 - Origin fields:
   - `author`, `author_email`, `committer`, `committed_at`, `subject`, `branch`, `pushed_by`;
   - `commit_sha`, `project_id`, `revision_id`, `indexed_at`;
@@ -74,12 +76,12 @@ Token rules are decided in @.archcore/frontend-assist/ide-tokens-are-personal-re
 10. WHEN a documented operation's handler file changed and the contract did not, the drift check MUST report `handler_changed_contract_unchanged` as `risky`.
 10a. WHEN a provider revision is compared and the contract did not change, the drift check MUST find the documented operations whose route handlers reach a changed symbol through the symbol graph (@api/Python-Service/app/api_contracts/ai_drift.py over the change impact engine).
 10b. WHEN such operations exist, the drift check MUST ask the AI model, for up to 12 nearest operations, whether the changed code alters each one's request or response, giving it the diffs, the call path and the operation's contract.
-10c. WHEN the model reports an effect, the drift check MUST record `ai_inferred_change` with its explanation, fields and confidence, at `risky` at most.
+10c. WHEN the model reports an effect, the drift check MUST record `ai_inferred_change` with its explanation, fields and confidence, at `risky` at most. The event is recorded before the model answers and updated when the review ends.
 10d. WHEN an operation was not reviewed, because there is no model, sharing is off, or the budget ran out, the drift check MUST record `code_behind_operation_changed` as `risky` with the reason.
 10e. WHEN an operation has an AI-review item, the drift check MUST drop its `handler_changed_contract_unchanged` item.
 10f. WHEN the model is remote, the drift check MUST send source only if the project allows sending source to remote models.
-11. WHEN a `contract`, `code` or `draft` event's most severe item is `breaking` or `risky`, the service MUST push it to streams of `follow_latest` consumers.
-12. The service MUST list every `contract`, `code` and open `draft` event of a consumed contract to its consumers, pinned ones included.
+11. WHEN a `contract`, `code` or `draft` event's most severe item is `breaking` or `risky`, the service MUST push it to streams of `follow_latest` consumers. While its AI review is `pending` and it has no `breaking` item, it MUST go only to clients that sent `updates=1`.
+12. The service MUST list every `contract`, `code` and open `draft` event of a consumed contract to its consumers, pinned ones included, except those whose review is `pending` or `cleared` as the delivery spec says.
 13. WHEN a client lists events with `after`, the service MUST return only events with a higher `seq`.
 13a. WHEN a listing with `wait` finds no newer event, the service MUST hold it until an event arrives or `wait` (at most 25 s) passes.
 13b. WHEN the live stream sends nothing within 10 s, the extension MUST switch to long-polling.
@@ -127,7 +129,7 @@ Token rules are decided in @.archcore/frontend-assist/ide-tokens-are-personal-re
 40. WHEN a source has no tracked branch and a revision with a known branch is ingested, the service MUST adopt that branch as tracked.
 41. WHEN a revision on another branch changes the contract, the service MUST store the version in that branch's lane. It MUST compare the version with the branch's previous version, or else with the tracked branch's newest.
 42. WHEN the service records an event from another branch, it MUST mark the event with `lane` set to that branch.
-43. The service MUST NOT push branch events. It MUST list them while they are open, for at most 14 days.
+43. The service MUST NOT push branch events, except the end of a review to clients that sent `updates=1`. It MUST list them while they are open, for at most 14 days.
 44. WHEN the tracked branch receives a version equal to a branch's newest version, the service MUST close that branch's open events.
 45. WHEN code drift or usage drift compares revisions, the service MUST use the previous ready revision on the same branch, or else the tracked branch's newest one before it.
 46. WHEN a project attached as provider or consumer has no tracked branch, the service MUST adopt the branch of its first revision seen.
@@ -136,8 +138,8 @@ Token rules are decided in @.archcore/frontend-assist/ide-tokens-are-personal-re
 ### Generated contracts
 
 48. WHEN a project's OpenAPI document is produced by a library, the project MAY use a `generated` source, whose document the project uploads per commit.
-49. WHEN a generated document arrives for a commit whose revision is ready, the service MUST ingest it at once, with that revision's branch lane.
-50. WHEN a generated document arrives before its revision is ready, the service MUST keep it until the revision becomes ready.
+49. WHEN a generated document arrives for a commit whose archive is stored, the service MUST ingest it at once, with that revision's branch lane.
+50. WHEN a generated document arrives before its commit's archive is stored, the service MUST keep it until then.
 51. WHEN the commit hook has a contract command, it MUST run the command only if the checkout has no uncommitted changes to tracked files.
 52. The service MUST NOT run project code to produce a contract.
 53. WHEN a generated document is uploaded, the API MUST require the project's upload token and a full commit SHA.
@@ -182,6 +184,8 @@ Token rules are decided in @.archcore/frontend-assist/ide-tokens-are-personal-re
 Covered by these tests:
 - @api/Python-Service/app/tests/test_contract_change_events.py
 - @api/Python-Service/app/tests/test_contract_change_round2.py
+- @api/Python-Service/app/tests/test_contract_early_read.py
+- @api/Python-Service/app/tests/test_contract_background_review.py
 - @web/tests/ideRoutes.test.ts
 - @web/tests/gitWebhookRoutes.test.ts
 - @web/tests/ideGateway.test.ts

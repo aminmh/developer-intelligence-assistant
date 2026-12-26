@@ -1,0 +1,327 @@
+{
+  "about": "Each `add` holds the fields that differ from `event`. The lists are read after all steps before them.",
+  "event": {
+    "seq": 1,
+    "event_id": "ce_1",
+    "source_id": "cs_1",
+    "provider_project_id": "backend",
+    "consumer_project_id": "web",
+    "kind": "contract",
+    "from_version_id": "cv_a",
+    "to_version_id": "cv_b",
+    "from_revision_id": null,
+    "to_revision_id": null,
+    "max_severity": "breaking",
+    "summary": {
+      "breaking": 1,
+      "risky": 0,
+      "safe": 0
+    },
+    "created_at": "2026-11-29T11:00:00Z",
+    "headline": [
+      {
+        "severity": "breaking",
+        "code": "response_property_removed",
+        "operation": "GET /pets",
+        "pointer": "",
+        "message": "tag was removed."
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "one copy per event, newest first",
+      "steps": [
+        {
+          "add": {
+            "seq": 1,
+            "event_id": "ce_1"
+          },
+          "expect": "new"
+        },
+        {
+          "add": {
+            "seq": 1,
+            "event_id": "ce_1"
+          },
+          "expect": "same"
+        },
+        {
+          "add": {
+            "seq": 3,
+            "event_id": "ce_3",
+            "max_severity": "safe"
+          },
+          "expect": "new"
+        },
+        {
+          "add": {
+            "seq": 2,
+            "event_id": "ce_2",
+            "max_severity": "risky",
+            "consumer_project_id": "admin"
+          },
+          "expect": "new"
+        },
+        {
+          "list": "all",
+          "expect": [
+            "ce_3",
+            "ce_2",
+            "ce_1"
+          ]
+        },
+        {
+          "list": "open",
+          "threshold": "risky",
+          "expect": [
+            "ce_2",
+            "ce_1"
+          ]
+        },
+        {
+          "list": "open",
+          "threshold": "breaking",
+          "expect": [
+            "ce_1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an acknowledged event stays acknowledged when it is listed again without that field",
+      "steps": [
+        {
+          "add": {
+            "seq": 1,
+            "event_id": "ce_1"
+          },
+          "expect": "new"
+        },
+        {
+          "acknowledge": "ce_1"
+        },
+        {
+          "list": "open",
+          "threshold": "risky",
+          "expect": []
+        },
+        {
+          "add": {
+            "seq": 1,
+            "event_id": "ce_1"
+          },
+          "expect": "same"
+        },
+        {
+          "list": "acknowledged",
+          "expect": [
+            "ce_1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a change under review is open but not confirmed",
+      "steps": [
+        {
+          "add": {
+            "seq": 1,
+            "event_id": "ce_1",
+            "kind": "code",
+            "max_severity": "risky",
+            "review": "pending"
+          },
+          "expect": "new"
+        },
+        {
+          "list": "open",
+          "threshold": "risky",
+          "expect": [
+            "ce_1"
+          ]
+        },
+        {
+          "list": "confirmed",
+          "threshold": "risky",
+          "expect": []
+        }
+      ]
+    },
+    {
+      "name": "a breaking change does not wait for the review",
+      "steps": [
+        {
+          "add": {
+            "seq": 1,
+            "event_id": "ce_1",
+            "kind": "code",
+            "review": "pending"
+          },
+          "expect": "new"
+        },
+        {
+          "list": "confirmed",
+          "threshold": "risky",
+          "expect": [
+            "ce_1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the end of a review brings a seen change back, and an older copy changes nothing",
+      "steps": [
+        {
+          "add": {
+            "seq": 1,
+            "event_id": "ce_1",
+            "kind": "code",
+            "max_severity": "risky",
+            "review": "pending"
+          },
+          "expect": "new"
+        },
+        {
+          "acknowledge": "ce_1"
+        },
+        {
+          "add": {
+            "seq": 7,
+            "event_id": "ce_1",
+            "kind": "code",
+            "max_severity": "risky",
+            "review": "done",
+            "acknowledged": false
+          },
+          "expect": "updated"
+        },
+        {
+          "list": "confirmed",
+          "threshold": "risky",
+          "expect": [
+            "ce_1"
+          ]
+        },
+        {
+          "add": {
+            "seq": 1,
+            "event_id": "ce_1",
+            "kind": "code",
+            "max_severity": "risky",
+            "review": "pending"
+          },
+          "expect": "same"
+        },
+        {
+          "list": "confirmed",
+          "threshold": "risky",
+          "expect": [
+            "ce_1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a review that finds nothing withdraws the change for good",
+      "steps": [
+        {
+          "add": {
+            "seq": 8,
+            "event_id": "ce_2",
+            "kind": "code",
+            "max_severity": "risky",
+            "review": "pending"
+          },
+          "expect": "new"
+        },
+        {
+          "add": {
+            "seq": 9,
+            "event_id": "ce_2",
+            "kind": "code",
+            "max_severity": null,
+            "review": "cleared"
+          },
+          "expect": "removed"
+        },
+        {
+          "add": {
+            "seq": 8,
+            "event_id": "ce_2",
+            "kind": "code",
+            "max_severity": "risky",
+            "review": "pending"
+          },
+          "expect": "same"
+        },
+        {
+          "list": "all",
+          "expect": []
+        }
+      ]
+    },
+    {
+      "name": "withdrawn before it was shown",
+      "steps": [
+        {
+          "add": {
+            "seq": 10,
+            "event_id": "ce_10",
+            "kind": "code",
+            "review": "cleared"
+          },
+          "expect": "same"
+        },
+        {
+          "list": "all",
+          "expect": []
+        }
+      ]
+    },
+    {
+      "name": "drafts and other branches are never breaking",
+      "steps": [
+        {
+          "add": {
+            "seq": 5,
+            "event_id": "ce_5"
+          },
+          "expect": "new"
+        },
+        {
+          "add": {
+            "seq": 6,
+            "event_id": "ce_6",
+            "kind": "draft"
+          },
+          "expect": "new"
+        },
+        {
+          "add": {
+            "seq": 7,
+            "event_id": "ce_7",
+            "lane": "feature/vets"
+          },
+          "expect": "new"
+        },
+        {
+          "list": "open",
+          "threshold": "breaking",
+          "expect": [
+            "ce_5"
+          ]
+        },
+        {
+          "list": "open",
+          "threshold": "risky",
+          "expect": [
+            "ce_7",
+            "ce_6",
+            "ce_5"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -56,6 +56,8 @@ export interface ChangeEvent {
   created_at: string;
   acknowledged?: boolean;
   item_count?: number;
+  /** AI review of a back-end code change: running, ended, or ended without finding an effect. Unset: none was needed. */
+  review?: 'pending' | 'done' | 'cleared' | null;
 }
 
 /** A request in consumer code. `project_id` is set when it lives in another project (usage events). */
@@ -143,9 +145,17 @@ export function shownSeverity(event: Pick<ChangeEvent, 'kind' | 'max_severity'> 
   return (event.kind === 'draft' || event.lane) && event.max_severity === 'breaking' ? 'risky' : event.max_severity;
 }
 
+/**
+ * Whether an event is only a possibility so far: AI review of the back-end code is running and may find no effect.
+ * It is shown, but never announced or counted. A breaking change needs no model, so it does not wait.
+ */
+export function underReview(event: Pick<ChangeEvent, 'review' | 'max_severity'>): boolean {
+  return event.review === 'pending' && event.max_severity !== 'breaking';
+}
+
 /** What kind of change it was, in a few words. */
 export function title(event: ChangeEvent, contractName?: string): string {
-  const base = baseTitle(event, contractName);
+  const base = `${baseTitle(event, contractName)}${underReview(event) ? ' (AI review running)' : ''}`;
   return event.lane ? `${base} on branch ${event.lane} (not merged)` : base;
 }
 
@@ -179,18 +189,28 @@ export function atLeast(severity: Severity | null | undefined, threshold: Severi
   return severity != null && RANK[severity] <= RANK[threshold];
 }
 
+/** What an arriving event did to the list; `same` when the extension already had it. */
+export type Arrival = 'new' | 'updated' | 'removed' | 'same';
+
 /**
  * The events the extension knows about, per consumer project. Events arrive from three places
  * (initial backfill, the live stream, polling after a disconnect) and may repeat; `add` keeps one
- * copy of each and reports whether it was new.
+ * copy of each, the one with the highest `seq`: an event gets a new `seq` when its AI review ends.
  */
 export class EventList {
   private readonly byId = new Map<string, ChangeEvent>();
+  /** Events whose review found nothing, by the `seq` they were withdrawn at: an older copy may still arrive. */
+  private readonly withdrawn = new Map<string, number>();
 
-  add(event: ChangeEvent): boolean {
+  add(event: ChangeEvent): Arrival {
     const known = this.byId.get(event.event_id);
+    if (event.seq < Math.max(known?.seq ?? 0, this.withdrawn.get(event.event_id) ?? 0)) return 'same';
+    if (event.review === 'cleared') {
+      this.withdrawn.set(event.event_id, event.seq);
+      return this.byId.delete(event.event_id) ? 'removed' : 'same';
+    }
     this.byId.set(event.event_id, { ...known, ...event, acknowledged: event.acknowledged ?? known?.acknowledged ?? false });
-    return !known;
+    return !known ? 'new' : event.seq > known.seq ? 'updated' : 'same';
   }
 
   acknowledge(eventId: string): void {
@@ -212,13 +232,14 @@ export class EventList {
     return this.all().filter((event) => !event.acknowledged && atLeast(shownSeverity(event), threshold));
   }
 
-  /** Highest sequence number seen for a project, for polling with `after`. */
-  latestSeq(projectId: string): number {
-    return Math.max(0, ...this.all().filter((event) => projectOf(event) === projectId).map((event) => event.seq));
+  /** The open events that are certain enough to count and announce. */
+  confirmed(threshold: Severity): ChangeEvent[] {
+    return this.open(threshold).filter((event) => !underReview(event));
   }
 
   clear(): void {
     this.byId.clear();
+    this.withdrawn.clear();
   }
 }
 
@@ -254,6 +275,39 @@ export function canProposeContractPatch(event: Pick<ChangeEvent, 'kind' | 'recip
   return event.kind === 'code' && event.recipient_role === 'provider';
 }
 
+/** Whether typed client code can be generated from this event: only these kinds name a contract version. */
+export function canRegenerate(event: Pick<ChangeEvent, 'kind' | 'to_version_id'>): boolean {
+  return Boolean(event.to_version_id) && (event.kind === 'contract' || event.kind === 'code');
+}
+
+/** The commands that work for an event, by their name after `developerAssistant.`. */
+export function commandsFor(event: ChangeEvent): string[] {
+  return ['showChange', ...(event.acknowledged ? [] : ['acknowledge']), ...(canRegenerate(event) ? ['regenerateClient'] : []),
+    ...(canProposeContractPatch(event) ? ['proposeContractPatch'] : [])];
+}
+
+/** The panel's `viewItem` for an event: its menu entries in package.json look for `;<command>;`. */
+export function eventContext(event: ChangeEvent): string {
+  return `event;${commandsFor(event).join(';')};`;
+}
+
+/** Status bar text and tooltip. Projects that cannot be reached are named; the others stay connected. */
+export function statusLines(state: { open: ChangeEvent[]; reviewing: number; projects: string[]; live: boolean; mode: 'stream' | 'longpoll';
+  unreachable: string[]; forbidden: string[] }): { text: string; tooltip: string } {
+  const { open, unreachable, forbidden } = state;
+  const icon = open.some((event) => shownSeverity(event) === 'breaking') ? '$(error)' : open.length ? '$(warning)' : '$(check)';
+  const changes = open.length ? `${open.length} change${open.length === 1 ? '' : 's'}` : 'OK';
+  const missing = unreachable.length ? ` · ${unreachable.join(', ')} unreachable` : '';
+  const reached = state.projects.filter((project) => !unreachable.includes(project) && !forbidden.includes(project));
+  const connection = !state.live ? 'Reconnecting (checking every 2 minutes)'
+    : state.mode === 'longpoll' ? 'Live (long polling: this network or tunnel holds back streamed updates)' : 'Live';
+  return { text: `${icon} API ${changes}${missing}`, tooltip: ['Developer Assistant',
+    ...(state.reviewing ? [`AI review running for ${state.reviewing} more change${state.reviewing === 1 ? '' : 's'}`] : []),
+    ...(reached.length ? [`${reached.join(', ')}: ${connection}`] : []),
+    ...(unreachable.length ? [`${unreachable.join(', ')}: could not be reached, trying again automatically`] : []),
+    ...(forbidden.length ? [`${forbidden.join(', ')}: you no longer have access`] : [])].join('\n') };
+}
+
 /**
  * A note when the call sites come from another commit than the developer's checkout: lines are re-found in the
  * local files, but calls added since that commit are not checked. Undefined when they match or nothing is known.
@@ -274,4 +328,15 @@ export const CLIENT_MANIFEST = '.developer-assistant.json';
 /** True when generated client code was made from another version than the one the project now follows. */
 export function clientIsBehind(manifest: ClientManifest | undefined, followedVersionId: string | null | undefined): boolean {
   return Boolean(manifest && followedVersionId && manifest.version_id !== followedVersionId);
+}
+
+/** Whether a path stays in the folder it is relative to. The paths of generated files come from the server. */
+export function staysInside(path: string): boolean {
+  return Boolean(path.trim()) && !/[\\:\0]/.test(path)
+    && path.split('/').every((part) => part && part !== '.' && part !== '..' && part.toLowerCase() !== '.git');
+}
+
+/** A Git remote without the user name and password that some checkouts keep in it. */
+export function withoutCredentials(remote: string): string {
+  return remote.replace(/^(https?:\/\/)[^/@]*@/i, '$1');
 }

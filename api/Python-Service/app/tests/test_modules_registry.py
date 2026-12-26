@@ -126,8 +126,8 @@ def unregistered(monkeypatch):
     from runs import store as runs_store
     from telemetry import http as telemetry_http, retention
 
-    places = {"tools": (builtins, "_module_tools"), "ready": (revision_hooks, "_ready"), "deployed": (revision_hooks, "_deployed"),
-              "deployments_changed": (revision_hooks, "_deployments_changed"), "removers": (revision_removal, "_removers"),
+    places = {"tools": (builtins, "_module_tools"), "stored": (revision_hooks, "_stored"), "ready": (revision_hooks, "_ready"),
+              "deployed": (revision_hooks, "_deployed"), "deployments_changed": (revision_hooks, "_deployments_changed"), "removers": (revision_removal, "_removers"),
               "keepers": (retention, "_keepers"), "recovery": (runs_store, "_HANDLERS")}
     for target, name in places.values():
         monkeypatch.setattr(target, name, {})
@@ -156,7 +156,7 @@ def test_only_enabled_modules_start(monkeypatch, unregistered):
     monkeypatch.setenv("DIA_MODULES", "release-gate")
     host = startup.start_modules(app := FastAPI())
     assert _route_owners(app, modules) == {"release-gate", "regression"} and _labels(host) == set()
-    assert unregistered() == {"tools": ["regression"], "ready": ["release-gate"], "deployed": ["release-gate"],
+    assert unregistered() == {"tools": ["regression"], "stored": [], "ready": ["release-gate"], "deployed": ["release-gate"],
                               "deployments_changed": [], "impact": False, "activity": False, **KEPT_WHEN_OFF}
 
 
@@ -166,12 +166,12 @@ def test_every_module_starts_when_none_is_selected(monkeypatch, unregistered):
     host = startup.start_modules(app := FastAPI())
     assert _route_owners(app, modules) == set(modules) - {CORE}
     assert unregistered() == {"tools": ["code-quality", "frontend", "regression", "test-checks"],
-                              "ready": ["api-contracts", "release-gate"], "deployed": ["release-gate"],
+                              "stored": ["api-contracts"], "ready": ["api-contracts", "release-gate"], "deployed": ["release-gate"],
                               "deployments_changed": ["runtime"], "impact": True, "activity": True, **KEPT_WHEN_OFF}
     from index import revision_hooks
     assert list(revision_hooks._ready) == ["api-contracts", "release-gate"], "contracts are read before the gate checks them"
     assert _labels(host) == {"Chat conversation cleanup", "Benchmark script cleanup", "Runtime Collector target configuration",
-                             "Contract URL refresh", "Check-in digest round", "Improvement plan round",
+                             "Continuing interrupted contract reviews", "Contract URL refresh", "Check-in digest round", "Improvement plan round",
                              "Runtime span schema check", "Runtime sampling policy refresh", "Runtime aggregation cycle"}
 
 

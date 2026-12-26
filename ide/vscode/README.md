@@ -19,7 +19,8 @@ The front-end project must be attached to a contract as a **consumer** (Knowledg
 
 - A notification for each breaking or risky change (setting `developerAssistant.notifyOn`).
 - Problems-panel errors and warnings on the lines that call a changed operation, re-found after local edits.
-- The **API changes** side panel: changes → operations → calls in this workspace.
+- The **API changes** side panel: changes → operations → calls in this workspace. The number on its icon counts new breaking and risky changes. Acknowledged ones move to the **Seen** group.
+- **AI review running:** when back-end code changes but the contract doesn't, AI checks in the background whether the API changes too. Until then the change is only listed, and marked as information on your lines, without a notification or a count. If the review finds an effect, you are notified once; if it finds none, the change disappears.
 - Quick fixes: regenerate the typed client (`developerAssistant.generatedClient.*`), show details, acknowledge.
 
 - Who changed what: each change shows its author, branch, commit and time, plus a timeline in its details.
@@ -29,7 +30,7 @@ The front-end project must be attached to a contract as a **consumer** (Knowledg
 
 ## Keep alerts automatic
 
-Changes are noticed when a commit is indexed. Run this once per checkout, in the Developer Assistant folder:
+A change in the contract file is noticed as soon as a commit is uploaded, and a change in the code once that commit is indexed. Run this once per checkout, in the Developer Assistant folder:
 
 ```bash
 just install-index-hook ~/Projects/my-api my-api --configure-credentials
@@ -39,11 +40,19 @@ Every commit, merge and rebase is then indexed in the background. Progress is lo
 
 ## Outside your network
 
-Run `just ide-gateway`, which exposes only the IDE API. Then publish it with one of these:
-- a Cloudflare quick tunnel;
-- your own frp server, using `deploy/frp/` and `just ide-tunnel-frp`.
+The IDE gateway exposes only the IDE API. Give it an address that stays the same, with one of these:
+- your own frp server: fill in `deploy/frp/frpc.env`, then run `just ide-services install --tunnel frp`;
+- a named Cloudflare tunnel on your own domain: fill in `deploy/cloudflare/tunnel.env`, then run `just ide-services install --tunnel cloudflare`.
 
-Give outside developers a teammate token, and set `developerAssistant.serverUrl` to the public address. The full walkthrough is in the user guide: [API change alerts in VS Code](https://aminmh.github.io/developer-intelligence-assistant/api-change-alerts.html). Draft checks send the whole contract file, so they work on the local network: the gateway caps requests at 64 KB.
+The gateway and the tunnel then start by themselves and restart when they end. `just ide-services status` checks every step from the app to the public address and names the first one that fails, with its fix. `just ide-services uninstall` removes both.
+
+To only try it out, run `just ide-gateway` with a Cloudflare quick tunnel (`cloudflared tunnel --url http://localhost:3080`). Its address changes at every restart, and then every developer has to set the new one.
+
+Some tunnels hold back live updates. The extension notices this and asks the server for each project separately, so an alert still arrives within seconds, and a project that can't be reached doesn't delay the others. If the server is down, the extension keeps trying by itself.
+
+The address is `developerAssistant.serverUrl` in your **user** settings. Your token is sent there, so a value in a project's `.vscode/settings.json`, a workspace file or a remote machine's settings is ignored. If you had set it in one of those places, move it to your user settings. One address then applies to every window.
+
+Give outside developers a teammate token, and have them set `developerAssistant.serverUrl` to the public address. The full walkthrough is in the user guide: [API change alerts in VS Code](https://aminmh.github.io/developer-intelligence-assistant/api-change-alerts.html). Draft checks send the whole contract file, so they work on the local network: the gateway caps requests at 64 KB.
 
 ## Develop
 

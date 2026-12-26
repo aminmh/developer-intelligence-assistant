@@ -14,7 +14,9 @@ def start(host) -> None:
     for router in (contracts_router, upload_router, frontend_router):
         host.app.include_router(router)
     register_tools("frontend", [*CONTRACT_TOOLS, *FRONTEND_TOOLS])
+    revision_hooks.on_stored("api-contracts", contract_service.on_revision_stored)
     revision_hooks.on_ready("api-contracts", contract_service.on_revision_ready)
+    host.on_startup("Continuing interrupted contract reviews", contract_service.reviews.start)
     # URL contract sources with a refresh interval; each source decides whether it is due.
     host.every(300, "Contract URL refresh", _refresh_contracts)
 

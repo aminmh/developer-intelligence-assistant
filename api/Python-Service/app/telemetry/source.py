@@ -21,7 +21,7 @@ from telemetry.registry import SnapshotRegistry, default_registry
 from telemetry.snapshot import Snapshot
 from telemetry.symbols import relative_path
 from index.job_status import IndexCancelled
-from index.revision_hooks import announce_ready
+from index.revision_hooks import announce_ready, announce_stored
 
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_EXPANDED_BYTES = 256 * 1024 * 1024
@@ -251,7 +251,9 @@ class SourceService:
                 key = self.storage.put_snapshot_archive(snapshot.key, snapshot.source_archive_sha256, data)
                 self.registry.transition(snapshot, "indexing", archive_key=key)
             self.registry.queue_source_index(project_id, commit_sha)
-            return self.registry.get(project_id, commit_sha)
+            current = self.registry.get(project_id, commit_sha)
+        announce_stored(project_id, commit_sha)     # after the lock: a module may read the registry
+        return current
 
     def upload_working_tree(self, project_id: str, data: bytes, base_commit_sha: str | None = None) -> dict:
         """Stage a working-tree archive and queue it; older unfinished working trees stop (latest wins)."""

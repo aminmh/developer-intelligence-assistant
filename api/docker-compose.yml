@@ -2,6 +2,7 @@ services:
   python-api:
     build: ./Python-Service
     container_name: python_api
+    restart: unless-stopped
     env_file:
       - path: ./bug-report-release.env
         required: false
@@ -109,6 +110,7 @@ services:
   # JWT and moves the finished ZIP under rag-uploads/{session}/{filename}.
   tusd:
     image: tusproject/tusd:v2.10.0
+    restart: unless-stopped
     mem_limit: 512m
     ports:
       - "1080:1080"
@@ -141,6 +143,7 @@ services:
 
   minio:
     image: minio/minio:latest
+    restart: unless-stopped
     command: server /data --console-address ":9001"
     mem_limit: 1g
     environment:
@@ -187,6 +190,7 @@ services:
   qdrant:
     image: qdrant/qdrant:v1.18.2
     container_name: qdrant
+    restart: unless-stopped
     mem_limit: 1g
     volumes:
       - "qdrant-data:/qdrant/storage"
@@ -200,6 +204,7 @@ services:
   neo4j:
     image: neo4j:5.26.0
     container_name: neo4j
+    restart: unless-stopped
     mem_limit: 1g
     environment:
       NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-password}

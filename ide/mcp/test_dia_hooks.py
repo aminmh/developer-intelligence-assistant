@@ -34,6 +34,7 @@ class HooksTest(unittest.TestCase):
         out = json.loads(self.run_hook("session-start"))
         self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "SessionStart")
         self.assertIn("mcp__developer-assistant__get_reentry_brief", out["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("mcp__developer-assistant__get_api_changes", out["hookSpecificOutput"]["additionalContext"])
         renamed = json.loads(self.run_hook("session-start", env={"DIA_MCP_SERVER": "dia"}))
         self.assertIn("mcp__dia__record_work_log", renamed["hookSpecificOutput"]["additionalContext"])
 

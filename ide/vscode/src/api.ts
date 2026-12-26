@@ -1,5 +1,5 @@
 /** HTTP client for the Developer Assistant `/api/ide` routes (no editor APIs). */
-import type { ChangeEvent, ContractPatch, DraftPreview, EventDetail } from './model';
+import { withoutCredentials, type ChangeEvent, type ContractPatch, type DraftPreview, type EventDetail } from './model';
 import { SseParser } from './sse';
 
 export class ApiError extends Error {
@@ -37,16 +37,17 @@ export class DeveloperAssistantApi {
   }
 
   matchProjects(remote: string) {
-    return this.request<{ repository: string | null; projects: string[] }>(`/projects/match?remote=${encodeURIComponent(remote)}`);
+    return this.request<{ repository: string | null; projects: string[] }>(`/projects/match?remote=${encodeURIComponent(withoutCredentials(remote))}`);
   }
 
   /**
    * Events newer than `after`. With `waitSeconds` the server holds the request until a change arrives
    * (long-polling, at most 25 s): this works through proxies and tunnels that hold back the live stream.
+   * `updates=1`, here and for the stream: this client replaces an event it shows when the event arrives again.
    */
   events(projectId: string, after = 0, waitSeconds = 0, cancel?: AbortSignal) {
     return this.request<{ events: ChangeEvent[]; latest_seq: number }>(
-      `/projects/${encodeURIComponent(projectId)}/events?after=${after}${waitSeconds ? `&wait=${waitSeconds}` : ''}`,
+      `/projects/${encodeURIComponent(projectId)}/events?after=${after}&updates=1${waitSeconds ? `&wait=${waitSeconds}` : ''}`,
       {}, (waitSeconds + 20) * 1000, cancel);
   }
 
@@ -96,7 +97,7 @@ export class DeveloperAssistantApi {
    */
   async stream(projectIds: string[], signal: AbortSignal, onEvent: (event: ChangeEvent) => void,
                onOpen?: () => void): Promise<void> {
-    const response = await fetch(this.url(`/events/stream?projects=${encodeURIComponent(projectIds.join(','))}`), {
+    const response = await fetch(this.url(`/events/stream?projects=${encodeURIComponent(projectIds.join(','))}&updates=1`), {
       headers: { Authorization: `Bearer ${this.token}`, Accept: 'text/event-stream' }, signal,
     });
     if (!response.ok || !response.body) {

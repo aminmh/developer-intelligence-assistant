@@ -47,6 +47,7 @@ def data_paths() -> list[Path]:
         API / ".env", WEB / ".env", STATE,
         API / "docker-compose.override.yml", WEB / "docker-compose.override.yml",
         HOST_DIR / "host" / "certs", API / "analyzer-worker" / "certs", ROOT / "deploy" / "frp" / "frpc.env",
+        ROOT / "deploy" / "cloudflare" / "tunnel.env",
         WEB / "data", API / "minio-data",
         *(app / name for name in ("data", "downloads", "logs", "sandbox", "snapshots", "tmp", "workspaces")),
         app / "report.json", API / "Python-Service" / "logs",
@@ -108,6 +109,10 @@ def collect_checklist() -> list[str]:
                      + ". They no longer work; remove them from those projects' CI secrets.")
     if (ROOT / "deploy" / "frp" / "frpc.env").exists():
         items.append("An frp tunnel token was configured: rotate auth.token in your frp server's frps.toml.")
+    tunnel = _env(ROOT / "deploy" / "cloudflare" / "tunnel.env").get("CLOUDFLARE_TUNNEL")
+    if tunnel:
+        items.append(f"A Cloudflare tunnel named {tunnel} was used: delete it with `cloudflared tunnel delete {tunnel}` and "
+                     "remove its DNS record. Its credentials are in ~/.cloudflared.")
     issued = _auth_store_counts()
     if issued:
         items.append(f"{issued} IDE/check-in token(s) and calendar feed URL(s) are revoked. Remove DIA_TOKEN from "
@@ -233,6 +238,14 @@ def remove_index_hooks() -> str:
     if failed:
         raise RuntimeError("could not remove hooks from " + ", ".join(failed))
     return f"removed hooks from {len(repos)} checkout(s)"
+
+
+def remove_ide_services() -> str:
+    """Stop the IDE gateway and its tunnel and delete their launchd or systemd files (clause 6a)."""
+    done = _run([sys.executable, str(ROOT / "scripts" / "ide-services.py"), "uninstall"])
+    if done.returncode:
+        raise RuntimeError((done.stderr or done.stdout).strip() or "ide-services.py failed")
+    return done.stdout.strip()
 
 
 def stop_helpers() -> str:
@@ -385,6 +398,7 @@ def plan(ask, failures: list[str] | None = None) -> list[tuple[str, object]]:
         ("Delete every app item from the OS credential store", purge_credential_store),
         (RUNTIME_STEP, clean_runtime_setups),
         (HOOKS_STEP, remove_index_hooks),
+        ("Stop the IDE gateway and tunnel services", remove_ide_services),
         ("Stop host helpers", stop_helpers),
         ("Remove containers, volumes, networks and images", remove_containers),
         ("Remove the installer's /etc/hosts block", restore_hosts),

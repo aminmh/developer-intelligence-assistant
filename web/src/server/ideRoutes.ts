@@ -186,6 +186,10 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.status(response.status).json(data);
   }));
 
+  // `updates=1`: the client replaces an event it already shows when it arrives again, so it may also get changes whose
+  // AI review is still running.
+  const wantsUpdates = (req: Request) => req.query.updates === '1';
+
   app.get('/api/ide/projects/:projectId/events', guard('Contract changes are unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
@@ -194,7 +198,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     // extensions get changes through tunnels and proxies that hold back the live stream.
     const wait = Math.min(Math.max(Number.parseInt(String(req.query.wait ?? '0'), 10) || 0, 0), 25);
     const query = new URLSearchParams({ after: String(Number.isFinite(after) && after > 0 ? after : 0),
-      limit: '50', user_id: userOf(res).sub, wait: String(wait) });
+      limit: '50', user_id: userOf(res).sub, wait: String(wait), ...(wantsUpdates(req) ? { updates: '1' } : {}) });
     const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId)}/events?${query}`, {}, (wait + 15) * 1000);
     return res.status(response.status).json(data);
   }));
@@ -366,6 +370,26 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const all = Array.isArray(data.back_ends) ? data.back_ends : [];
     const readable = all.filter((row: any) => deps.canAccessProject(userOf(res), String(row.project_id)));
     return res.json({ ...data, back_ends: readable, hidden: all.length - readable.length });
+  }));
+
+  // The back-end code that answers any one address, also one the front end does not call. Source is for personal tokens
+  // only (.archcore/api-alerts-and-requests/cross-team-requests.spec.md, clauses 6-11).
+  app.get('/api/ide/projects/:projectId/api-handler', guard('The back-end code behind the address is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const { method, path: address, source } = req.query;
+    if (typeof method !== 'string' || !HTTP_METHOD.test(method) || typeof address !== 'string' || !OPERATION_PATH.test(address) || address.length > 500) {
+      return res.status(400).json({ detail: 'Name an HTTP method and a path such as /orders/{id}.' });
+    }
+    const wanted = source === '1' || source === 'true';
+    const allowed = wanted && !userOf(res).issued_by;
+    const query = new URLSearchParams({ method: method.toUpperCase(), path: address, source: String(allowed) });
+    const { response, data } = await python(`/frontend/projects/${encodeURIComponent(projectId)}/api-handler?${query}`, {}, 90_000);
+    if (!response.ok) return res.status(response.status).json(data);
+    const all = Array.isArray(data.back_ends) ? data.back_ends : [];
+    const readable = all.filter((row: any) => deps.canAccessProject(userOf(res), String(row.project_id)));
+    return res.json({ ...data, back_ends: readable, hidden: all.length - readable.length,
+      ...(wanted && !allowed ? { source_refused: 'Source code needs a personal IDE token. A teammate token gets the name, file and line only.' } : {}) });
   }));
 
   // What the back end did for one failed request: its queries, time and Sentry issues, in the back ends the user can read.
@@ -777,7 +801,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     if (projects.some((projectId) => !deps.canAccessProject(userOf(res), projectId))) {
       return res.status(403).json({ detail: 'Project access denied.' });
     }
-    await pipeEventStream(res, `${deps.apiUrl}/contracts/events/stream?projects=${encodeURIComponent(projects.join(','))}`,
+    await pipeEventStream(res, `${deps.apiUrl}/contracts/events/stream?projects=${encodeURIComponent(projects.join(','))}${wantsUpdates(req) ? '&updates=1' : ''}`,
       deps.internalSecret);
   });
 

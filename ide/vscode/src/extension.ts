@@ -7,20 +7,16 @@
 import * as vscode from 'vscode';
 import { ApiError, DeveloperAssistantApi } from './api';
 import { anchorRequest } from './anchor';
+import { Delivery, isTokenRejected, retryUntilReachable } from './delivery';
 import { DIAGNOSTIC_SOURCE, ImpactDiagnostics } from './diagnostics';
 import { DraftWatcher, gitHead } from './drafts';
-import { atLeast, callSitesNote, canProposeContractPatch, CLIENT_MANIFEST, clientIsBehind, describe, EventList,
-  originLine, projectOf, shownSeverity, title, type ChangeEvent, type ClientManifest, type EventDetail,
+import { atLeast, callSitesNote, canProposeContractPatch, canRegenerate, CLIENT_MANIFEST, clientIsBehind, describe, EventList,
+  originLine, projectOf, shownSeverity, statusLines, staysInside, title, underReview, type ChangeEvent, type ClientManifest, type EventDetail,
   type Severity } from './model';
 import { ChangesTree } from './tree';
 
 const TOKEN_KEY = 'developerAssistant.token';
 const PROJECTS_KEY = 'developerAssistant.projects';
-const POLL_MS = 2 * 60_000;
-/** How long the live stream may stay silent before the extension switches to long-polling. */
-const STREAM_WATCHDOG_MS = 10_000;
-const LONG_POLL_SECONDS = 25;
-const MAX_BACKOFF_MS = 60_000;
 const GENERATED_SCHEME = 'devassistant-generated';
 const CHANGE_SCHEME = 'devassistant-change';
 
@@ -37,16 +33,17 @@ class Controller implements vscode.Disposable {
   private readonly roots = new Map<string, vscode.Uri>();
   private readonly events = new EventList();
   private readonly details = new Map<string, EventDetail>();
+  /** Events the developer was notified about, so a review that ends later does not repeat the message. */
+  private readonly announced = new Set<string>();
+  private rendering: Promise<void> = Promise.resolve();
   private readonly diagnostics = new ImpactDiagnostics();
   private readonly tree: ChangesTree;
+  private readonly view: vscode.TreeView<unknown>;
   private readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   private readonly generated = new Map<string, string>();
-  private stream: AbortController | undefined;
-  private pollTimer: NodeJS.Timeout | undefined;
-  private live = false;
-  /** 'stream' while the live stream works; 'longpoll' when a proxy or tunnel holds it back. */
-  private mode: 'stream' | 'longpoll' = 'stream';
-  private longPoll: AbortController | undefined;
+  private delivery: Delivery | undefined;
+  /** Aborted when the extension reconnects, so an older start never goes on next to a newer one. */
+  private session = new AbortController();
   private readonly disposables: vscode.Disposable[] = [];
   readonly drafts: DraftWatcher;
   /** Local HEAD commit per project root, to tell how fresh the server's call sites are. */
@@ -61,12 +58,14 @@ class Controller implements vscode.Disposable {
       detail: (eventId) => this.details.get(eventId),
       loadDetail: (event) => this.loadDetail(event),
       rootFor: (projectId) => this.roots.get(projectId),
+      unreachable: () => this.delivery?.inState('unreachable') ?? [],
     });
+    this.view = vscode.window.createTreeView('developerAssistant.changes', { treeDataProvider: this.tree });
     this.status.command = 'developerAssistant.focus';
     this.status.show();
     this.disposables.push(
       this.drafts, this.diagnostics, this.status,
-      vscode.window.registerTreeDataProvider('developerAssistant.changes', this.tree),
+      this.view,
       vscode.workspace.registerTextDocumentContentProvider(GENERATED_SCHEME, {
         provideTextDocumentContent: (uri) => this.generated.get(uri.path) ?? '',
       }),
@@ -96,51 +95,63 @@ class Controller implements vscode.Disposable {
   private setStatus(state: PanelState, text: string, tooltip: string): void {
     this.status.text = text;
     this.status.tooltip = tooltip;
+    const waiting = this.events.confirmed('risky').length;
+    this.view.badge = waiting ? { value: waiting, tooltip: `${waiting} new API change${waiting === 1 ? '' : 's'}` } : undefined;
     void vscode.commands.executeCommand('setContext', 'developerAssistant.state', state);
     this.tree.refresh();
   }
 
   private stop(): void {
-    this.stream?.abort();
-    this.stream = undefined;
-    if (this.pollTimer) clearInterval(this.pollTimer);
-    this.pollTimer = undefined;
-    this.longPoll?.abort();
-    this.longPoll = undefined;
-    this.live = false;
-    this.mode = 'stream';
+    this.session.abort();
+    this.delivery?.stop();
+    this.delivery = undefined;
   }
 
   async restart(): Promise<void> {
     this.stop();
+    const { signal } = this.session = new AbortController();
     this.events.clear();
     this.details.clear();
+    this.announced.clear();
     this.diagnostics.clear();
     const token = await this.context.secrets.get(TOKEN_KEY);
+    if (signal.aborted) return;
     if (!token) {
       this.api = undefined;
       this.setStatus('signedOut', '$(key) Developer Assistant: sign in', 'Sign in to get API change alerts.');
       return;
     }
-    this.api = new DeveloperAssistantApi(setting('serverUrl', 'http://localhost:3000'), token);
-    let scoped: string[] | null = null;
+    const api = this.api = new DeveloperAssistantApi(setting('serverUrl', 'http://localhost:3000'), token);
+    let projects: string[] | undefined;
     try {
-      scoped = (await this.api.me()).projects;
-    } catch (error) {
-      const expired = error instanceof ApiError && error.status === 401;
-      this.setStatus(expired ? 'tokenRejected' : 'unreachable', '$(error) Developer Assistant',
-        expired ? 'The IDE token is invalid, expired, or revoked.' : `The server could not be reached: ${error}`);
+      projects = await retryUntilReachable(async () => this.resolveProjects((await api.me()).projects), signal,
+        (error) => this.setStatus('unreachable', '$(error) Developer Assistant',
+          `The server could not be reached: ${error instanceof Error ? error.message : error}\nTrying again automatically.`));
+    } catch {
+      this.tokenRejected();
       return;
     }
-    this.projects = await this.resolveProjects(scoped);
-    if (!this.projects.length) {
+    if (!projects) return;                                         // a newer start took over
+    this.projects = projects;
+    if (!projects.length) {
       this.setStatus('noProject', '$(question) Developer Assistant: no project', 'Choose which Developer Assistant project this workspace is.');
       return;
     }
-    await this.backfill(false);
-    this.connect(0);
+    const delivery = this.delivery = new Delivery(api, {
+      onEvents: (events, notify) => void this.received(events, notify),
+      onChange: () => this.updateStatus(),
+      onAccessLost: (project) => void vscode.window.showWarningMessage(
+        `Developer Assistant: you no longer have access to project ${project}.`),
+      onTokenRejected: () => this.tokenRejected(),
+    }, projects);
+    await delivery.start();
+    if (signal.aborted) return;
     void this.drafts.refresh(this.roots);
     void this.checkGeneratedClients();
+  }
+
+  private tokenRejected(): void {
+    this.setStatus('tokenRejected', '$(error) Developer Assistant', 'The IDE token is invalid, expired, or revoked.');
   }
 
   /** The commit the project's checkout is at (cached per session). */
@@ -200,115 +211,45 @@ class Controller implements vscode.Disposable {
       return Object.keys(remembered);
     }
     const found: Record<string, string> = {};
+    let unreachable: unknown;
     for (const folder of folders) {
       for (const remote of await gitRemotes(folder.uri)) {
         try {
           const match = await this.api!.matchProjects(remote);
           for (const project of match.projects) found[project] ??= folder.uri.toString();
-        } catch { /* matching is optional */ }
+        } catch (error) {
+          if (isTokenRejected(error)) throw error;
+          if (!(error instanceof ApiError) || error.status >= 500) unreachable = error;   // otherwise matching is optional
+        }
       }
     }
+    if (unreachable && !Object.keys(found).length) throw unreachable;
     for (const [project, folder] of Object.entries(found)) this.roots.set(project, vscode.Uri.parse(folder));
     if (Object.keys(found).length) await this.context.workspaceState.update(PROJECTS_KEY, found);
     return Object.keys(found);
   }
 
-  /** Fetch events missed while not listening. `notify` shows toasts for new open ones. */
-  private async backfill(notify: boolean): Promise<void> {
-    if (!this.api) return;
-    let added: ChangeEvent[] = [];
-    for (const project of this.projects) {
-      try {
-        const { events } = await this.api.events(project, this.events.latestSeq(project));
-        added = added.concat(events.filter((event) => this.events.add(event)));
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 403) {
-          vscode.window.showWarningMessage(`Developer Assistant: you no longer have access to project ${project}.`);
-        }
+  private async received(events: ChangeEvent[], notify: boolean): Promise<void> {
+    const arrivals = events.map((event) => ({ event, arrival: this.events.add(event) })).filter(({ arrival }) => arrival !== 'same');
+    if (!arrivals.length) return;
+    for (const { event, arrival } of arrivals) {
+      if (arrival !== 'new') {                                      // what was read about the earlier copy is outdated
+        this.details.delete(event.event_id);
+        this.freshness.delete(event.event_id);
       }
+      if (notify && arrival !== 'removed') this.announce(this.events.get(event.event_id)!);
     }
-    if (notify) for (const event of added) this.announce(event);
-    await this.refreshDiagnostics();
     this.updateStatus();
-  }
-
-  private connect(attempt: number): void {
-    if (!this.api) return;
-    const controller = new AbortController();
-    this.stream = controller;
-    const api = this.api;
-    // Some tunnels (cloudflared over HTTP/2, for example) deliver the stream's headers but hold back its
-    // data. If the stream does not say "connected" in time, stop trusting it and long-poll instead.
-    let opened = false;
-    const watchdog = setTimeout(() => {
-      if (opened || this.stream !== controller) return;
-      this.stream = undefined;
-      controller.abort();
-      this.startLongPoll();
-    }, STREAM_WATCHDOG_MS);
-    api.stream(this.projects, controller.signal, (event) => void this.onPushed(event), () => {
-      opened = true;
-      clearTimeout(watchdog);
-      this.live = true;
-      attempt = 0;
-      if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = undefined; }
-      void this.backfill(true); // catch up on anything pushed while reconnecting
-    }).catch(() => undefined).finally(() => {
-      clearTimeout(watchdog);
-      if (controller.signal.aborted || this.stream !== controller) return;
-      this.live = false;
-      this.updateStatus();
-      // Disconnected: poll until the stream is back.
-      this.pollTimer ??= setInterval(() => void this.backfill(true), POLL_MS);
-      const delay = Math.min(MAX_BACKOFF_MS, 1000 * 2 ** attempt);
-      setTimeout(() => { if (this.stream === controller) this.connect(attempt + 1); }, delay);
-    });
-  }
-
-  /** Ask for newer events and let the server hold each request until one arrives; repeat until stopped. */
-  private startLongPoll(): void {
-    if (!this.api || this.longPoll) return;
-    const controller = new AbortController();
-    this.longPoll = controller;
-    this.mode = 'longpoll';
-    if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = undefined; }
-    const api = this.api;
-    void (async () => {
-      let failures = 0;
-      while (!controller.signal.aborted) {
-        try {
-          const answers = await Promise.all(this.projects.map((project) =>
-            api.events(project, this.events.latestSeq(project), LONG_POLL_SECONDS, controller.signal)));
-          failures = 0;
-          if (!this.live) { this.live = true; this.updateStatus(); }
-          for (const { events } of answers) {
-            for (const event of [...events].sort((a, b) => a.seq - b.seq)) await this.onPushed(event);
-          }
-        } catch {
-          if (controller.signal.aborted) return;
-          failures += 1;
-          if (this.live) { this.live = false; this.updateStatus(); }
-          await new Promise((resolve) => setTimeout(resolve, Math.min(MAX_BACKOFF_MS, 2000 * 2 ** failures)));
-        }
-      }
-    })();
-  }
-
-  private async onPushed(event: ChangeEvent): Promise<void> {
-    if (!this.events.add(event)) return;
-    this.announce(event);
     await this.refreshDiagnostics();
-    this.updateStatus();
   }
 
   private updateStatus(): void {
-    const open = this.events.open('risky');
-    const breaking = open.filter((event) => event.max_severity === 'breaking').length;
-    const icon = breaking ? '$(error)' : open.length ? '$(warning)' : '$(check)';
-    const connection = !this.live ? 'Reconnecting (checking every 2 minutes)'
-      : this.mode === 'longpoll' ? 'Live (long polling: this network or tunnel holds back streamed updates)' : 'Live';
-    this.setStatus('ready', `${icon} API ${open.length ? `${open.length} change${open.length === 1 ? '' : 's'}` : 'OK'}`,
-      `Developer Assistant — ${this.projects.join(', ')}\n${connection}`);
+    const { delivery } = this;
+    if (!delivery) return;
+    const { text, tooltip } = statusLines({ open: this.events.confirmed('risky'),
+      reviewing: this.events.open('risky').filter(underReview).length, projects: this.projects, live: delivery.live,
+      mode: delivery.mode, unreachable: delivery.inState('unreachable'), forbidden: delivery.inState('forbidden') });
+    this.setStatus('ready', text, tooltip);
   }
 
   // ── presenting changes ──────────────────────────────────────────────────
@@ -316,9 +257,10 @@ class Controller implements vscode.Disposable {
   private announce(event: ChangeEvent): void {
     const threshold = setting<Severity>('notifyOn', 'risky');
     const severity = shownSeverity(event);
-    if (event.acknowledged || !atLeast(severity, threshold)) return;
+    if (event.acknowledged || !atLeast(severity, threshold) || underReview(event) || this.announced.has(event.event_id)) return;
     if (event.kind === 'draft' && !setting('drafts.notify', true)) return;
     if (event.lane && !setting('branches.notify', false)) return;   // listed in the panel; not merged yet
+    this.announced.add(event.event_id);
     const text = `Developer Assistant: ${describe(event, this.details.get(event.event_id)?.contract.name)}`;
     const show = severity === 'breaking' ? vscode.window.showErrorMessage : vscode.window.showWarningMessage;
     const actions = canProposeContractPatch(event) ? ['Propose contract update', 'Details', 'Acknowledge']
@@ -336,6 +278,8 @@ class Controller implements vscode.Disposable {
     if (cached || !this.api) return cached;
     try {
       const detail = await this.api.eventDetail(projectOf(event), event.event_id);
+      const current = this.events.get(event.event_id);
+      if (!current || detail.event.seq < current.seq) return undefined;      // replaced while it was being read
       this.details.set(event.event_id, detail);
       const note = callSitesNote(detail.call_sites_from, await this.localHead(projectOf(event)));
       if (note) this.freshness.set(event.event_id, note);
@@ -345,7 +289,13 @@ class Controller implements vscode.Disposable {
     }
   }
 
-  private async refreshDiagnostics(): Promise<void> {
+  /** One at a time and in order, so a slower, earlier round never puts back the warnings of a removed event. */
+  private refreshDiagnostics(): Promise<void> {
+    this.rendering = this.rendering.then(() => this.renderDiagnostics()).catch(() => undefined);
+    return this.rendering;
+  }
+
+  private async renderDiagnostics(): Promise<void> {
     const open = this.events.open('risky');
     const details = (await Promise.all(open.map((event) => this.loadDetail(event)))).filter(Boolean) as EventDetail[];
     await this.diagnostics.render(details, (project) => this.roots.get(project));
@@ -358,6 +308,7 @@ class Controller implements vscode.Disposable {
     if (!event) return 'This change is no longer loaded.';
     const origin = event.origin;
     const lines = [`# ${title(event, detail?.contract.name)}`, '',
+      ...(event.review === 'pending' ? ['> AI review of the back-end code is running. This page changes when it ends.', ''] : []),
       ...(event.kind === 'draft' ? ['> Draft: this change is not committed yet and may still change. It closes when it is committed.', ''] : []),
       `- When: ${new Date(event.created_at).toLocaleString()}`,
       ...(origin ? [`- Who: ${originLine(event) || 'unknown'}`] : []),
@@ -467,7 +418,7 @@ class Controller implements vscode.Disposable {
     const eventId = typeof target === 'string' ? target : target?.event?.event_id;
     const event = eventId ? this.events.get(eventId) : undefined;
     const root = event && this.roots.get(projectOf(event));
-    if (!event || !this.api || !root || !event.to_version_id || !['contract', 'code'].includes(event.kind)) return;
+    if (!event || !this.api || !root || !event.to_version_id || !canRegenerate(event)) return;
     const kind = setting<string>('generatedClient.target', '') || await vscode.window.showQuickPick(
       ['models', 'angular', 'react', 'vue'], { title: 'Generate which client code?' });
     if (!kind) return;
@@ -486,6 +437,11 @@ class Controller implements vscode.Disposable {
       title: 'Developer Assistant: generating client code' }, () => this.api!.generate(sourceId, versionId, kind))
       .then((value) => value, (error) => { void vscode.window.showErrorMessage(`Developer Assistant: ${error.message}`); return undefined; });
     if (!result) return false;
+    const outside = result.files.find((file) => !staysInside(file.path));
+    if (outside) {
+      void vscode.window.showErrorMessage(`Developer Assistant: nothing was written. The server named a file outside the folder: ${outside.path}`);
+      return false;
+    }
     const folder = vscode.Uri.joinPath(root, setting('generatedClient.outputDir', 'src/api/generated'));
     for (const file of result.files) this.generated.set(`/${key}/${file.path}`, file.content);
     const choice = await vscode.window.showInformationMessage(
@@ -528,7 +484,7 @@ class Controller implements vscode.Disposable {
           const event = this.events.get(meta.eventId);
           const propose = new vscode.CodeAction('Propose the matching contract update (AI)', vscode.CodeActionKind.QuickFix);
           propose.command = { command: 'developerAssistant.proposeContractPatch', title: propose.title, arguments: [meta.eventId] };
-          actions.push(...(meta.toVersionId ? [regenerate] : []), ...(event && canProposeContractPatch(event) ? [propose] : []),
+          actions.push(...(event && canRegenerate(event) ? [regenerate] : []), ...(event && canProposeContractPatch(event) ? [propose] : []),
             details, ack);
         }
         return actions;
