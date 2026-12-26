@@ -3,6 +3,9 @@ import { computed } from 'vue';
 import { Activity, Boxes, Check, Database, KeyRound, Layers3, MessageSquareText, Palette, Save, Wrench } from 'lucide-vue-next';
 import type { AppearancePreferences, RAGConfig } from '../types';
 import { useUrlTab } from '../composables/useUrlTab';
+import { useModules } from '../composables/useModules';
+import { CONFIG_PANELS } from '../utils/modules';
+import ModuleOff from './ModuleOff.vue';
 import AppearanceCard from './config/AppearanceCard.vue';
 import LlmProvidersCard from './config/LlmProvidersCard.vue';
 import ExternalModelCard from './config/ExternalModelCard.vue';
@@ -22,8 +25,9 @@ const props = defineProps<{
   appearance: AppearancePreferences;
 }>();
 
-type ConfigSection = 'appearance' | 'models' | 'prompt' | 'retrieval' | 'tools' | 'runtime' | 'ide' | 'reporting' | 'frameworks';
-const activeSection = useUrlTab<ConfigSection>({ values: ['appearance', 'models', 'prompt', 'retrieval', 'tools', 'runtime', 'ide', 'reporting', 'frameworks'], fallback: 'appearance' });
+type ConfigSection = typeof CONFIG_PANELS[number];
+const modules = useModules();
+const activeSection = useUrlTab<ConfigSection>({ values: CONFIG_PANELS, fallback: 'appearance' });
 
 const emit = defineEmits<{
   (e: 'saveConfig'): void;
@@ -42,6 +46,7 @@ const sections: Array<{ value: ConfigSection; label: string; description: string
   { value: 'frameworks', label: 'Framework support', description: 'New Laravel, Symfony and front-end releases', summary: 'Which framework versions the analysis is verified against, and new releases it has not verified yet.', icon: Boxes },
 ];
 
+const visibleSections = computed(() => sections.filter((section) => modules.shown(`config/${section.value}`)));
 const current = computed(() => sections.find((section) => section.value === activeSection.value) ?? sections[0]);
 // Only these sections edit the server config that the page-level save writes.
 const needsSave = computed(() => activeSection.value === 'models' || activeSection.value === 'retrieval');
@@ -65,7 +70,7 @@ const updateAppearance = <K extends keyof AppearancePreferences>(
     <nav class="st-nav" aria-label="Settings sections">
       <p class="st-nav-title">settings</p>
       <button
-        v-for="section in sections"
+        v-for="section in visibleSections"
         :key="section.value"
         type="button"
         class="st-nav-item"
@@ -90,6 +95,8 @@ const updateAppearance = <K extends keyof AppearancePreferences>(
             <p v-if="current.summary">{{ current.summary }}</p>
           </header>
 
+          <ModuleOff :view="`config/${activeSection}`" />
+          <template v-if="!modules.stopped(`config/${activeSection}`).length">
           <AppearanceCard
             v-if="activeSection === 'appearance'"
             :appearance="appearance"
@@ -115,6 +122,7 @@ const updateAppearance = <K extends keyof AppearancePreferences>(
           <div v-else-if="activeSection === 'ide'" class="st-legacy" data-own-head><IdeTokensCard /></div>
           <BugReportingCard v-else-if="activeSection === 'reporting'" />
           <FrameworkUpdatesCard v-else-if="activeSection === 'frameworks'" />
+          </template>
 
           <div v-if="needsSave" class="st-savebar">
             <Save class="st-savebar-icon" />

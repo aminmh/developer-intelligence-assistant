@@ -53,7 +53,7 @@ modules:
     title: Chat
     entry: rag.module
     audience: developer
-    views: [chat]
+    views: [chat, config/prompt]
     settings:
       - {name: chat-model, title: Chat model, required: true, features: [Answers]}
     requires: []

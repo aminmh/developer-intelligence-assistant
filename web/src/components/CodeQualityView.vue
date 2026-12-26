@@ -21,6 +21,9 @@ import LiveAuthModal, { type LiveAuthRequest } from './code-quality/LiveAuthModa
 import LiveChecksReport from './code-quality/LiveChecksReport.vue';
 import BusinessRuleReviews from './code-quality/BusinessRuleReviews.vue';
 import { useUrlTab } from '../composables/useUrlTab';
+import { useModules } from '../composables/useModules';
+import { QUALITY_PANELS } from '../utils/modules';
+import ModuleOff from './ModuleOff.vue';
 import { useProjectScope } from '../composables/useProjectScope';
 import type { UploadedFile } from '../types';
 import { openLegacyGateLink } from '../utils/releaseGate';
@@ -92,13 +95,16 @@ type HistoryRow = Pick<Report, 'report_id' | 'project_id' | 'revision_id' | 'com
 
 const registeredRevisions = ref<ProjectRevision[]>([]);
 const projects = computed(() => assessmentRevisions(props.files, registeredRevisions.value));
-type QualityTab = 'assessment' | 'compare' | 'regression' | 'tests' | 'release-gate' | 'performance' | 'rules';
+type QualityTab = typeof QUALITY_PANELS[number];
+const modules = useModules();
 type ReportSection = 'diagnostics' | 'plan' | 'findings' | 'live';
 // The sections of one report, as tabs under the scores; kept in the URL (?section=) so a reload or a shared link opens the same one.
 const reportSection = useUrlTab<ReportSection>({ values: ['diagnostics', 'plan', 'findings', 'live'], fallback: 'findings', queryKey: 'section' });
 // Gate links posted before the release gate had its own tab named `panel=regression`; open them on the gate tab.
 openLegacyGateLink();
-const activeTab = useUrlTab<QualityTab>({ values: ['assessment', 'compare', 'regression', 'tests', 'release-gate', 'performance', 'rules'], fallback: 'assessment' });
+const activeTab = useUrlTab<QualityTab>({ values: QUALITY_PANELS, fallback: () => modules.first(QUALITY_PANELS, 'code-quality') });
+const visibleTabs = computed(() => qualityTabs.filter((tab) => modules.shown(`code-quality/${tab.id}`)));
+const panelOff = computed(() => modules.stopped(`code-quality/${activeTab.value}`).length > 0);
 // The check a link on the Regression check tab opens on the Tests tab; opening Tests any other way shows the newest one.
 const testsCheckId = ref('');
 const openTests = (checkId: string) => { testsCheckId.value = checkId; activeTab.value = 'tests'; };
@@ -1148,7 +1154,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
 
         <nav class="cq-tabs" role="tablist" aria-label="Code Quality sections">
           <button
-            v-for="tab in qualityTabs"
+            v-for="tab in visibleTabs"
             :id="tab.domId"
             :key="tab.id"
             type="button"
@@ -1168,6 +1174,8 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
         <button v-if="selectedProject" type="button" class="cq-btn" @click="loadProjectsAndPreferences().then(checkIndex)"><RefreshCw aria-hidden="true" />Check again</button>
       </div>
 
+      <ModuleOff :view="`code-quality/${activeTab}`" />
+      <template v-if="!panelOff">
       <!-- ================= Assessment ================= -->
       <div v-if="activeTab === 'assessment'" id="quality-assessment-panel" role="tabpanel" aria-labelledby="quality-assessment-tab" class="cq-layout">
         <div class="cq-main">
@@ -1672,6 +1680,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
       <div v-else-if="activeTab === 'rules'" id="quality-rules-panel" role="tabpanel" aria-labelledby="quality-rules-tab" class="cq-legacy">
         <RuleManager :project-id="selectedProject?.project_id || ''" :revision-id="selectedProject?.revision_id || ''" />
       </div>
+      </template>
     </div>
     <LiveAuthModal v-if="liveAuth" :key="liveAuth.runId" :request="liveAuth.request"
       :url="`${assessmentRunPath(liveAuth.projectId, liveAuth.revisionId)}/${encodeURIComponent(liveAuth.runId)}/authenticate`"

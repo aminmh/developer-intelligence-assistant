@@ -268,7 +268,7 @@ Measured on `4c8fffcc`: every API path belongs to exactly one module, and the we
    - done when: `npx tsx --test --test-name-pattern="disabled module answers module_disabled for browser, IDE and CI" tests/modules.test.ts` in @web/ passes
    - proof: `npx tsx --test --test-name-pattern="disabled module answers module_disabled for browser, IDE and CI" tests/modules.test.ts` @ c031354e
 
-2. [ ] T47 Report a switched-off gate as `incomplete` in the CI step instead of a curl error
+2. [x] T47 Report a switched-off gate as `incomplete` in the CI step instead of a curl error
 
    - files: @ide/ci/release-gate/release-gate.sh @ide/ci/release-gate/test_release_gate_step.py @ide/ci/release-gate/README.md
    - gate: prints the module's name, sets `outcome=incomplete` and `reason=module_disabled`, posts the commit status and exits 1
@@ -277,7 +277,7 @@ Measured on `4c8fffcc`: every API path belongs to exactly one module, and the we
    - order: after T46, whose answer it reads
    - covers: optional-modules#5, optional-modules#28
    - done when: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py -k test_module_that_is_off` passes
-   - proof: —
+   - proof: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py -k test_module_that_is_off` @ d6e6f61b
 
 3. [ ] T48 Build the sidebar, tabs and Settings sections from `GET /api/modules`
 
