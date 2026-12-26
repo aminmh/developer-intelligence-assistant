@@ -1,0 +1,131 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Get API change alerts in PhpStorm, WebStorm and IntelliJ IDEA — Developer Intelligence Assistant guide"><title>JetBrains plugin · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:0}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>API change alerts in JetBrains IDEs</h1><p class="lede">When the back end changes an API that your code uses, PhpStorm, WebStorm or IntelliJ IDEA tells you, and marks the lines that call it.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="git-sign-in.html">Sign in with Git</a><a href="workflows.html">Index and Chat</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="jetbrains-plugin.html">JetBrains plugin</a><a href="schema.html">Database schema</a><a href="data-checks.html">Data checks</a><a href="quality.html">Code Quality</a><a href="live-checks.html">Live checks</a><a href="regression-tracker.html">Regression tracker</a><a href="release-gate.html">Release gate</a><a href="coding-agents.html">Coding agents (MCP)</a><a href="agent-tests.html">Tests written by agents</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="project-handoff.html">Project handoff</a><a href="runtime.html">Runtime telemetry</a><a href="live-screens.html">Live screens</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#before">What you need</a><a href="#install">Install the plugin</a><a href="#sign-in">Sign in</a><a href="#changes">See what changed</a><a href="#code">Marks in your code</a><a href="#client">Generate the API client again</a><a href="#back-end">For back-end developers</a><a href="#settings">Settings</a><a href="#privacy">Your token and your data</a><a href="#troubleshooting">Troubleshooting</a><a href="#limits">Limits</a></nav></details></header><main><div class="callout"><strong>Release 1.10.0 and later.</strong> The plugin came with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/181">pull request #181</a>. It shows the same alerts as the VS Code extension, from the same server and with the same tokens. To set up the server, see <a href="api-change-alerts.html">API change alerts</a>.</div>
+
+<h2 id="before">What you need</h2>
+<ul>
+<li>PhpStorm, WebStorm, IntelliJ IDEA or another JetBrains IDE, version <strong>2026.2 or newer</strong>. Android Studio is not supported.</li>
+<li>The project open in the IDE, as a Git checkout.</li>
+<li>From the person who runs Developer Assistant: the <strong>server address</strong> and an <strong>IDE token</strong>. If you run it yourself, the address is <code>http://localhost:3000</code>.</li>
+</ul>
+
+<h2 id="install">Install the plugin</h2>
+<p>The plugin isn't on JetBrains Marketplace yet. Someone builds it once and sends the zip file to the others.</p>
+<h3>Build the zip</h3>
+<p>You need a checkout of the Developer Assistant repository and Java 25. The Java inside a JetBrains IDE works too. For example, on macOS:</p>
+<pre><code class="language-bash">export JAVA_HOME="/Applications/PhpStorm.app/Contents/jbr/Contents/Home"
+just ide-jetbrains-build
+</code></pre>
+<p>This creates <code>developer-assistant-jetbrains-0.1.0.zip</code> in <code>ide/jetbrains/build/distributions/</code>. The command also runs the plugin's tests. The first time, it downloads about 1 GB.</p>
+<h3>Install the zip</h3>
+<ol>
+<li>In the IDE, open <strong>Settings → Plugins</strong>.</li>
+<li>Choose <strong>⚙ → Install Plugin from Disk…</strong> and pick the zip file. Don't unpack it.</li>
+<li>If the IDE warns that the plugin isn't signed, accept only if you know who built the file.</li>
+</ol>
+<p>You don't need to restart the IDE. To update later, install the newer zip in the same way: the IDE doesn't find new versions by itself yet.</p>
+
+<h2 id="sign-in">Sign in</h2>
+<ol>
+<li>Open <strong>API Changes</strong> at the bottom of the IDE window. If you don't see it, choose <strong>View → Tool Windows → API Changes</strong>.</li>
+<li>Choose <strong>Sign in…</strong> in the empty list.</li>
+<li>Enter the server address and the IDE token.</li>
+</ol>
+<p>You sign in once for all projects. When you are connected, the status bar shows <strong>API OK</strong>, or the number of new changes.</p>
+<p><strong>Which token?</strong> Tokens are made in Developer Assistant under <strong>Settings → IDE extension</strong>. They are shown only once and expire after 90 days.</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Token</th><th>For</th><th>What it allows</th></tr></thead>
+<tbody>
+<tr><td>Teammate token</td><td>Developers without an account</td><td>See and acknowledge changes, and generate client code</td></tr>
+<tr><td>Personal token</td><td>People with an account</td><td>The same. If you have operator access to the project, also everything under <a href="#back-end">For back-end developers</a></td></tr>
+</tbody>
+</table></div>
+<p><strong>Which project?</strong> A teammate token already names its projects. With a personal token, the plugin finds the project by its Git remotes. If it finds none, choose <strong>Enter project IDs…</strong> and type the ID that Developer Assistant shows.</p>
+
+<h2 id="changes">See what changed</h2>
+<p>When an API that your code uses changes, you get a notification that says what changed, who changed it and on which branch. A notification about a breaking change stays until you close it. The others disappear by themselves.</p>
+<p>The <strong>API Changes</strong> window lists every change. Select one to read the details beside the list.</p>
+<ul>
+<li><strong>Open a change</strong> to see the operations it touches and the places in your code that call them. Double-click a place to go there.</li>
+<li><strong>Acknowledge</strong> a change by right-clicking it. It moves to the <strong>Seen</strong> group, and its marks disappear from your code.</li>
+<li><strong>AI review running</strong> means that the back-end code changed and an AI model is still checking whether the API changes too. See <a href="api-change-alerts.html#ai-review-running">AI review running</a>.</li>
+</ul>
+<p>What <em>breaking</em>, <em>risky</em> and <em>safe</em> mean is the same as in VS Code: see <a href="api-change-alerts.html#what-the-alerts-look-like">What the alerts look like</a>.</p>
+
+<h2 id="code">Marks in your code</h2>
+<p>The plugin marks the lines that call a changed operation: a breaking change as an error, a risky one as a warning. The marks follow your edits, also before you save. The plugin also marks test mocks that no longer match the API.</p>
+<p>Put the cursor on a mark and press <kbd>Alt</kbd>+<kbd>Enter</kbd> (<kbd>Option</kbd>+<kbd>Enter</kbd> on a Mac):</p>
+<ul>
+<li><strong>Show what changed</strong></li>
+<li><strong>Acknowledge this API change</strong></li>
+<li><strong>Regenerate the API client from the new contract</strong></li>
+</ul>
+<p>You see marks only in files that are open in the editor. For the complete list of places, use the <strong>API Changes</strong> window.</p>
+
+<h2 id="client">Generate the API client again</h2>
+<p>If your front end uses client code made from the contract, the plugin can make it again from the new version.</p>
+<ol>
+<li>Right-click the change and choose <strong>Regenerate API Client…</strong> from the menu.</li>
+<li>Choose what to generate: TypeScript models, an Angular service, React hooks or Vue composables. Choose the folder too; the default is <code>src/api/generated</code>.</li>
+<li>Choose <strong>Show Changes</strong> and compare each file with the present one.</li>
+<li>Choose <strong>Write … Files</strong>. Until then, nothing in your project changes.</li>
+</ol>
+<p>The plugin also writes <code>.developer-assistant.json</code> to that folder, with the contract version it used. When the project follows a newer version later, the plugin tells you and offers to generate again. The VS Code extension uses the same file.</p>
+
+<h2 id="back-end">For back-end developers</h2>
+<p>These functions need a personal token with operator access to the back-end project.</p>
+<h3>See what a contract change would break</h3>
+<ol>
+<li>Open the back-end project, edit its contract file (the OpenAPI or Swagger file), and save it.</li>
+<li>If the change would affect consumers, the plugin tells you and marks the operations in the file. <strong>Show what it breaks</strong> lists the details.</li>
+<li>To tell the front-end developers before you commit, choose <strong>Warn consumers</strong>. They get the change as a draft. It closes when you commit, or after 72 hours.</li>
+</ol>
+<p>Other developers see nothing until you choose <strong>Warn consumers</strong>. To check without a new save, right-click in the file and choose <strong>Check What This Contract Change Breaks</strong>.</p>
+<h3>Update a contract that fell behind the code</h3>
+<p>When your code changed but the contract didn't, right-click that change and choose <strong>Propose Contract Update</strong>. The AI writes the matching part of the contract, and the plugin opens it as a separate text. Your contract file stays as it is: check the text and copy what is right. For this, <strong>Send source to the external model</strong> must be on for the project.</p>
+
+<h2 id="settings">Settings</h2>
+<p>Open <strong>Settings → Tools → Developer Assistant</strong>.</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Setting</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td>Server address</td><td><code>http://localhost:3000</code></td><td>The server that gets your token</td></tr>
+<tr><td>Notify about</td><td>Breaking and risky changes</td><td>Which changes show a notification. The list always has all of them</td></tr>
+<tr><td>Uncommitted drafts that a back-end developer shares</td><td>On</td><td>Notify about drafts</td></tr>
+<tr><td>Changes on branches that are not merged yet</td><td>Off</td><td>Notify about other branches</td></tr>
+<tr><td>Check a contract file when I save it</td><td>On</td><td>The check for back-end developers</td></tr>
+</tbody>
+</table></div>
+
+<h2 id="privacy">Your token and your data</h2>
+<ul>
+<li>The IDE keeps the token in its password store, not in a file of your project.</li>
+<li>The plugin sends the token only to the server address in your settings. A project can't change that address.</li>
+<li>In a project that is open in safe mode, the plugin sends nothing.</li>
+<li>To find the project, the plugin sends the addresses of its Git remotes, without a user name or password in them.</li>
+<li>The contract check sends the whole contract file to your Developer Assistant server.</li>
+<li>To sign out, use the toolbar of the <strong>API Changes</strong> window. This also deletes the token from the IDE.</li>
+</ul>
+
+<h2 id="troubleshooting">Troubleshooting</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>What you see</th><th>What to do</th></tr></thead>
+<tbody>
+<tr><td>The IDE refuses to install the zip</td><td>Check that the IDE is version 2026.2 or newer, and that you picked the zip file itself.</td></tr>
+<tr><td><em>Your IDE token is invalid, expired or revoked</em></td><td>Ask for a new token, or make one, and sign in again. A token works only on the server that made it.</td></tr>
+<tr><td><em>Developer Assistant can't be reached</em></td><td>Check the server address in the settings. If it is right, the server or its tunnel is down; the person who runs it can check with <code>just ide-services status</code>. The plugin keeps trying by itself.</td></tr>
+<tr><td><em>No Developer Assistant project belongs to this project's Git remotes</em></td><td>Choose <strong>Enter project IDs…</strong> and type the ID.</td></tr>
+<tr><td><em>This project is open in safe mode</em></td><td>Trust the project in the IDE, if you know where it comes from.</td></tr>
+<tr><td><em>The IDE's password store did not keep your token</em></td><td>Check <strong>Settings → Appearance &amp; Behavior → System Settings → Passwords</strong>, then sign in again.</td></tr>
+<tr><td>A change is listed, but nothing is marked in my code</td><td>The marks show only in open files. If the list shows no calls either, the front-end project must be attached to the contract as a <strong>consumer</strong> and be indexed recently.</td></tr>
+<tr><td><em>… is not in this IDE project</em></td><td>The call is in a folder that isn't open in this IDE window. Open that project.</td></tr>
+<tr><td>The contract check answers that it needs operator access</td><td>You use a teammate token, or your account has no operator access to the project. Sign in with a personal token that has it.</td></tr>
+</tbody>
+</table></div>
+
+<h2 id="limits">Limits</h2>
+<ul>
+<li>JetBrains' compatibility check passes for PhpStorm, WebStorm and IntelliJ IDEA, 2026.2 and 2026.3. Other JetBrains IDEs should work, but were not checked.</li>
+<li>From outside the server's network, the contract check works only for small files, because the gateway limits a request to 64 KB.</li>
+<li>With remote development, the plugin runs on the remote machine. This was not tested.</li>
+</ul>
+
+<h2>Source</h2><p>This page follows <code>ide/jetbrains/README.md</code> in the repository, as of <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/181">pull request #181</a>.</p></main><footer><p>Documentation scope: <strong>Release 1.10.0 and later</strong> (PR #181).</p><p><a href="api-change-alerts.html">API change alerts</a> · <a href="index.html">Back to the user guide</a></p></footer></body></html>
