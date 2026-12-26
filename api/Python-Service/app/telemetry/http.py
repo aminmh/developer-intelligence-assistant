@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 import re
+from typing import Callable
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
@@ -18,6 +19,7 @@ router = APIRouter(prefix="/telemetry/projects", tags=["Telemetry snapshots"])
 host_router = APIRouter(prefix="/telemetry/host", tags=["Telemetry deployments"])
 git_router = APIRouter(prefix="/telemetry/git", tags=["Git source synchronization"])
 chat_router = APIRouter(prefix="/telemetry/chat", tags=["Chat revisions"])
+project_list_router = APIRouter(prefix="/telemetry/runtime", tags=["Runtime telemetry"])  # the address the web server has always used
 MAX_HOST_REPORT_BYTES = 2 * 1024 * 1024
 MAX_GIT_SOURCE_REQUEST_BYTES = 16 * 1024
 
@@ -431,6 +433,23 @@ async def report_deployments(request: Request) -> dict:
     if event_id is not None:
         registry.mark_event(host_id, event_id)
     return {"accepted": True, "containers": len(clean), "queued": queued}
+
+
+# Adds to each revision when it last sent traces; None when no module reads traces.
+_revision_activity: Callable[[list[dict]], list[dict]] | None = None
+
+
+def report_revision_activity(enrich: Callable[[list[dict]], list[dict]]) -> None:
+    """Show trace activity in the project list (registered by the Runtime module)."""
+    global _revision_activity
+    _revision_activity = enrich
+
+
+@project_list_router.get("/projects")
+def runtime_projects(request: Request) -> list[dict]:
+    authorize_internal(request)
+    projects = get_registry().runtime_projects()
+    return _revision_activity(projects) if _revision_activity else projects
 
 
 @chat_router.get("/revisions")

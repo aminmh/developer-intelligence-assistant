@@ -4,11 +4,7 @@ from fastapi import FastAPI, HTTPException, Header, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from index.indexer import CodeIntelligenceIndex
-from infra.settings import settings
-from rag.router import classify as semantic_classify
-from rag.router import submit_feedback as router_submit_feedback
-from rag.intent import extract_intent
-from rag.answer_service import AnswerService, InvalidAnswerRequest
+from infra.settings import CONTEXT_PREVIEW_MODES, settings
 from pipelines.orchestrator import orchestrator
 from infra.exception_logger import get_exception_logger, install_exception_hooks
 from infra.bug_reporting import capture_exception, reporter
@@ -131,17 +127,7 @@ async def lifespan(app: FastAPI):
     except Exception:
         logging.getLogger(__name__).warning("Automatic bug reporting unavailable")
 
-    try:
-        from agent_tools.conversations import ConversationStore
-        ConversationStore().prune()   # conversations idle for a month
-    except Exception as exc:
-        logging.getLogger(__name__).warning("Chat conversation cleanup skipped: %s", type(exc).__name__)
-
-    try:
-        from telemetry.runtime_storage import initialize_runtime_storage
-        initialize_runtime_storage()
-    except Exception as exc:
-        logging.getLogger(__name__).warning("Runtime Collector target configuration was not applied: %s", exc)
+    module_host.run_startup()
 
     try:
         # One warning when filename-keyed graph data is still stored
@@ -151,13 +137,6 @@ async def lifespan(app: FastAPI):
     except Exception:
         logging.getLogger(__name__).warning("Legacy graph data check unavailable")
 
-    try:
-        # AI reviews of code changes that the last stop interrupted.
-        from api_contracts.service import contract_service
-        await asyncio.to_thread(contract_service.reviews.start)
-    except Exception as exc:
-        logging.getLogger(__name__).warning("Interrupted contract reviews were not continued: %s", type(exc).__name__)
-
     async def telemetry_jobs():
         import time
         from index.storage import storage
@@ -166,14 +145,7 @@ async def lifespan(app: FastAPI):
         service = SourceService(default_registry(), storage)
         next_maintenance = 0.0
         next_retention = 0.0
-        next_aggregation = 0.0
-        next_policy_refresh = 0.0
-        next_schema_check = 0.0
-        next_contract_refresh = 0.0
-        next_checkin_digest = 0.0
-        next_checkin_plan_refresh = 0.0
         next_framework_check = 0.0
-        schema_ready = False
         while True:
             try:
                 worked = await asyncio.to_thread(service.process_one)
@@ -181,17 +153,6 @@ async def lifespan(app: FastAPI):
                 if worked:
                     # A finished job may have made an older or superseded working tree removable.
                     next_retention = 0.0
-                if now >= next_schema_check:
-                    # Cached per storage target, so this is a no-op once the active target is ready.
-                    # Policy and aggregation query the owned columns, so they wait for it.
-                    try:
-                        from telemetry.span_schema import ensure_active_span_schema
-                        schema_ready = await asyncio.to_thread(ensure_active_span_schema)
-                        next_schema_check = now + 30
-                    except Exception as exc:
-                        schema_ready = False
-                        logging.getLogger(__name__).warning("Runtime span schema is not ready: %s", exc)
-                        next_schema_check = now + 60
                 if now >= next_maintenance:
                     await asyncio.to_thread(service.expire_unmatched)
                     next_maintenance = now + 3600
@@ -203,35 +164,6 @@ async def lifespan(app: FastAPI):
                     except Exception as exc:
                         logging.getLogger(__name__).warning("Revision retention failed: %s", exc)
                     next_retention = now + 600
-                if now >= next_contract_refresh:
-                    # URL contract sources with a refresh interval; each source decides whether it is due.
-                    try:
-                        from api_contracts.service import contract_service
-                        await asyncio.to_thread(contract_service.refresh_due_urls)
-                    except Exception as exc:
-                        logging.getLogger(__name__).warning("Contract URL refresh failed: %s", type(exc).__name__)
-                    next_contract_refresh = now + 300
-                if now >= next_checkin_digest:
-                    # Daily check-in digests, once per subscriber per UTC day (check-in-digest-and-noise-budget spec);
-                    # nothing is sent until CHECKIN_SMTP_HOST is configured.
-                    try:
-                        from checkins.digest import send_due_digests
-                        from checkins.http import _app_url
-                        from checkins.store import CheckInStore
-                        await asyncio.to_thread(send_due_digests, CheckInStore(), app_url=_app_url())
-                    except Exception as exc:
-                        logging.getLogger(__name__).warning("Check-in digest round failed: %s", type(exc).__name__)
-                    next_checkin_digest = now + 300
-                if now >= next_checkin_plan_refresh:
-                    # Weekly recheck of improvement plans (check-in-improvement-plan spec); the model is asked
-                    # only where a project switched auto-regenerate on and allows the remote model.
-                    try:
-                        from checkins.plan_service import refresh_due_plans
-                        from checkins.store import CheckInStore
-                        await asyncio.to_thread(refresh_due_plans, CheckInStore())
-                    except Exception as exc:
-                        logging.getLogger(__name__).warning("Improvement plan round failed: %s", type(exc).__name__)
-                    next_checkin_plan_refresh = now + 3600
                 if now >= next_framework_check:
                     # Framework release check on the administrator's schedule (off by default); the check
                     # decides whether it is due from its last run (decision: framework-plugins-declare-
@@ -242,26 +174,7 @@ async def lifespan(app: FastAPI):
                     except Exception as exc:
                         logging.getLogger(__name__).warning("Framework release check round failed: %s", type(exc).__name__)
                     next_framework_check = now + 600
-                if schema_ready and now >= next_policy_refresh:
-                    try:
-                        from telemetry.policy import refresh_sampling_policy
-                        from telemetry.runtime import runtime_sampling_policy
-                        policy = runtime_sampling_policy(default_registry())
-                        await asyncio.to_thread(refresh_sampling_policy, default_registry())
-                        next_policy_refresh = now + max(60, policy["refresh_minutes"] * 60)
-                    except Exception as exc:
-                        logging.getLogger(__name__).warning("Runtime sampling policy refresh failed: %s", exc)
-                        next_policy_refresh = now + 60
-                if schema_ready and now >= next_aggregation:
-                    try:
-                        from telemetry.aggregation import aggregate_runtime
-                        result = await asyncio.to_thread(aggregate_runtime)
-                        if result.get("processed", 0) > 0:
-                            from telemetry.events import publish_runtime_update
-                            publish_runtime_update()
-                    except Exception as exc:
-                        logging.getLogger(__name__).warning("Runtime aggregation cycle failed: %s", exc)
-                    next_aggregation = now + 300
+                await module_host.run_due(now)
                 if not worked:
                     await asyncio.sleep(2)
             except asyncio.CancelledError:
@@ -270,12 +183,6 @@ async def lifespan(app: FastAPI):
                 capture_exception(exc, "job", "background", handled=True)
                 await asyncio.sleep(5)
 
-    try:
-        # Benchmarks run in API threads: none survive a restart, and their k6 scripts may hold secrets.
-        from code_quality.performance import cleanup_stale_scripts
-        cleanup_stale_scripts()
-    except Exception as exc:  # noqa: BLE001 — never block API startup on benchmark housekeeping
-        logging.getLogger(__name__).warning("performance_startup_cleanup_failed error_type=%s", type(exc).__name__)
     try:
         # Background runs live in API threads, so none survive a restart: fail them once, here,
         # for every feature (.archcore/runs/analysis-run-store.spec.md clauses 10–12).
@@ -360,123 +267,39 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
-from telemetry.http import (
-    router as telemetry_router,
-    host_router as telemetry_host_router,
-    git_router as telemetry_git_router,
+from data_admin.http import router as data_admin_router  # noqa: E402 — after app exists
+from inspection.http import router as inspection_router  # noqa: E402 — after app exists
+from modules.http import modules_router  # noqa: E402 — after app exists
+from modules.startup import start_modules  # noqa: E402 — after app exists
+from routers.bug_reporting import router as bug_reporting_router  # noqa: E402 — after app exists
+from routers.developer_logs import router as developer_logs_router  # noqa: E402 — after app exists
+from routers.embedding_jobs import router as embedding_jobs_router  # noqa: E402 — after app exists
+from routers.framework_updates import router as framework_updates_router  # noqa: E402 — after app exists
+from routers.project_settings import router as project_settings_router  # noqa: E402 — after app exists
+from routers.remote_consent import router as remote_consent_router  # noqa: E402 — after app exists
+from routers.revisions import router as revisions_router  # noqa: E402 — after app exists
+from routers.system import router as system_router  # noqa: E402 — after app exists
+from runs.http import router as runs_router  # noqa: E402 — after app exists
+from telemetry.http import (  # noqa: E402 — after app exists
     chat_router as telemetry_chat_router,
+    git_router as telemetry_git_router,
+    host_router as telemetry_host_router,
+    project_list_router as telemetry_project_list_router,
+    router as telemetry_router,
     working_tree_router as telemetry_working_tree_router,
 )
-from telemetry.runtime_http import runtime_router as telemetry_runtime_router  # noqa: E402 — after app exists
-app.include_router(telemetry_router)
-app.include_router(telemetry_host_router)
-app.include_router(telemetry_runtime_router)
-app.include_router(telemetry_git_router)
-app.include_router(telemetry_chat_router)
-app.include_router(telemetry_working_tree_router)
 
-from inspection.http import router as inspection_router  # noqa: E402 — after app exists
-from routers.developer_logs import router as developer_logs_router  # noqa: E402 — after app exists
-from routers.chat_prompt import router as chat_prompt_router  # noqa: E402 — after app exists
-from routers.system import router as system_router  # noqa: E402 — after app exists
-from routers.evaluator import router as evaluator_router  # noqa: E402 — after app exists
-from routers.embedding_jobs import router as embedding_jobs_router  # noqa: E402 — after app exists
-from code_quality.http import router as code_quality_router  # noqa: E402 — after app exists
-from code_quality.business_rules_http import router as business_rules_router  # noqa: E402 — after app exists
-from analysis.schema_draft_routes import router as schema_draft_router  # noqa: E402 — after app exists
+for core_router in (
+    telemetry_router, telemetry_host_router, telemetry_git_router, telemetry_chat_router, telemetry_project_list_router,
+    telemetry_working_tree_router, inspection_router, developer_logs_router, system_router, embedding_jobs_router,
+    revisions_router, project_settings_router, remote_consent_router, runs_router, data_admin_router,
+    bug_reporting_router, framework_updates_router,
+):
+    app.include_router(core_router)
 
-app.include_router(inspection_router)
-app.include_router(developer_logs_router)
-app.include_router(chat_prompt_router)
-app.include_router(system_router)
-app.include_router(evaluator_router)
-app.include_router(embedding_jobs_router)
-from rag.feedback_http import router as route_feedback_router  # noqa: E402 — after app exists
-app.include_router(route_feedback_router)
-app.include_router(code_quality_router)
-app.include_router(business_rules_router)
-app.include_router(schema_draft_router)
-from routers.code_tools import router as code_tools_router  # noqa: E402 — after app exists
-from routers.remote_consent import router as remote_consent_router  # noqa: E402 — after app exists
-from routers.tool_approvals import router as tool_approvals_router  # noqa: E402 — after app exists
-app.include_router(code_tools_router)
-from regression.http import router as regression_router  # noqa: E402 — after app exists
-app.include_router(regression_router)
-from bootstrap.http import router as bootstrap_router  # noqa: E402 — after app exists
-app.include_router(bootstrap_router)
-from testguard.http import router as testguard_router  # noqa: E402 — after app exists
-app.include_router(testguard_router)
-from release.http import router as release_router  # noqa: E402 — after app exists
-app.include_router(release_router)
-from release.baseline import recorded_revisions  # noqa: E402 — after app exists
-from code_quality.service import remove_revision_reports, reported_revisions  # noqa: E402 — after app exists
-from handoff.holds import held_revisions  # noqa: E402 — after app exists
-from index.revision_removal import remove_with_revision  # noqa: E402 — after app exists
-from telemetry.retention import keep_revisions  # noqa: E402 — after app exists
-# What a feature stores or needs per revision. A feature that is switched off keeps its data, so it still registers.
-remove_with_revision("assessment", remove_revision_reports)
-keep_revisions("assessment", "Has a Code Quality assessment report.", reported_revisions)
-keep_revisions("handoff", "Held for a project handoff.", held_revisions)
-keep_revisions("release-gate", "Recorded release baseline of an environment.", recorded_revisions)
-app.include_router(remote_consent_router)
-app.include_router(tool_approvals_router)
-from routers.api_contracts import router as api_contracts_router, upload_router as contract_upload_router  # noqa: E402
-app.include_router(api_contracts_router)
-app.include_router(contract_upload_router)
-from routers.frontend import router as frontend_router  # noqa: E402 — after app exists
-app.include_router(frontend_router)
-from runs.http import router as runs_router  # noqa: E402 — after app exists
-app.include_router(runs_router)
-from telemetry.sentry.http import router as sentry_router  # noqa: E402 — after app exists
-app.include_router(sentry_router)
-from checkins.http import router as checkins_router  # noqa: E402 — after app exists
-app.include_router(checkins_router)
-from checkins.plan_http import router as checkin_plan_router  # noqa: E402
-app.include_router(checkin_plan_router)
-from data_admin.http import router as data_admin_router  # noqa: E402 — after app exists
-app.include_router(data_admin_router)
-from handoff.http import router as handoff_router  # noqa: E402 — after app exists
-app.include_router(handoff_router)
-from routers.bug_reporting import router as bug_reporting_router
-app.include_router(bug_reporting_router)
-from routers.framework_updates import router as framework_updates_router  # noqa: E402 — after app exists
-app.include_router(framework_updates_router)
-from data_checks.http import router as data_checks_router  # noqa: E402 — after app exists
-app.include_router(data_checks_router)
-
-# Modules that act on a stored, ready or deployed revision. Order matters: contracts are read from the revision before the
-# release gate starts its checks.
-from api_contracts.service import contract_service  # noqa: E402 — after app exists
-from index import revision_hooks  # noqa: E402 — after app exists
-from release.auto import record_deployed_quietly, start_checks_quietly  # noqa: E402 — after app exists
-from telemetry.events import publish_runtime_update  # noqa: E402 — after app exists
-revision_hooks.on_stored("api-contracts", contract_service.on_revision_stored)
-revision_hooks.on_ready("api-contracts", contract_service.on_revision_ready)
-revision_hooks.on_ready("release-gate", start_checks_quietly)
-revision_hooks.on_deployed("release-gate", record_deployed_quietly)
-revision_hooks.on_deployments_changed("runtime", publish_runtime_update)
-
-# What features add to the core: tools for the model, recovery of runs a restart interrupted, and errors for change
-# impact. Code that uses these without importing main gets the core's part only.
-from agent_tools.builtins import register_tools  # noqa: E402 — after app exists
-from agent_tools.contracts import CONTRACT_TOOLS  # noqa: E402 — after app exists
-from agent_tools.frontend import FRONTEND_TOOLS  # noqa: E402 — after app exists
-from agent_tools.regression import REGRESSION_TOOLS  # noqa: E402 — after app exists
-from agent_tools.static_rules import STATIC_RULE_TOOLS  # noqa: E402 — after app exists
-from agent_tools.testing import TESTING_TOOLS  # noqa: E402 — after app exists
-from code_quality.performance import on_runs_interrupted  # noqa: E402 — after app exists
-from inspection.impact_service import report_symbol_errors  # noqa: E402 — after app exists
-from regression.store import on_checks_interrupted, on_replays_interrupted  # noqa: E402 — after app exists
-from runs.store import register_recovery  # noqa: E402 — after app exists
-from telemetry.sentry.store import recent_symbol_errors  # noqa: E402 — after app exists
-register_tools("frontend", [*CONTRACT_TOOLS, *FRONTEND_TOOLS])
-register_tools("regression", REGRESSION_TOOLS)
-register_tools("test-checks", TESTING_TOOLS)
-register_tools("code-quality", STATIC_RULE_TOOLS)
-register_recovery("regression_check", on_checks_interrupted)
-register_recovery("regression_replay", on_replays_interrupted)
-register_recovery("performance", on_runs_interrupted)
-report_symbol_errors(recent_symbol_errors)
+# Chat, Runtime, Release gate and the other optional modules: the ones DIA_MODULES selects, or all of them.
+module_host = start_modules(app)
+app.include_router(modules_router(module_host))
 
 app.add_middleware(
     CORSMiddleware,
@@ -1246,698 +1069,6 @@ def tusd_hook(body: dict):
     return {"ok": True, "handled": True}
 
 
-@app.post(
-    "/classify",
-    tags=["Code Intelligence"],
-    summary="Classify User Prompt",
-    description=(
-        "Uses Semantic Router with Ollama embeddings to classify a user prompt "
-        "into one of six categories: code_explain, code_refactor, debug, search, "
-        "knowledge, or chat. Returns the route name and confidence score."
-    ),
-)
-def classify_prompt(body: dict):
-    prompt = body.get("prompt", "")
-    if not prompt or not isinstance(prompt, str):
-        raise HTTPException(status_code=400, detail="Missing or invalid prompt")
-    return semantic_classify(prompt)
-
-
-@app.post(
-    "/extract",
-    tags=["Code Intelligence"],
-    summary="Extract Intent & Entities",
-    description=(
-        "Extracts structured intent and entities (target file, class, method, "
-        "action type, error code, framework, constraints) from a user prompt via "
-        "a structured-output LLM. Degrades to a neutral intent on failure."
-    ),
-)
-def extract_prompt(body: dict):
-    prompt = body.get("prompt", "")
-    if not prompt or not isinstance(prompt, str):
-        raise HTTPException(status_code=400, detail="Missing or invalid prompt")
-    return extract_intent(prompt).model_dump()
-
-
-@app.get(
-    "/retrieval-insights/{trace_id}",
-    tags=["Code Intelligence"],
-    summary="Get Retrieval Insights",
-)
-def retrieval_insights(
-    trace_id: str,
-    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
-):
-    if x_internal_secret != settings.internal_secret:
-        raise HTTPException(status_code=401, detail="Unauthorized")
-    from index.llamaindex_layer import get_retrieval_trace
-
-    trace = get_retrieval_trace(trace_id)
-    if not trace:
-        raise HTTPException(status_code=404, detail="Retrieval trace not found")
-    return trace
-
-
-def _index_plan_for(body: dict, query: str, route: str) -> dict:
-    """Resolve the index-aware grounding plan for an answer request.
-
-    Lazy import of ``rag.context_plan.build_index_plan`` stays behind this tiny
-    total helper: anything unexpected degrades to an off/empty plan dict, never
-    a raise into ``_answer_context``.
-    """
-    try:
-        from rag.context_plan import build_index_plan
-
-        plan = build_index_plan(
-            route=route,
-            filename=body.get("filename"),
-            collection=body.get("collection"),
-        )
-        if not isinstance(plan, dict):
-            raise TypeError(f"build_index_plan returned {type(plan).__name__}")
-        return plan
-    except Exception:  # noqa: BLE001 — planning must never raise
-        return {
-            "mode": "off",
-            "route": route,
-            "stem": None,
-            "collections": [],
-            "saved_kinds": [],
-            "has_sym": False,
-            "notes": ["plan error"],
-        }
-
-
-def _merge_plan_results(outputs: list[dict]) -> tuple[list, list[str]]:
-    """Merge per-collection hybrid retrievals, dedup by identity keeping score.
-
-    The same code symbol can surface from two plan collections (a chunk and its
-    knowledge sibling); a payload is deduped on its stable identity — the Qdrant
-    ``node_id`` for vector/rehydrated rows and the ``graph_key`` attached by
-    ``llamaindex_layer`` to graph-evidence rows (sym evidence and metadata-only
-    rehydration fallbacks carry no node id) — so identical evidence returned by
-    two per-collection calls collapses instead of surviving as duplicates. A
-    row wins only when a later hit scores higher.
-    Returns (results sorted by score desc, union of searched collections).
-    """
-    best: dict[object, dict] = {}
-    searched: set[str] = set()
-    for out in outputs:
-        searched.update(out.get("searched_collections") or [])
-        for r in out.get("results") or []:
-            payload = r.get("payload") or {}
-            key = (
-                payload.get("node_id")
-                or payload.get("graph_key")
-                or ("unkeyed", id(r))
-            )
-            current = best.get(key)
-            if current is None or (r.get("score") or 0.0) > (current.get("score") or 0.0):
-                best[key] = r
-    merged = sorted(best.values(), key=lambda r: r.get("score") or 0.0, reverse=True)
-    return merged, sorted(searched)
-
-
-def _answer_context(
-    body: dict, query: str, x_rag_trace_id: str | None
-) -> tuple[list, list, str | None]:
-    """Resolve retrieval contexts for an answer request.
-
-    Returns (results, contexts, extra_context). An explicit tool context (e.g.
-    project structure from the `knowledge` route) with NO project context
-    grounds the answer directly (legacy byte-identical short circuit). When a
-    project context (filename and/or collection) is present and the route is
-    not chat, the persisted-index plan decides which Qdrant collections are
-    searched — structure/tool text still flows through ``extra_context`` so
-    both retrieval and structure evidence reach the model. Chat never grounds
-    from the PLANNED project indexes.
-
-    Pinned-collection nuance (legacy client safety): a pinned ``collection`` on
-    a chat or unknown route is retrieved exactly like the pre-plan /answer path
-    (one ``hybrid_retrieve`` call, default graph legs, no plan) — a route label
-    that is missing, defaults to ``chat``, or names a route the planner does
-    not know can never silently zero-out a pinned retrieval. Chat only blocks
-    NEW index use (the no-pin project path); an unknown route with a filename
-    (no pinned collection) still runs plan discovery because the filename is
-    the caller's project-grounding decision.
-    """
-    from index.llamaindex_layer import CodePropertyGraph
-    from index.llamaindex_layer import record_retrieval_trace
-    from rag.context_plan import PROJECT_ROUTES
-
-    collection = body.get("collection")
-    class_name = body.get("class_name")
-    file = body.get("file")
-    extra_context = body.get("extra_context")
-    filename = body.get("filename")
-    raw_route = body.get("route")
-    route = (
-        raw_route.strip()
-        if isinstance(raw_route, str) and raw_route.strip()
-        else "chat"
-    )
-
-    # Legacy type guard: only STRING extra_context is honoured (short-circuit /
-    # evidence). A non-string truthy value (list/dict/…) was ignored before
-    # Phase 3 and stays ignored — never forwarded to the model.
-    if extra_context is not None and not isinstance(extra_context, str):
-        extra_context = None
-
-    has_extra_context = isinstance(extra_context, str) and bool(extra_context.strip())
-    has_project_context = bool(filename or collection)
-    pinned = isinstance(collection, str) and bool(collection.strip())
-
-    def _trace(payload: dict) -> None:
-        record_retrieval_trace(x_rag_trace_id or "", payload)
-
-    def _query_hash() -> str:
-        return __import__("hashlib").sha1(
-            query.encode("utf-8")
-        ).hexdigest()[:12]
-
-    def _sources_for(results: list) -> list[dict]:
-        return [
-            {
-                "file": (r.get("payload") or {}).get("file", ""),
-                "class_name": (
-                    (r.get("payload") or {}).get("class")
-                    or (r.get("payload") or {}).get("class_fqn", "")
-                ),
-                "name": (r.get("payload") or {}).get("name", ""),
-                "via_graph": bool(r.get("via_graph")),
-                "score": round(float(r.get("score", 0.0)), 4),
-            }
-            for r in results
-        ]
-
-    def _empty_trace(mode: str, searched: list) -> dict:
-        return {
-            "query_hash": _query_hash(),
-            "mode": mode,
-            "collection": collection,
-            "searched_collections": list(searched),
-            "vector_result_count": 0,
-            "graph_neighbor_count": 0,
-            "graph_context_count": 0,
-            "graph_context_with_code_count": 0,
-            "graph_available": False,
-            "graph_fallback": False,
-            "sources": [],
-        }
-
-    # Legacy explicit-context grounding: tool/structure text with NO project
-    # context short-circuits exactly as it did before Phase 3.
-    if has_extra_context and not has_project_context:
-        _trace(_empty_trace("explicit_context", []))
-        return [], [], extra_context
-
-    is_project_route = route in PROJECT_ROUTES
-
-    # Chat + filename only (no pinned collection): chat never grounds from the
-    # planned project indexes — structure text still flows through.
-    if route == "chat" and not pinned and has_project_context:
-        _trace(_empty_trace("chat_no_index", []))
-        return [], [], extra_context
-
-    # Legacy pinned retrieval: a pinned collection on a chat or unknown
-    # (non-project) route is retrieved exactly like the pre-plan /answer path —
-    # ONE call, default graph legs, no plan. Keeps old /answer clients that pin
-    # a collection (even with a default/unknown route label) from getting a
-    # silent empty result.
-    if pinned and not is_project_route:
-        result = CodePropertyGraph().hybrid_retrieve(
-            query=query,
-            collection_name=collection,
-            limit=10,
-            class_name=class_name,
-            file=file,
-            trace_id=x_rag_trace_id,
-        )
-        results = result.get("results", []) or []
-        contexts = [(r.get("payload") or {}) for r in results]
-        return results, contexts, extra_context
-
-    # No project context at all — legacy retrieval semantics unchanged.
-    if not has_project_context:
-        result = CodePropertyGraph().hybrid_retrieve(
-            query=query,
-            collection_name=collection,
-            limit=10,
-            class_name=class_name,
-            file=file,
-            trace_id=x_rag_trace_id,
-        )
-        results = result.get("results", []) or []
-        contexts = [(r.get("payload") or {}) for r in results]
-        return results, contexts, extra_context
-
-    # Project context + non-chat route: ground from the persisted indexes the
-    # plan resolves (Qdrant collections; sym graph leg when it exists). Each
-    # plan collection is searched ONCE: ``join_sibling=False`` disables
-    # hybrid_retrieve's internal knowledge-sibling join because the planner
-    # already enumerated the sibling as its own collection — otherwise a
-    # two-collection plan would scan the knowledge collection twice.
-    plan = _index_plan_for(body, query, route)
-    plan_collections = plan.get("collections") or []
-    if not plan_collections:
-        # Honest no-persisted-indexes case: nothing to search. extra_context is
-        # still honoured so structure text never disappears.
-        _trace(_empty_trace("no_index", []))
-        return [], [], extra_context
-
-    graph_legs = ["calls", "has_knowledge"]
-    if plan.get("has_sym"):
-        # Only a pinned revision's sym_snapshot_<key> graph sets has_sym
-        # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 14).
-        graph_legs.append("sym")
-
-    outputs = []
-    for col in plan_collections:
-        outputs.append(
-            CodePropertyGraph().hybrid_retrieve(
-                query=query,
-                collection_name=col,
-                limit=10,
-                class_name=class_name,
-                file=file,
-                trace_id=x_rag_trace_id,
-                graph_legs=list(graph_legs),
-                join_sibling=False,
-                apply_rerank=False,
-            )
-        )
-    results, searched = _merge_plan_results(outputs)
-    rerank_summary = None
-    if settings.reranker_enabled and results:
-        from index.reranker import rerank
-
-        results = results[:min(len(results), int(settings.reranker_max_candidates))]
-        rerank_summary = rerank(query, results)
-        if rerank_summary.get("reranked_count"):
-            results.sort(
-                key=lambda r: (
-                    float(r.get("rerank_score", float("-inf"))),
-                    float(r.get("score") or 0.0),
-                ),
-                reverse=True,
-            )
-    vector_count = sum(1 for r in results if not r.get("via_graph"))
-    graph_count = len(results) - vector_count
-    with_code = sum(
-        1 for r in results if r.get("via_graph") and (r.get("payload") or {}).get("code")
-    )
-    _trace(
-        {
-            "query_hash": _query_hash(),
-            "mode": "project",
-            "route": route,
-            "collection": collection,
-            "stem": plan.get("stem"),
-            "has_sym": bool(plan.get("has_sym")),
-            "plan_notes": plan.get("notes") or [],
-            "searched_collections": searched,
-            "vector_result_count": vector_count,
-            "graph_neighbor_count": graph_count,
-            "graph_context_count": graph_count,
-            "graph_context_with_code_count": with_code,
-            "graph_available": any(bool(r.get("via_graph")) for r in results),
-            "graph_fallback": False,
-            "reranker": rerank_summary or {
-                "enabled": bool(settings.reranker_enabled),
-                "model": settings.reranker_model,
-                "candidate_count": len(results),
-                "reranked_count": 0,
-                "latency_ms": 0,
-                "fallback_reason": None,
-            },
-            "sources": _sources_for(results),
-        }
-    )
-    contexts = [(r.get("payload") or {}) for r in results]
-    return results, contexts, extra_context
-
-
-_PROJECT_QUESTION_HINTS = re.compile(
-    r"api|endpoint|route|router|payment|checkout|stripe|mollie|table|column|"
-    r"schema|migration|model|eloquent|controller|middleware|auth|login|register|"
-    r"config|mail|queue|provider|binding|service container|db|database|"
-    r"which .* (does|handles|store|has)|how .* (works|is .* wired|stored)",
-    re.IGNORECASE,
-)
-
-
-def _resolve_project_profile(body: dict, query: str) -> dict | None:
-    """Auto-inject framework knowledge for project-aware questions.
-
-    Priority: explicit ``project_profile`` in the request body, else the
-    knowledge cache keyed by the pinned revision collection (clause 17 of
-    .archcore/knowledge-base/project-scoped-graph-identity.spec.md). Only attached
-    when the query looks project-knowledge oriented (auto-detect intent — no
-    UI mode needed) and the collection/profile belongs to an analyzed upload.
-    """
-    explicit = body.get("project_profile")
-    if isinstance(explicit, dict) and explicit.get("framework"):
-        return explicit
-    query_text = str(query or "")
-    if not _PROJECT_QUESTION_HINTS.search(query_text):
-        return None
-    try:
-        from projects.knowledge_cache import get_for_collection
-
-        collection = body.get("collection") or body.get("collection_name")
-        return get_for_collection(str(collection)) if collection else None
-    except Exception:  # noqa: BLE001 — best-effort enrichment
-        return None
-
-
-def _maybe_inspect_context(results: list, body: dict) -> str | None:
-    """Agent-style symbol-graph grounding for /answer requests.
-
-    Opt-in via ``auto_inspect: true`` + ``project_dir``, ``project_id`` and
-    ``revision_id`` in the body; reads that ready revision's symbol graph
-    (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 14).
-    Bounded, best-effort; any failure degrades to None (no inspection block).
-    """
-    if not body.get("auto_inspect"):
-        return None
-    project_dir = body.get("project_dir")
-    project_id = body.get("project_id")
-    revision_id = body.get("revision_id")
-    if not all(isinstance(v, str) and v for v in (project_dir, project_id, revision_id)):
-        return None
-    if not results:
-        return None
-    try:
-        from inspection.auto import build_inspection_grounding
-        from telemetry.registry import default_registry
-        from telemetry.snapshot import Snapshot
-
-        row = default_registry().get_by_revision_id(project_id, revision_id)
-        if not row or row.get("state") != "ready":
-            return None
-        collection = "sym_" + Snapshot.from_row(project_id, row).collection
-        return build_inspection_grounding(results, project_dir, collection)
-    except Exception:  # noqa: BLE001 — inspection is optional enrichment
-        get_exception_logger().warning("Auto-inspection grounding skipped", exc_info=True)
-        return None
-
-
-_PREVIEW_MODES = {"off", "inline", "gate"}
-
-
-def _resolve_preview_mode(body: dict) -> str:
-    mode = body.get("preview_mode")
-    if not isinstance(mode, str) or mode not in _PREVIEW_MODES:
-        mode = settings.context_preview_mode
-    if mode not in _PREVIEW_MODES:
-        mode = "off"
-    return mode
-
-
-def _maybe_business_rule_context(body: dict, query: str) -> tuple[str | None, list[dict]]:
-    """Ground project questions in the synced Outline business rules.
-
-    Rule text reaches a remote chat model only when the project allows it.
-    """
-    project_id = body.get("project_id")
-    # The web server sets business_rules=true only after checking the user's project access.
-    if not isinstance(project_id, str) or not project_id or body.get("business_rules") is not True:
-        return None, []
-    from telemetry.snapshot import validate_project_id
-    try:
-        validate_project_id(project_id)
-    except ValueError:
-        return None, []
-    from code_quality.rule_index import RuleIndex
-    from code_quality.rule_search import chat_context
-    from runtime.llm import remote_configured
-    index = RuleIndex()
-    remote_chat = body.get("use_remote", True) is True and remote_configured()
-    if remote_chat and not index.allow_remote(project_id):
-        return None, []
-    context, sources = chat_context(project_id, query, index=index)
-    return (context or None), sources
-
-
-def _report_stream_error(exc: Exception):
-    capture_exception(exc, "api", "stream", handled=True)
-    get_exception_logger().error("SSE answer failed: %s", exc)
-
-
-def _answer_service() -> AnswerService:
-    return AnswerService(
-        answer_context=_answer_context,
-        resolve_profile=_resolve_project_profile,
-        inspect_context=_maybe_inspect_context,
-        resolve_preview_mode=_resolve_preview_mode,
-        report_stream_error=_report_stream_error,
-        rule_context=_maybe_business_rule_context,
-    )
-
-
-def _request_owner(secret: str | None, user_id: str | None) -> str | None:
-    """The authenticated user the web server vouches for, used to own paused agent runs."""
-    if user_id and settings.internal_secret and secret == settings.internal_secret:
-        return user_id[:256]
-    return None
-
-
-@app.post(
-    "/answer",
-    tags=["LLM"],
-    summary="Generate Answer",
-    description=(
-        "Generate a final answer from retrieved code context, optional "
-        "metadata filters (class_name/file) and extracted entities. "
-        "An optional `filename` anchors the request to a project's persisted "
-        "indexes (Qdrant + Neo4j); `extra_context` structure/tool text is "
-        "always honoured alongside retrieval. "
-        "Context-window preview is optional: the request may send "
-        "`preview_mode` (\"off\"|\"inline\"|\"gate\") and `preview`: true. "
-        "When previewing, the response carries `context_preview`/`preview_only` "
-        "with `answer` and `llmUsed` null and no model call is made."
-    ),
-)
-def answer_prompt(
-    body: dict,
-    x_rag_trace_id: Annotated[str | None, Header(alias="X-RAG-Trace-Id")] = None,
-    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-):
-    from rag.revision_source import RevisionUnavailable, resolve_revision
-
-    try:
-        body = resolve_revision(body)
-        return _answer_service().answer(body, x_rag_trace_id, owner=_request_owner(x_internal_secret, x_user_id))
-    except RevisionUnavailable as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except InvalidAnswerRequest as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.post(
-    "/answer/stream",
-    tags=["LLM"],
-    summary="Streaming Answer (SSE)",
-    description=(
-        "Generate an answer and stream it as Server-Sent Events: start, delta, "
-        "validation and done events. Same retrieval semantics as /answer "
-        "(an optional `filename` anchors project-index grounding). When "
-        "context preview is enabled (preview_mode inline/gate) a leading "
-        "\"context\" event carrying the rendered context window precedes the "
-        "stream; gate-preview requests emit only the context event followed by "
-        "a done event (no start/delta) and never invoke the model."
-    ),
-)
-def answer_stream(
-    body: dict,
-    x_rag_trace_id: Annotated[str | None, Header(alias="X-RAG-Trace-Id")] = None,
-    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-):
-    if not isinstance(body.get("query"), str) or not body.get("query"):
-        raise HTTPException(status_code=400, detail="Missing or invalid query")
-    from rag.revision_source import RevisionUnavailable, resolve_revision
-
-    try:
-        # Resolved before streaming starts, so an unavailable revision is a clean 409, not a broken stream.
-        body = resolve_revision(body)
-        stream = _answer_service().stream(body, x_rag_trace_id, owner=_request_owner(x_internal_secret, x_user_id))
-    except RevisionUnavailable as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except InvalidAnswerRequest as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return StreamingResponse(
-        stream,
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
-
-
-@app.delete(
-    "/answer/conversations/{conversation_id}",
-    tags=["Code Intelligence"],
-    summary="Forget a chat conversation",
-    description="Deletes the remembered questions and answers of one chat conversation of the calling user.",
-)
-def forget_conversation(
-    conversation_id: str,
-    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-):
-    from agent_tools.conversations import ConversationStore, valid_id
-
-    if not valid_id(conversation_id):
-        raise HTTPException(status_code=422, detail="Invalid conversation identity.")
-    owner = _request_owner(x_internal_secret, x_user_id)
-    if not owner:
-        raise HTTPException(status_code=401, detail="Authenticated user identity required")
-    return {"deleted": ConversationStore().delete(owner, conversation_id)}
-
-
-def _thread_owner(secret: str | None, user_id: str | None) -> str:
-    owner = _request_owner(secret, user_id)
-    if not owner:
-        raise HTTPException(status_code=401, detail="Authenticated user identity required")
-    return owner
-
-
-def _thread_id(conversation_id: str) -> str:
-    from agent_tools.conversations import valid_id
-
-    if not valid_id(conversation_id):
-        raise HTTPException(status_code=422, detail="Invalid conversation identity.")
-    return conversation_id
-
-
-@app.get("/answer/threads", tags=["Code Intelligence"], summary="List saved chats",
-         description="The calling user's saved chats, newest first; archived=true lists the archived ones.")
-def list_chat_threads(
-    archived: bool = False,
-    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-):
-    from agent_tools.conversations import ConversationStore
-
-    return {"threads": ConversationStore().list_threads(_thread_owner(x_internal_secret, x_user_id), archived)}
-
-
-@app.get("/answer/threads/{conversation_id}", tags=["Code Intelligence"], summary="Read a saved chat")
-def get_chat_thread(
-    conversation_id: str,
-    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-):
-    from agent_tools.conversations import ConversationStore
-
-    thread = ConversationStore().get_thread(_thread_owner(x_internal_secret, x_user_id), _thread_id(conversation_id))
-    if thread is None:
-        raise HTTPException(status_code=404, detail="This chat was not found.")
-    return thread
-
-
-@app.put("/answer/threads/{conversation_id}", tags=["Code Intelligence"], summary="Save a chat",
-         description="Creates or replaces the saved transcript of one chat of the calling user.")
-def save_chat_thread(
-    conversation_id: str,
-    body: dict,
-    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-):
-    from agent_tools.conversations import ConversationStore
-
-    saved = ConversationStore().save_thread(_thread_owner(x_internal_secret, x_user_id), _thread_id(conversation_id), body.get("messages"))
-    if saved is None:
-        raise HTTPException(status_code=422, detail="This chat could not be saved.")
-    return saved
-
-
-@app.post("/answer/threads/{conversation_id}/archive", tags=["Code Intelligence"], summary="Archive or restore a saved chat")
-def archive_chat_thread(
-    conversation_id: str,
-    body: dict,
-    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-):
-    from agent_tools.conversations import ConversationStore
-
-    archived = body.get("archived", True) is not False
-    if not ConversationStore().set_archived(_thread_owner(x_internal_secret, x_user_id), _thread_id(conversation_id), archived):
-        raise HTTPException(status_code=404, detail="This chat was not found.")
-    return {"archived": archived}
-
-
-@app.delete("/answer/threads/{conversation_id}", tags=["Code Intelligence"], summary="Remove a saved chat",
-            description="Deletes a saved chat and the follow-up memory of it.")
-def delete_chat_thread(
-    conversation_id: str,
-    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-):
-    from agent_tools.conversations import ConversationStore
-
-    if not ConversationStore().delete_thread(_thread_owner(x_internal_secret, x_user_id), _thread_id(conversation_id)):
-        raise HTTPException(status_code=404, detail="This chat was not found.")
-    return {"deleted": True}
-
-
-@app.post(
-    "/feedback",
-    tags=["Code Intelligence"],
-    summary="Submit Routing Feedback",
-    description=(
-        "Stores a user correction for a query so future identical queries are "
-        "routed to the corrected route. The query is embedded and upserted into "
-        "the route_feedback Qdrant collection."
-    ),
-)
-def submit_feedback(body: dict):
-    query = body.get("query", "")
-    correct_route = body.get("route") or body.get("correct_route", "")
-    result = router_submit_feedback(query, correct_route)
-    if not result.get("success"):
-        raise HTTPException(status_code=400, detail=result.get("error", "Failed to submit feedback"))
-    return result
-
-
-_eval_cache: dict = {}
-
-
-@app.post(
-    "/evaluate",
-    tags=["Code Intelligence"],
-    summary="Evaluate a Response",
-    description=(
-        "Scores a single (query, answer, retrieved contexts) triple with "
-        "reference-free RAGAS metrics: faithfulness, answer_relevancy, and "
-        "context_precision. Returns per-metric score (0-1) and a human-readable "
-        "tier. On evaluation failure (e.g. judge model timeout) returns success=false."
-    ),
-)
-def evaluate_prompt(body: dict):
-    query = body.get("query", "")
-    answer = body.get("answer", "")
-    contexts = body.get("contexts") or []
-    if not query or not answer:
-        raise HTTPException(status_code=400, detail="Missing query or answer")
-
-    cache_key = json.dumps([query, answer, contexts], sort_keys=True, default=str)
-    if cache_key in _eval_cache:
-        return {"success": True, "metrics": _eval_cache[cache_key]}
-
-    from rag.evaluation import evaluate_response
-
-    try:
-        metrics = evaluate_response(query, answer, contexts)
-    except Exception as exc:
-        get_exception_logger().error("Response evaluation failed: %s", exc)
-        return {"success": False, "error": "Evaluation unavailable for this response"}
-
-    _eval_cache[cache_key] = metrics
-    return {"success": True, "metrics": metrics}
-
-
 def _coerce_setting(key: str, value):
     default = RAG_CONFIG_DEFAULTS.get(key)
     if key == "assessmentRequestTokenLimit":
@@ -2014,7 +1145,7 @@ def update_settings(body: dict):
     incoming = body.get("config", body) if isinstance(body, dict) else {}
     if (
         "contextPreviewMode" in incoming
-        and incoming["contextPreviewMode"] not in _PREVIEW_MODES
+        and incoming["contextPreviewMode"] not in CONTEXT_PREVIEW_MODES
     ):
         raise HTTPException(
             status_code=400,

@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from modules.registry import require_on
+
 KINDS = ("check_in", "roadmap_card", "plan_task")
 _CLOSED_CHECK_INS = frozenset({"resolved", "dismissed"})
 _CLOSED_TASKS = frozenset({"done", "dropped"})
@@ -24,6 +26,7 @@ class Stores:
 
     def ready(self) -> "Stores":
         if not self._ready:
+            require_on("check-ins")
             from checkins.plan_store import PlanStore
             from checkins.roadmap import RoadmapStore
             from checkins.store import CheckInStore

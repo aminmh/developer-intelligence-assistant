@@ -34,7 +34,7 @@ Excluded: a relay that we host for several customers, end-to-end sealing (requir
 - @api/Python-Service/app/index/revision_hooks.py: `on_stored(module, hook)` and `announce_stored(project_id, source_ref)`.
 - @api/Python-Service/app/telemetry/source.py: `upload_git_snapshot` announces a stored revision.
 - @api/Python-Service/app/api_contracts/service.py: `on_revision_stored`, and changes to `on_revision_ready`, `receive_generated`, `detect_code_drift`, `_provider_conformance`.
-- @api/Python-Service/app/main.py: registers the hook.
+- @api/Python-Service/app/projects/frontend/module.py: registers the hook and, at startup, continues interrupted reviews (S3).
 
 **S3, background review**
 - @api/Python-Service/app/api_contracts/ai_drift.py: finding candidates is separate from asking the model.

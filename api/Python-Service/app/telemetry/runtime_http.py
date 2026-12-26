@@ -16,13 +16,6 @@ MAX_PROFILE_BATCH_BYTES = 2 * 1024 * 1024
 MAX_RUNTIME_SETUP_BYTES = 100 * 1024
 
 
-@runtime_router.get("/projects")
-def runtime_projects(request: Request) -> list[dict]:
-    authorize_internal(request)
-    from telemetry.revision_activity import with_activity
-    return with_activity(get_registry().runtime_projects())
-
-
 @runtime_router.get("/unindexed-revisions")
 def runtime_unindexed_revisions(request: Request) -> list[dict]:
     """Revisions that send traces but are not indexed, so Runtime can say which revision an application reports under."""
@@ -259,6 +252,9 @@ async def runtime_request_index_analysis(
         provider = payload.get("provider") if isinstance(payload, dict) else None
         if provider not in {"local", "remote"}:
             raise HTTPException(422, "Choose a valid configured chat provider")
+        from modules.registry import why_off
+        if off := why_off("schema"):
+            return {"status": "no_baseline", "findings": [], "coverage_gaps": [f"Indexes were not analyzed. {off}"]}
         from analysis.analysis_store import DB_PATH
         from analysis.index_baseline import resolve_baseline
         from analysis.schema_drafts import SchemaDraftStore

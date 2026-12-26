@@ -125,6 +125,10 @@ def build(ui_map: dict[str, Any], recorded: list[dict[str, Any]]) -> dict[str, A
 def api_fixtures(project_id: str, revision_id: str, *, provider_project_id: str | None = None, contracts: Any = None,
                  ui_map_loader: Any = None, regression_store: Any = None, recordings: Any = None) -> dict[str, Any]:
     """Fixtures for the consumer ``project_id`` at ``revision_id`` from its provider's recordings."""
+    from modules.registry import why_off
+
+    if off := why_off("frontend"):
+        raise FixturesUnavailable(f"Fixtures cannot be written. {off}")
     if contracts is None:
         from api_contracts.store import default_store
         contracts = default_store()

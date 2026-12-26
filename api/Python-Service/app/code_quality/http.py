@@ -14,13 +14,13 @@ from code_quality.service import (
 )
 from infra.internal_auth import authorize_user, require_project_id
 from infra.request_body import read_outline_payload
+from routers.project_settings import read_performance_payload, target_uuid
 from inspection.source_inventory import AssessmentError
 from code_quality.performance import (
     PerformanceBusy, PerformanceStore, benchmark_traces, cancel_job, compare_runs, export_script,
     live_progress, start_run,
 )
 from infra.live_targets import PerformanceError
-from uuid import UUID
 from static_rules.rules import CustomRuleStore, MAX_RULE_BYTES
 from static_rules.analyzers import validate_semgrep_yaml
 from code_quality.service import preview_custom_rule
@@ -31,102 +31,22 @@ from code_quality.source_view import (
     MAX_DIRECTORY_ARCHIVE_BYTES,
     read_source_window,
 )
-from projects.ui_source.frontend_reports import ToolReportStore, parse_report
-from analyzer_worker.client import RemoteWorkerError, check_worker, get_worker_fingerprint
+from analyzer_worker.client import RemoteWorkerError
 from analyzer_worker.settings import (
     ExternalAnalyzerError,
     ExternalAnalyzerSettingsStore,
-    effective_worker_target,
     normalize_settings,
 )
-from code_quality.external_analyzers import capability_snapshot
 from code_quality.remote_worker import (
     check_sonarqube_access as check_worker_sonarqube_access,
     list_sonarqube_issues as list_worker_sonarqube_issues,
 )
 from telemetry.snapshot import source_reference, validate_project_id, validate_revision_id
-from index.revision_removal import RevisionBusy, RevisionStorageUnavailable, remove_revision
 
 router = APIRouter(prefix="/code-quality", tags=["Code quality assessment"])
-MAX_PERFORMANCE_REQUEST_BYTES = 100_000
 MAX_EXCLUSION_REQUEST_BYTES = 32_000
 logger = logging.getLogger(__name__)
 MAX_RULE_REQUEST_BYTES = MAX_RULE_BYTES + 10 * 64_000 + 8_000  # rule document plus test fixtures
-MAX_EXTERNAL_ANALYZER_REQUEST_BYTES = 8_000
-
-
-@router.get("/projects/{project_id}/external-analyzers")
-def get_external_analyzer_settings(project_id: str, request: Request) -> dict:
-    authorize_user(request)
-    try:
-        validate_project_id(project_id)
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project identity.") from exc
-    settings = ExternalAnalyzerSettingsStore().get(project_id)
-    return {"settings": settings, "capabilities": capability_snapshot(settings)}
-
-
-@router.post("/projects/{project_id}/external-analyzers/worker/check")
-async def check_external_analyzer_worker(project_id: str, request: Request) -> dict:
-    authorize_user(request)
-    try:
-        validate_project_id(project_id)
-        raw = await request.body()
-        if len(raw) > 4_000:
-            raise HTTPException(413, "Worker settings exceed the size limit.")
-        payload = json.loads(raw or b"{}")
-        if not isinstance(payload, dict):
-            raise HTTPException(422, "Worker settings are invalid.")
-        submitted_worker = payload.get("worker", {})
-        if not isinstance(submitted_worker, dict):
-            raise ExternalAnalyzerError("Worker settings must be an object.")
-        # This endpoint checks capabilities only and never transfers source.
-        # Keep it independent from the project's separate source-consent gate.
-        normalized = normalize_settings({"worker": {
-            **submitted_worker,
-            "enabled": False,
-            "source_transfer_consent": False,
-        }})
-        worker = normalized["worker"]
-        if not worker["endpoint"] or not worker["certificate_sha256"]:
-            raise ExternalAnalyzerError("Enter the worker HTTPS address and certificate fingerprint before testing.")
-        target = {"enabled": True, "endpoint": worker["endpoint"],
-                  "certificate_sha256": worker["certificate_sha256"],
-                  "source_transfer_consent": False}
-        return check_worker(target)
-    except HTTPException:
-        raise
-    except (ExternalAnalyzerError, RemoteWorkerError) as exc:
-        raise HTTPException(422, str(exc)) from exc
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
-        raise HTTPException(422, "Worker settings are invalid.") from exc
-
-
-@router.post("/projects/{project_id}/external-analyzers/worker/fingerprint")
-async def get_external_analyzer_worker_fingerprint(project_id: str, request: Request) -> dict:
-    authorize_user(request)
-    try:
-        validate_project_id(project_id)
-        raw = await request.body()
-        if len(raw) > 4_000:
-            raise HTTPException(413, "Worker settings exceed the size limit.")
-        payload = json.loads(raw or b"{}")
-        if not isinstance(payload, dict) or set(payload) != {"endpoint"}:
-            raise HTTPException(422, "Provide only the analyzer worker HTTPS endpoint.")
-        normalized = normalize_settings({"worker": {
-            "endpoint": payload.get("endpoint"),
-            "enabled": False,
-            "source_transfer_consent": False,
-        }})["worker"]
-        if not normalized["endpoint"]:
-            raise ExternalAnalyzerError("Enter the worker HTTPS address before fetching its fingerprint.")
-        return await run_in_threadpool(get_worker_fingerprint, normalized["endpoint"])
-    except HTTPException:
-        raise
-    except (ExternalAnalyzerError, RemoteWorkerError) as exc:
-        raise HTTPException(422, str(exc)) from exc
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
-        raise HTTPException(422, "Worker endpoint is invalid.") from exc
 
 
 @router.post("/projects/{project_id}/external-analyzers/sonarqube/check")
@@ -211,33 +131,6 @@ async def list_external_sonarqube_issues(project_id: str, request: Request) -> d
         raise HTTPException(422, str(exc)) from exc
     except (ValueError, TypeError, json.JSONDecodeError) as exc:
         raise HTTPException(422, "SonarQube findings request is invalid.") from exc
-
-
-@router.put("/projects/{project_id}/external-analyzers")
-async def put_external_analyzer_settings(project_id: str, request: Request) -> dict:
-    authorize_user(request)
-    try:
-        validate_project_id(project_id)
-        raw = await request.body()
-        if len(raw) > MAX_EXTERNAL_ANALYZER_REQUEST_BYTES:
-            raise HTTPException(413, "External analyzer settings exceed the size limit.")
-        payload = json.loads(raw)
-        store = ExternalAnalyzerSettingsStore()
-        settings = normalize_settings(payload, store.get(project_id))
-        target = effective_worker_target(settings)
-        if settings.get("worker", {}).get("enabled"):
-            try:
-                check_worker(target)
-            except RemoteWorkerError as exc:
-                raise HTTPException(422, str(exc)) from exc
-        settings = store.save(project_id, settings)
-        return {"settings": settings, "capabilities": capability_snapshot(settings)}
-    except HTTPException:
-        raise
-    except ExternalAnalyzerError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
-        raise HTTPException(422, "External analyzer settings are invalid.") from exc
 
 
 @router.get("/rules")
@@ -456,36 +349,6 @@ async def put_project_exclusions(project_id: str, request: Request) -> dict:
         raise HTTPException(422, str(exc) or "Assessment exclusion settings are invalid.") from exc
 
 
-MAX_TOOL_REPORT_BYTES = 21 * 1024 * 1024    # the web server caps the report itself at 20 MB
-_COMMIT_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
-
-
-@router.post("/projects/{project_id}/tool-reports")
-async def post_tool_report(project_id: str, request: Request) -> dict:
-    """Store a front-end tool report the project's CI produced for a commit (spec frontend-tool-reports)."""
-    uploader = authorize_user(request)
-    try:
-        validate_project_id(project_id)
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project identity.") from exc
-    raw = await request.body()
-    if len(raw) > MAX_TOOL_REPORT_BYTES:
-        raise HTTPException(413, "The tool report exceeds the size limit.")
-    try:
-        payload = json.loads(raw)
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(400, "The tool report request must be JSON.") from exc
-    commit, kind = payload.get("commit") if isinstance(payload, dict) else None, payload.get("kind") if isinstance(payload, dict) else None
-    if not isinstance(commit, str) or not _COMMIT_SHA.match(commit):
-        raise HTTPException(400, "Name the full commit SHA.")
-    try:
-        rows = parse_report(str(kind), payload.get("report"))
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    await run_in_threadpool(ToolReportStore().put, project_id, commit, str(kind), rows, uploader)
-    return {"stored": True, "kind": kind, "commit": commit, "rows": len(rows)}
-
-
 @router.get("/projects/{project_id}/reports")
 def list_reports(project_id: str, request: Request) -> dict:
     authorize_user(request)
@@ -658,65 +521,6 @@ def delete_report(project_id: str, report_id: str, request: Request) -> dict:
     return {"deleted": True}
 
 
-def _performance_uuid(value, label: str) -> str:
-    try:
-        return str(UUID(str(value)))
-    except (ValueError, TypeError, AttributeError) as exc:
-        raise HTTPException(422, f"Invalid performance {label} identity.") from exc
-
-
-async def _performance_payload(request: Request) -> dict:
-    raw = await request.body()
-    if len(raw) > MAX_PERFORMANCE_REQUEST_BYTES:
-        raise HTTPException(413, "Performance request exceeds the size limit.")
-    try:
-        payload = json.loads(raw or b"{}")
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(422, "Performance request must be valid JSON.") from exc
-    if not isinstance(payload, dict):
-        raise HTTPException(422, "Performance request settings are invalid.")
-    return payload
-
-
-@router.get("/projects/{project_id}/performance/targets")
-def list_performance_targets(project_id: str, request: Request) -> dict:
-    user_id = authorize_user(request)
-    require_project_id(project_id)
-    return {"targets": PerformanceStore().targets(user_id, project_id)}
-
-
-@router.post("/projects/{project_id}/performance/targets")
-async def save_performance_target(project_id: str, request: Request) -> dict:
-    user_id = authorize_user(request)
-    require_project_id(project_id)
-    payload = await _performance_payload(request)
-    if payload.get("target_id") is not None:
-        payload["target_id"] = _performance_uuid(payload["target_id"], "target")
-    try:
-        return {"target": PerformanceStore().save_target(user_id, project_id, payload)}
-    except PerformanceError as exc:
-        raise HTTPException(422, str(exc)) from exc
-
-
-@router.get("/projects/{project_id}/performance/targets/{target_id}")
-def get_performance_target(project_id: str, target_id: str, request: Request) -> dict:
-    user_id = authorize_user(request)
-    require_project_id(project_id)
-    target = PerformanceStore().get_target(user_id, project_id, _performance_uuid(target_id, "target"))
-    if target is None:
-        raise HTTPException(404, "Performance target was not found.")
-    return {"target": target}
-
-
-@router.delete("/projects/{project_id}/performance/targets/{target_id}")
-def delete_performance_target(project_id: str, target_id: str, request: Request) -> dict:
-    user_id = authorize_user(request)
-    require_project_id(project_id)
-    if not PerformanceStore().delete_target(user_id, project_id, _performance_uuid(target_id, "target")):
-        raise HTTPException(404, "Performance target was not found.")
-    return {"deleted": True}
-
-
 @router.get("/projects/{project_id}/revisions/{revision_id}/performance/routes")
 def performance_routes(project_id: str, revision_id: str, request: Request) -> dict:
     """GET routes seen for this revision in the Runtime window, with production volume and latency."""
@@ -727,6 +531,9 @@ def performance_routes(project_id: str, revision_id: str, request: Request) -> d
         from telemetry.registry import default_registry
         if default_registry().get_by_revision_id(project_id, revision_id) is None:
             raise HTTPException(404, "Indexed revision was not found.")
+        from modules.registry import why_off
+        if off := why_off("runtime"):
+            return {"available": False, "reason": off, "window_hours": None, "routes": []}
         from infra.live_targets import route_parameters
         from telemetry.runtime import ClickHouseRuntime
         summary = ClickHouseRuntime().summary(project_id, revision_id, set())
@@ -763,9 +570,9 @@ async def create_performance_run(project_id: str, request: Request):
     """Start a background benchmark; poll GET .../runs/{run_id} for progress and the result."""
     user_id = authorize_user(request)
     require_project_id(project_id)
-    payload = await _performance_payload(request)
+    payload = await read_performance_payload(request)
     store = PerformanceStore()
-    target = store.get_target(user_id, project_id, _performance_uuid(payload.get("target_id"), "target"))
+    target = store.get_target(user_id, project_id, target_uuid(payload.get("target_id"), "target"))
     if target is None:
         raise HTTPException(404, "Performance target was not found.")
     if target.get("unassigned"):
@@ -806,7 +613,7 @@ def list_performance_runs(project_id: str, request: Request) -> dict:
 def get_performance_run(project_id: str, run_id: str, request: Request) -> dict:
     user_id = authorize_user(request)
     require_project_id(project_id)
-    run_id = _performance_uuid(run_id, "run")
+    run_id = target_uuid(run_id, "run")
     store = PerformanceStore()
     result = store.get_run(user_id, project_id, run_id)
     if result is not None:
@@ -822,7 +629,7 @@ def delete_or_cancel_performance_run(project_id: str, run_id: str, request: Requ
     """Cancel a running benchmark (its partial result is saved) or delete a saved run."""
     user_id = authorize_user(request)
     require_project_id(project_id)
-    run_id = _performance_uuid(run_id, "run")
+    run_id = target_uuid(run_id, "run")
     store = PerformanceStore()
     job = store.job(user_id, project_id, run_id)
     if job is not None and job["state"] == "running":
@@ -836,7 +643,7 @@ def delete_or_cancel_performance_run(project_id: str, run_id: str, request: Requ
 def export_performance_script(project_id: str, run_id: str, request: Request):
     user_id = authorize_user(request)
     require_project_id(project_id)
-    result = PerformanceStore().get_run(user_id, project_id, _performance_uuid(run_id, "run"))
+    result = PerformanceStore().get_run(user_id, project_id, target_uuid(run_id, "run"))
     if result is None:
         raise HTTPException(404, "Performance run was not found.")
     from fastapi.responses import PlainTextResponse
@@ -847,7 +654,7 @@ def export_performance_script(project_id: str, run_id: str, request: Request):
 async def performance_run_traces(project_id: str, run_id: str, request: Request) -> dict:
     user_id = authorize_user(request)
     require_project_id(project_id)
-    result = PerformanceStore().get_run(user_id, project_id, _performance_uuid(run_id, "run"))
+    result = PerformanceStore().get_run(user_id, project_id, target_uuid(run_id, "run"))
     if result is None:
         raise HTTPException(404, "Performance run was not found.")
     return await run_in_threadpool(benchmark_traces, project_id, result.get("revision_id"), result["run_id"],
@@ -858,10 +665,10 @@ async def performance_run_traces(project_id: str, run_id: str, request: Request)
 async def compare_performance_runs(project_id: str, request: Request) -> dict:
     user_id = authorize_user(request)
     require_project_id(project_id)
-    payload = await _performance_payload(request)
+    payload = await read_performance_payload(request)
     store = PerformanceStore()
-    left = store.get_run(user_id, project_id, _performance_uuid(payload.get("left_run_id"), "run"))
-    right = store.get_run(user_id, project_id, _performance_uuid(payload.get("right_run_id"), "run"))
+    left = store.get_run(user_id, project_id, target_uuid(payload.get("left_run_id"), "run"))
+    right = store.get_run(user_id, project_id, target_uuid(payload.get("right_run_id"), "run"))
     if not left or not right:
         raise HTTPException(404, "One or both performance runs were not found.")
     return {"comparison": compare_runs(left, right), "runs": [left, right]}
@@ -878,96 +685,6 @@ async def assessment_precheck(project_id: str, revision_id: str, request: Reques
     from code_quality.index_readiness import assessment_index_readiness
     from telemetry.registry import default_registry
     return await run_in_threadpool(assessment_index_readiness, project_id, revision_id, default_registry())
-
-
-@router.delete("/projects/{project_id}/revisions/{revision_id}")
-async def delete_revision(project_id: str, revision_id: str, request: Request) -> dict:
-    authorize_user(request)
-    try:
-        validate_project_id(project_id)
-        validate_revision_id(revision_id)
-        if not await run_in_threadpool(remove_revision, project_id, revision_id):
-            raise HTTPException(404, "Project revision was not found.")
-        return {"deleted": True}
-    except HTTPException:
-        raise
-    except RevisionBusy as exc:
-        raise HTTPException(409, str(exc)) from exc
-    except RevisionStorageUnavailable as exc:
-        logger.warning("revision_removal_storage_unavailable project=%s revision=%s error_type=%s", project_id, revision_id, type(exc.__cause__).__name__)
-        raise HTTPException(503, str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project revision identity.") from exc
-    except Exception as exc:
-        logger.exception("revision_removal_failed project=%s revision=%s", project_id, revision_id)
-        raise HTTPException(503, "Revision removal is incomplete. Check storage availability and retry removal.") from exc
-
-
-@router.post("/projects/{project_id}/revisions/{revision_id}/reindex")
-async def reindex_revision(project_id: str, revision_id: str, request: Request) -> dict:
-    """Rebuild a Git revision's vectors and graph from its stored source archive."""
-    from telemetry.registry import default_registry
-
-    authorize_user(request)
-    try:
-        validate_project_id(project_id)
-        validate_revision_id(revision_id)
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project revision identity.") from exc
-    registry = default_registry()
-    item = await run_in_threadpool(registry.get_by_revision_id, project_id, revision_id)
-    if item is None:
-        raise HTTPException(404, "Project revision was not found.")
-    outcome = await run_in_threadpool(registry.queue_reindex, project_id, source_reference(item))
-    if outcome == "missing":
-        raise HTTPException(409, "Only a Git revision with a stored source archive can be re-indexed.")
-    if outcome == "busy":
-        raise HTTPException(409, "This revision is already being indexed.")
-    return {"queued": True, "revision_id": revision_id}
-
-
-@router.post("/projects/{project_id}/revisions/{revision_id}/cancel-index")
-async def cancel_revision_index(project_id: str, revision_id: str, request: Request) -> dict:
-    """Stop a revision's unfinished index job. A running job stops at its next checkpoint."""
-    from telemetry.registry import default_registry
-    from telemetry.snapshot import Snapshot
-    from index.job_status import cancel_for_collection
-
-    authorize_user(request)
-    try:
-        validate_project_id(project_id)
-        validate_revision_id(revision_id)
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project revision identity.") from exc
-    registry = default_registry()
-    item = await run_in_threadpool(registry.get_by_revision_id, project_id, revision_id)
-    if item is None:
-        raise HTTPException(404, "Project revision was not found.")
-    # An uploaded archive indexes in its own thread, found through the collection its status file names.
-    upload_stopped = await run_in_threadpool(
-        cancel_for_collection, Snapshot.from_row(project_id, item).collection)
-    queued_stopped = await run_in_threadpool(registry.cancel_index, project_id, source_reference(item))
-    if not (upload_stopped or queued_stopped):
-        raise HTTPException(409, "This revision is not being indexed.")
-    return {"cancelled": True, "revision_id": revision_id}
-
-
-@router.get("/projects/{project_id}/revisions/{revision_id}/index-progress")
-async def revision_index_progress(project_id: str, revision_id: str, request: Request) -> dict:
-    """Stage and overall percent of a revision's running index job, for the progress bar."""
-    from telemetry.registry import default_registry
-
-    authorize_user(request)
-    try:
-        validate_project_id(project_id)
-        validate_revision_id(revision_id)
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project revision identity.") from exc
-    registry = default_registry()
-    item = await run_in_threadpool(registry.get_by_revision_id, project_id, revision_id)
-    if item is None:
-        raise HTTPException(404, "Project revision was not found.")
-    return await run_in_threadpool(registry.index_progress, project_id, source_reference(item))
 
 
 def _assess_locked(registry, project_id, revision_id, snapshot, archive, user_id,
@@ -1000,7 +717,7 @@ def _live_plan(user_id: str, project_id: str, value, background: bool) -> dict |
     if not background:
         raise HTTPException(422, "Assessments with live checks run in the background; start them with background=true.")
     performance_store = PerformanceStore()
-    target = performance_store.get_target(user_id, project_id, _performance_uuid(value.get("target_id"), "target"))
+    target = performance_store.get_target(user_id, project_id, target_uuid(value.get("target_id"), "target"))
     bearer = value.get("bearer_token")
     if bearer is not None and (not isinstance(bearer, str) or len(bearer) > 8192):
         raise HTTPException(422, "The target's Bearer token is invalid.")

@@ -92,13 +92,19 @@ def handler_issues(issues: list[dict[str, Any]], symbols: list[str], exception: 
 def evidence_of(project_id: str, handler: dict[str, Any], *, status: int, at: int, ms: int, exception: str = "",
                 runtime: Any = None, issue_store: Any = None) -> dict[str, Any]:
     """The evidence in one back end. ``handler`` has ``route`` ("METHOD path") and ``symbols``. ``missing`` says what gave nothing, and why."""
-    if runtime is None:
+    from modules.registry import why_off
+
+    runtime_off = why_off("runtime") if runtime is None else None
+    issues_off = why_off("check-ins") if issue_store is None else None
+    if runtime is None and not runtime_off:
         from telemetry.runtime import ClickHouseRuntime
         runtime = ClickHouseRuntime()
     result: dict[str, Any] = {"project_id": project_id, "handler": handler["handler"], "route": handler["route"],
                               "request": None, "candidates": [], "fits": 0, "issues": [], "missing": []}
     method, _, path = handler["route"].partition(" ")
-    if not runtime.configured:
+    if runtime_off:
+        result["missing"].append(f"The request's queries are not known. {runtime_off}")
+    elif not runtime.configured:
         result["missing"].append("Runtime telemetry is not connected, so the request's queries are not known.")
     else:
         try:
@@ -116,6 +122,9 @@ def evidence_of(project_id: str, handler: dict[str, Any], *, status: int, at: in
                 result["retry"] = True                                      # the collector writes in batches
         except (URLError, OSError, ValueError, KeyError):
             result["missing"].append("Runtime telemetry could not be read.")
+    if issues_off:
+        result["missing"].append(f"The Sentry issues are not known. {issues_off}")
+        return result
     try:
         if issue_store is None:
             from telemetry.sentry.store import SentryIssueStore

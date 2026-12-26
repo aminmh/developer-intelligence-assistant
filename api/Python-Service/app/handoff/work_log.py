@@ -16,6 +16,7 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from handoff.store import HandoffStore, now_iso, parse_time
+from modules.registry import ModuleOff, require_on
 
 EXPIRY_DAYS = 90
 TEXT_LIMITS = {"goal": 300, "done": 2000, "branch": 200, "client_name": 100, "client_version": 100}
@@ -75,6 +76,7 @@ def betterleaks_scan(field: str, text: str) -> bool:
 
 
 def regression_verifications(project_id: str, ids: list[str]) -> set[str]:
+    require_on("regression")
     from regression.store import RegressionStore
 
     store, found = RegressionStore(), set()
@@ -85,6 +87,14 @@ def regression_verifications(project_id: str, ids: list[str]) -> set[str]:
         except Exception:  # noqa: BLE001 — not this project's verification: dropped (clause 5)
             continue
     return found
+
+
+def _known(verifications: VerificationLookup, project_id: str, ids: list[str]) -> tuple[set[str], str | None]:
+    """This project's verifications among ``ids`` (clause 5), or why they cannot be looked up here."""
+    try:
+        return (verifications(project_id, ids) if ids else set()), None
+    except ModuleOff as exc:
+        return set(), str(exc)
 
 
 def _text(entry: dict[str, Any], field: str, required: bool = False) -> str | None:
@@ -165,7 +175,7 @@ def record(store: HandoffStore, project_id: str, author: str, entry: Any, *, sca
     """Store an entry for 90 days (clause 8), keeping only this project's verifications (clause 5)."""
     cleaned = clean_entry(entry)
     scan(cleaned, scanner)
-    kept = verifications(project_id, cleaned["verification_ids"]) if cleaned["verification_ids"] else set()
+    kept, off = _known(verifications, project_id, cleaned["verification_ids"])
     dropped = [vid for vid in cleaned["verification_ids"] if vid not in kept]
     at = now_iso()
     entry_id = "wl_" + uuid4().hex
@@ -178,7 +188,8 @@ def record(store: HandoffStore, project_id: str, author: str, entry: Any, *, sca
                     json.dumps(cleaned["open"]), json.dumps([v for v in cleaned["verification_ids"] if v in kept]),
                     json.dumps(cleaned["commits"]),
                     at, (parse_time(at) + timedelta(days=EXPIRY_DAYS)).isoformat()))
-    return {**get(store, project_id, entry_id), "dropped_verification_ids": dropped}
+    return {**get(store, project_id, entry_id), "dropped_verification_ids": dropped,
+            **({"dropped_reason": off} if off else {})}
 
 
 def _cited(db: Any, project_id: str) -> set[str]:
@@ -235,7 +246,9 @@ def edit(store: HandoffStore, project_id: str, entry_id: str, actor: str, change
     merged = {**{key: current.get(key) for key in allowed}, **{k: v for k, v in changes.items() if k in allowed}}
     cleaned = clean_entry(merged)
     scan(cleaned, scanner)
-    kept = verifications(project_id, cleaned["verification_ids"]) if cleaned["verification_ids"] else set()
+    kept, off = _known(verifications, project_id, cleaned["verification_ids"])
+    if off:   # what was checked when it was recorded stays; a new citation cannot be checked now
+        kept = set(current["verification_ids"])
     with store.connect() as db:
         db.execute("""UPDATE handoff_work_log SET goal=?, done=?, branch=?, decisions_json=?, dropped_json=?, open_json=?,
                       verification_ids_json=?, commit_shas_json=?, edited_at=? WHERE project_id=? AND entry_id=?""",

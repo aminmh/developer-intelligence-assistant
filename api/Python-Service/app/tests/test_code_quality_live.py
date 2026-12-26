@@ -17,7 +17,8 @@ import code_quality.live as live
 import code_quality.performance as performance
 from infra import live_targets
 import runs.store as run_store
-from code_quality.performance import PerformanceBusy, PerformanceStore, validate_target
+from code_quality.performance import PerformanceBusy, PerformanceStore
+from infra.target_settings import validate_login, validate_target
 from infra.live_targets import PerformanceError
 
 PROJECT = "pizza"
@@ -1496,7 +1497,7 @@ def test_symfony_inline_route_rules_never_reach_a_scanner():
 def test_the_benchmark_keeps_the_session_cookie_across_k6_iterations():
     from code_quality import performance
 
-    login = performance._validate_login({"login_path": "/login", "username_field": "email", "password_field": "password",
+    login = validate_login({"login_path": "/login", "username_field": "email", "password_field": "password",
                                          "csrf_mode": "none"})
     workload = performance.validate_workload({})
     cookie = performance.build_script("https://shop.test", ["/me"], workload, {"mode": "http_login", **login, "username": "u", "password": "p"})

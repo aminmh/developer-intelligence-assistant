@@ -214,12 +214,12 @@ def test_generate_answer_nonstream_skips_validation_for_chat(monkeypatch):
 
 
 def test_answer_route_registered_to_real_handler():
-    """Regression: a stray @app.post('/answer') on _answer_context shadowed
+    """Regression: a stray @router.post('/answer') on _answer_context shadowed
     the real handler, so every POST /answer 422'd with missing query
     params. The registered endpoint must be answer_prompt, and there must
     be exactly one /answer route."""
     from main import app
-    import main as main_module
+    import rag.http as chat_http
 
     answer_routes = [
         r for r in app.routes
@@ -227,4 +227,4 @@ def test_answer_route_registered_to_real_handler():
     ]
     assert len(answer_routes) == 1
     endpoint = answer_routes[0].endpoint
-    assert endpoint is main_module.answer_prompt
+    assert endpoint is chat_http.answer_prompt

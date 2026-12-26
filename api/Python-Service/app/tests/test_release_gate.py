@@ -241,6 +241,7 @@ def test_check_statuses_and_incomplete(store):
     blind_runtime["sentry"] = {"available": False}
     gate = evaluate(_check(blind_runtime), store=store, now=NOW)
     assert (_status(gate)["runtime"], gate["outcome"]) == ("unavailable", "pass")
+    assert next(row["reason"] for row in gate["checks"] if row["name"] == "runtime") == "Sentry evidence could not be read."
 
 
 def test_repeat_read_is_stable(store):

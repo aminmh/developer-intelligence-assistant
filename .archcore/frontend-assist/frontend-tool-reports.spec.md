@@ -15,7 +15,7 @@ Not covered: running any tool inside Developer Assistant, and source maps or per
 ## Surface
 
 - Upload: `POST /api/ide/projects/{project}/tool-reports` in @web/src/server/ideRoutes.ts, JSON `{commit, kind, report}`; `kind` is `eslint`, `tsc`, `axe`, `npm-audit`, `npm-outdated` or `bundle`; `report` is the tool's JSON output, or text for `tsc`.
-- Parsing, storage and bundle growth: @api/Python-Service/app/projects/ui_source/frontend_reports.py, served from @api/Python-Service/app/code_quality/http.py.
+- Parsing, storage and bundle growth: @api/Python-Service/app/projects/ui_source/frontend_reports.py, served from @api/Python-Service/app/routers/project_settings.py.
 - Checks: `checks_for_revision` in @api/Python-Service/app/projects/frontend/service.py gains findings with `tool`, and `tool_reports`: per tool `{measured, uploaded_at}`.
 - Severity: ESLint 2 is `ERROR`, 1 `WARNING`, in `accessibility` for `jsx-a11y/` and `vuejs-accessibility/` rules, `security` for `security/` rules and `no-eval`, else `maintainability`; `tsc` errors are `reliability` `ERROR`; axe `critical` and `serious` are `ERROR`, `moderate` `WARNING`, `minor` `INFO`; audit `critical` and `high` are `ERROR`, `moderate` `WARNING`, else `INFO`, in `security`; outdated by a major version is `maintainability` `WARNING`, else `INFO`.
 - UI map `coupling`: `fan_in` and `fan_out` (top 20 modules each), `cycles` (at most 50), from @api/Python-Service/app/projects/ui_source/ui_map.py.

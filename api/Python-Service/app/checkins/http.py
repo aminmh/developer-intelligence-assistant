@@ -321,9 +321,12 @@ def _route_comparison(project_id: str) -> dict[str, Any]:
 def _dry_run_routes(project_id: str, rule: dict[str, Any], store: Any) -> dict[str, Any]:
     """The routes a route rule would open trend check-ins for now (check-in-rules spec 19)."""
     from checkins.latency import regressions
+    from modules.registry import ModuleOff
 
     try:
         comparison = _route_comparison(project_id)
+    except ModuleOff as exc:
+        raise HTTPException(status_code=503, detail=f"The rule cannot be tried without route latency. {exc}") from exc
     except Exception as exc:  # noqa: BLE001 — Runtime data missing: say so instead of claiming no regressions
         raise HTTPException(status_code=503, detail="Route latency is unavailable, so the rule cannot be tried.") from exc
     matches = []

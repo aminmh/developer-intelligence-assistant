@@ -17,6 +17,7 @@ from typing import Any, Callable
 
 from checkins.plan_priority import item_score
 from checkins.store import CheckInStore, parse_time
+from modules.registry import ModuleOff, require_on
 
 logger = logging.getLogger(__name__)
 
@@ -105,23 +106,27 @@ class Sources:
         return self.store.list(project_id=project_id, limit=1000)
 
     def regression_checks(self, project_id: str) -> list[dict[str, Any]]:
+        require_on("regression")
         from regression.store import RegressionStore
 
         return RegressionStore().list(project_id, limit=20)
 
     def gate_findings(self, check: dict[str, Any]) -> list[dict[str, Any]]:
+        require_on("release-gate")
         from release.gate import evaluate
         from release.store import default_store
 
         return evaluate(check, store=default_store())["findings"]
 
     def reports(self, project_id: str) -> list[dict[str, Any]]:
+        require_on("code-quality")
         from code_quality.service import ReportStore
 
         return ReportStore().history(project_id)
 
     def report_findings(self, project_id: str, report_id: str) -> list[dict[str, Any]]:
         """The report's open findings, without the ones reviewers marked false positive."""
+        require_on("code-quality")
         from code_quality.ai_suggestions import plan_input
         from code_quality.false_positives import FalsePositiveStore
         from code_quality.service import ReportStore
@@ -142,6 +147,7 @@ class Sources:
 
     def contract_events(self, project_id: str) -> list[dict[str, Any]]:
         """Committed contract changes of the contracts attached to the project, newest first."""
+        require_on("frontend")
         from api_contracts.service import contract_service
 
         store = contract_service.store
@@ -308,6 +314,9 @@ def collect_pack(project_id: str, period: Period, sources: Sources, *, now: date
     for name, reader in READERS.items():
         try:
             found = reader(sources, project_id, period, now)
+        except ModuleOff as exc:
+            coverage[name] = {"status": "unavailable", "count": 0, "reason": str(exc)}
+            continue
         except Exception as exc:  # noqa: BLE001 — one missing store never fails the plan (spec F1)
             logger.warning("improvement_plan_source_unavailable project=%s source=%s error_type=%s", project_id, name,
                            type(exc).__name__)

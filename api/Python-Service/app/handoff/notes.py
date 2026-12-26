@@ -17,6 +17,7 @@ from handoff import holds
 from handoff.assignments import RevisionLookup, newest_commit_revision, open_assignment
 from handoff.items import Stores, open_items
 from handoff.store import HandoffStore, now_iso, parse_time
+from modules.registry import ModuleOff, why_off
 
 SECTIONS = ("in_progress", "decisions", "dead_ends", "next_steps", "open_questions", "other")
 REF_KINDS = ("commit", "branch", "check_in", "roadmap_card", "plan_task", "verification", "rule_doc", "work_log")
@@ -179,6 +180,8 @@ def collect_refs(store: HandoffStore, project_id: str, author: str, *, stores: S
     for provider in [_open_item_refs(stores or Stores()), *_providers]:
         try:
             refs.extend(provider(project_id, author, assignment))
+        except ModuleOff:   # start_draft names it
+            continue
         except Exception:  # noqa: BLE001 — a missing store leaves those references out of the draft
             logger.exception("handoff_refs_failed project=%s provider=%s", project_id, getattr(provider, "__name__", "?"))
     return clean_refs(refs[:MAX_REFS])
@@ -197,8 +200,10 @@ def start_draft(store: HandoffStore, project_id: str, author: str, *, stores: St
                             ORDER BY created_at DESC LIMIT 1""", (project_id, author)).fetchone()
         if row:  # another request created it meanwhile
             return _note(row)
-        return _insert_draft(db, project_id, author, drafted_by="template", sections=clean_sections(None),
-                             refs=refs, successor=None)
+        draft = _insert_draft(db, project_id, author, drafted_by="template", sections=clean_sections(None),
+                              refs=refs, successor=None)
+    off = [reason for name in ("check-ins", "regression") if (reason := why_off(name))]
+    return {**draft, **({"refs_off": off} if off else {})}
 
 
 def _save_version(db: sqlite3.Connection, note: dict[str, Any], editor: str) -> None:

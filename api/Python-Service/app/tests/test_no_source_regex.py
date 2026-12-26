@@ -50,7 +50,6 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "code_quality/live_scanner.py": ("validation", "route placeholders, scanner alert CWEs and route matching"),
     "code_quality/live_browser.py": ("validation", "front-end route placeholders"),
     "code_quality/live_checks.py": ("validation", "live target responses: headers, error bodies and leaked-file signatures"),
-    "code_quality/performance.py": ("validation", "route placeholders, field and header names"),
     "code_quality/route_authorization.py": ("validation", "route path placeholders"),
     "code_quality/rule_assist.py": ("validation", "model output fences"),
     "code_quality/rule_code.py": ("validation", "test file paths"),

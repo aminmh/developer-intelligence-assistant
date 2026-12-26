@@ -85,10 +85,10 @@ def test_retention_keeps_reported_and_held_revisions_through_their_features(shop
     import telemetry.retention as retention
 
     monkeypatch.setattr("handoff.store.store_path", lambda: shop.registry.root / "none.sqlite")
-    reasons = [reason for reason, _ in retention._keepers.values()]
-    assert reasons == ["Has a Code Quality assessment report.", "Held for a project handoff.",
-                       "Recorded release baseline of an environment."]
-    assert retention._kept_for_modules("shop") == {revision: reasons[:1] for revision in shop.revisions}
+    reported = "Has a Code Quality assessment report."
+    assert {reason for reason, _ in retention._keepers.values()} == {
+        reported, "Held for a project handoff.", "Recorded release baseline of an environment."}
+    assert retention._kept_for_modules("shop") == {revision: [reported] for revision in shop.revisions}
     assert retention._kept_for_modules("other") == {}
 
 

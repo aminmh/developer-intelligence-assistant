@@ -12,6 +12,7 @@ from typing import Any, Callable
 
 from handoff import brief, notes, work_log
 from handoff.store import HandoffStore
+from modules.registry import ModuleOff, require_on
 
 PASS, BLOCK, ATTENTION = "pass", "block", "attention"
 MAX_VERIFICATIONS = 100
@@ -23,12 +24,14 @@ class ActivityUnavailable(RuntimeError):
 
 
 def _regression_store() -> Any:
+    require_on("regression")
     from regression.store import RegressionStore
 
     return RegressionStore()
 
 
 def _read_verdict(project_id: str, verification: dict[str, Any], store: Any) -> dict[str, Any]:
+    require_on("regression")
     from regression.verification import read
 
     view = read(project_id, verification["verification_id"], store=store)
@@ -60,6 +63,8 @@ def summary(project_id: str, since: str | None, until: str | None = None, *, aut
     try:
         store = sources.regression()
         rows = store.list_verifications(project_id, since=since, until=until, created_by=author, limit=MAX_VERIFICATIONS)
+    except ModuleOff as exc:
+        return {"status": "unavailable", "reason": str(exc), "verifications": []}
     except Exception as exc:  # noqa: BLE001 — F4
         logger.warning("handoff_activity_unavailable project=%s error_type=%s", project_id, type(exc).__name__)
         return {"status": "unavailable", "reason": "regression_store_unavailable", "verifications": []}
@@ -109,8 +114,9 @@ def current_verdicts(project_id: str, verification_ids: list[str], *, sources: A
     sources = sources or ActivitySources()
     try:
         store = sources.regression()
-    except Exception:  # noqa: BLE001
-        return {vid: {"verdict": "unknown", "tests": "not_run"} for vid in verification_ids}
+    except Exception as exc:  # noqa: BLE001
+        off = {"reason": str(exc)} if isinstance(exc, ModuleOff) else {}
+        return {vid: {"verdict": "unknown", "tests": "not_run", **off} for vid in verification_ids}
     result = {}
     for verification_id in dict.fromkeys(verification_ids):
         try:
@@ -132,6 +138,7 @@ def with_verdicts(project_id: str, entries: list[dict[str, Any]], **kwargs: Any)
 
 def brief_section(project_id: str, since: str, member: str) -> list[dict[str, Any]]:
     """The brief's ``agent_activity``; F4: an unavailable summary marks only this section unavailable."""
+    require_on("regression")
     result = summary(project_id, since or None)
     if result["status"] != "complete":
         raise ActivityUnavailable(result["reason"])

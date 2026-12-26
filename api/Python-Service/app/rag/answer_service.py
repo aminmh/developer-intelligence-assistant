@@ -87,6 +87,7 @@ class AnswerService:
             from agent_tools.conversations import remember
             remember(owner, body.get("conversation_id"), query, response.get("answer"))
         response["business_rules"] = rule_sources
+        response.update(self._rules_off(body))
         response["tool_calls"] = generated.get("tool_calls") or []
         response["tools"] = tools
         response["revision"] = body.get("resolved_revision")
@@ -150,6 +151,7 @@ class AnswerService:
                     event["guardrails"] = guard
                     event["matches"] = self._matches(results, body.get("runtime_symbol_metrics"))
                     event["business_rules"] = rule_sources
+                    event.update(self._rules_off(body))
                     event["tools"] = tools
                     # The revision that answered, so the chat can label it and pin follow-ups to it.
                     event["revision"] = body.get("resolved_revision")
@@ -166,6 +168,10 @@ class AnswerService:
         selection = body.get("selected_component")
         if not isinstance(selection, dict) or not body.get("project_id"):
             return None
+        from modules.registry import why_off
+
+        if off := why_off("frontend"):
+            raise InvalidAnswerRequest(f"The selected component cannot be read. {off}")
         from projects.frontend.component_context import selected_component
         from projects.frontend.service import UiMapUnavailable
 
@@ -179,6 +185,14 @@ class AnswerService:
         """\"Why is this slow?\" finds nothing by itself: search with the component's name and file too."""
         return f"{focus['name']} {focus['file']}\n{query}" if focus else query
 
+    @staticmethod
+    def _rules_off(body: dict) -> dict[str, str]:
+        """Why an answer that asked for the project's business rules has none, when their module is off."""
+        from modules.registry import why_off
+
+        off = why_off("business-rules") if body.get("business_rules") is True else None
+        return {"business_rules_off": off} if off else {}
+
     def _run_meta(self, body: dict, results: list, rule_sources: list, tools: dict, owner: str | None,
                   trace_id: str | None = None) -> dict:
         """What a paused run needs to finish its answer after the user decides.
@@ -187,7 +201,8 @@ class AnswerService:
         """
         return {"owner": owner, "trace_id": trace_id, "conversation_id": body.get("conversation_id"), "extras": {
             "matches": self._matches(results, body.get("runtime_symbol_metrics")),
-            "business_rules": rule_sources, "tools": tools, "revision": body.get("resolved_revision")}}
+            "business_rules": rule_sources, "tools": tools, "revision": body.get("resolved_revision"),
+            **self._rules_off(body)}}
 
     def _consent_block(self, body: dict) -> dict | None:
         """A finished, model-free answer when the project forbids external-model use, else None.

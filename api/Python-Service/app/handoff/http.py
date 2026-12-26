@@ -15,6 +15,7 @@ from handoff import assignments, holds, notes, transfers
 from handoff import activity
 from handoff.items import Stores
 from handoff.store import HandoffStore
+from modules.registry import ModuleOff
 
 router = APIRouter(prefix="/handoff", tags=["Project Handoff"])
 SYSTEM_USER = "system:handoff"
@@ -76,6 +77,8 @@ def _guard(call, *args, **kwargs):
         raise HTTPException(403, str(exc)) from exc
     except (notes.NoteNotFound, KeyError) as exc:
         raise HTTPException(404, "Not found.") from exc
+    except ModuleOff as exc:
+        raise HTTPException(503, f"Open items cannot be read. {exc}") from exc
     except sqlite3.Error as exc:
         raise HTTPException(503, "The handoff store cannot be read.") from exc
 

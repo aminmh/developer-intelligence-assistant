@@ -18,7 +18,8 @@ An assessment may also include an optional live part against a developer-run tar
 ## Surface
 
 - Assessment UI, history, comparison, and authenticated proxy: @web/src/App.vue, @web/src/components/CodeQualityView.vue, and @web/src/server/codeQualityRoutes.ts.
-- API registration, Git source synchronization, indexed source access, and revision-scoped retrieval: @api/Python-Service/app/main.py, @api/Python-Service/app/telemetry/source.py, and @api/Python-Service/app/telemetry/snapshot.py.
+- API registration: @api/Python-Service/app/code_quality/module.py.
+- Git source synchronization, indexed source access, and revision-scoped retrieval: @api/Python-Service/app/main.py, @api/Python-Service/app/telemetry/source.py, and @api/Python-Service/app/telemetry/snapshot.py.
 - Assessment, rule management, scoring, benchmarking, and report persistence: @api/Python-Service/app/code_quality/.
 - Sampled GET route suggestions: @api/Python-Service/app/telemetry/runtime.py.
 

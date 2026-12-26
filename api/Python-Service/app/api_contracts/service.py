@@ -1152,6 +1152,11 @@ class ContractService:
         (@.archcore/agent-test-checks/agent-written-test-checks.spec.md clause 37). Empty when unreadable."""
         if event["kind"] != "contract" or not event.get("to_version_id") or not revision_id:
             return []
+        from modules.registry import why_off
+
+        if off := why_off("test-checks"):
+            notes.append(f"Mocks this change made stale are not listed. {off}")
+            return []
         from testguard.crossapp import mock_drift
 
         try:

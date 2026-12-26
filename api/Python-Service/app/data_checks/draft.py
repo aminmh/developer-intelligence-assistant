@@ -201,6 +201,10 @@ def _source(project_id: str, tables: list[dict[str, Any]], description: str) -> 
 def _rules(project_id: str, tables: list[dict[str, Any]],
            excerpts: dict[str, evidence.Excerpt]) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """Business rules a person linked to these tables or to the quoted source, when their text may leave."""
+    from modules.registry import why_off
+
+    if off := why_off("business-rules"):
+        return {}, [f"Linked business rules were left out. {off}"]
     from code_quality.rule_index import RuleIndex
 
     try:

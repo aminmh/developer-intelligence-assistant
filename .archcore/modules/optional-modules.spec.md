@@ -16,10 +16,12 @@ Excluded: splitting the repository or services, Kubernetes packaging, the multi-
 
 ## Surface
 
-- @api/Python-Service/app/config/modules.yml: the module manifest. It lists each module's files, audience, `requires` and `uses` today; nothing reads it at run time yet. `uses` lists, for each other module, the exact files this module may read when that module is on.
-- @api/Python-Service/app/modules/registry.py (new): loads the manifest, resolves `DIA_MODULES`, mounts routers, serves `GET /modules`.
-- @api/Python-Service/app/main.py: calls the registry instead of registering every router.
-- @api/Python-Service/app/agent_tools/catalog.py: offers only enabled modules' tools.
+- @api/Python-Service/app/config/modules.yml: the module manifest. It lists each module's files, entry file, audience, `requires`, `uses`, `views` (the web app's pages, as `tab` or `tab/panel` of the address) and `settings` (required or optional, with the features that need each). `uses` lists, for each other module, the exact files this module may read when that module is on.
+- @api/Python-Service/app/modules/registry.py: loads the manifest, resolves `DIA_MODULES`, and tells a reader why a module it `uses` does not run (`why_off`, `require_on`).
+- @api/Python-Service/app/modules/startup.py: starts each enabled module from its entry file, which adds its routes, agent tools, hooks and timed work. The part of an entry file that keeps stored data right runs for every module.
+- @api/Python-Service/app/modules/http.py: `GET /modules` (`GET /api/modules` in the web app). Each module has `name`, `title`, `audience`, `requires`, `status`, `reason` (`not_selected`, `failed_to_load`, `requires_failed`, `unhealthy`, `setting_missing`), `detail` (text for people, with the container's name), `views` and `settings`. Each setting has `name`, `title`, `required`, `set_in` (`install`, `project`, `web`), `features`, `configured` and `reason`. `configured` is null when the module does not run, or when the API cannot check the setting for the whole install. A missing required setting makes the module `degraded`; a missing optional one leaves it `enabled`, with only that setting's features unavailable.
+- Clause 27 in answers: a part that already had a status or reason uses it. These fields are added only while a module is off: `coverage.modules_off` (re-entry brief), `refs_off` (handoff draft), `dropped_reason` (work-log entry), `business_rules_off` (chat answer), `errors_reported_reason` (rule health), `live.browser.page_sources_off` (assessment report), `contracts_off` (regression report), `sentry.reason` (change impact and regression reports).
+- @api/Python-Service/app/main.py: serves the core, calls `start_modules` and mounts `GET /modules`.
 - @web/server.ts and @web/src/server/: proxy `GET /api/modules`; answer `module_disabled` for disabled modules, IDE and CI routes included.
 - @web/src/App.vue: builds navigation from `GET /api/modules`.
 - @api/docker-compose.yml plus an overlay: Compose profiles per module.
@@ -33,7 +35,7 @@ Module catalog. Modules, audiences and `requires` match the manifest; the other 
 | `core` (projects, indexing, code graph, change impact, data management) | both | — | python-api, web, neo4j, qdrant, minio, tusd | embedding provider [assumption] | — |
 | `chat` | developer | — | — | chat model | — |
 | `frontend` (UI map, API contracts, VS Code alerts) | developer | — | — | — | chat model (AI findings) |
-| `schema` (Database schema) | developer | — | — | — | draw.io |
+| `schema` (Database schema) | developer | — | — | — | draw.io; chat model (migration review) |
 | `data-checks` (data checks and repair) | developer | — | — | — | chat model (drafts) |
 | `check-ins` (check-ins, improvement plan, Sentry import) | both | — | — | — | Sentry; chat model (root cause, improvement plan) |
 | `handoff` (project handoff) | both | — | — | — | chat model (briefs, notes) |
@@ -41,11 +43,14 @@ Module catalog. Modules, audiences and `requires` match the manifest; the other 
 | `test-checks` (test bootstrapper, checks for agent-written tests) | developer | `regression` | — | — | — |
 | `code-quality` (Assessment) | team | — | — | — | chat model; SonarQube worker; live scanner (live-scanner, live-egress) |
 | `release-gate` | team | `regression` | — | — | — |
-| `runtime` | developer | — | runtime-collector, clickhouse, docker-proxy, runtime-agent | Docker host | chat model (request analysis) |
-| `business-rules` | both | — | — | — | Outline (the installer's existing `outline` choice) |
+| `runtime` | developer | — | telemetry-clickhouse (local storage only), telemetry-clickhouse-router, runtime-ssh-tunnel, telemetry-collector-runtime, telemetry-collector-reloader | Docker host | chat model (request analysis) |
+| `business-rules` | both | — | — | — | Outline (the installer's existing `outline` choice); chat model (rule checks, test skeletons) |
 | auth (bundled Keycloak) | — | — | keycloak | no external OIDC issuer | — |
 
-Bundles: `developer` = chat, frontend, schema, regression; `team` = code-quality, regression, release-gate; `all` = every module, `runtime` included.
+Bundles: `developer` and `team` each hold every module whose audience is theirs or `both`, except `runtime`; `all` = every module, `runtime` included. Today that is:
+
+- `developer`: chat, frontend, schema, data-checks, check-ins, handoff, regression, test-checks, business-rules
+- `team`: check-ins, handoff, regression, release-gate, code-quality, business-rules
 
 Installer question (fresh interactive installs):
 
@@ -64,7 +69,7 @@ Installer question (fresh interactive installs):
 4. WHEN a request reaches an endpoint of a disabled module, the web API MUST answer 404 with code `module_disabled` and the module name.
 5. WHEN a CI or IDE token calls a disabled module's endpoint, the web API MUST answer as clause 4, so the release-gate CI step reports `incomplete`.
 6. WHEN `GET /api/modules` is called, the API MUST list every manifest module with its status (`enabled`, `disabled`, `degraded`), reason, audience, views and required settings.
-7. WHEN the web app loads, it MUST show only views of enabled modules whose audience matches the signed-in user's roles.
+7. WHEN the web app loads, it MUST show the views of every enabled module, whatever the signed-in user's role.
 8. WHEN a user opens a view of a disabled module by link, the web app MUST show the module's name, why it is off, and who can turn it on.
 9. WHEN a user opens Modules, the web app MUST list every module with its audience, purpose, status and reason.
 10. WHEN the agent builds its tool list, the catalog MUST offer only tools of enabled modules.
@@ -95,8 +100,8 @@ Installer question (fresh interactive installs):
 - The manifest is the single list of modules; API, web, installer, planner and agent-tool catalog read it, never their own copies.
 - The core imports no module; a module imports the core, `infra/`, the modules it requires, and the exact files it lists under `uses`.
 - Module selection changes containers, routes, views and tools, never database schemas or stored data.
-- Audience decides what is shown, never what is allowed; access stays with roles and project membership.
-- The installer question decides which modules exist in an install. Who sees which view is decided at sign-in (clause 7), never by the installer's answer.
+- Audience decides which bundle holds a module and is shown on the Modules page. It never hides a view or allows an action; access stays with roles and project membership.
+- The installer question decides which modules exist in an install, never who sees them.
 - Unset `DIA_MODULES` behaves exactly like the install before this spec.
 - A disabled or degraded module is always reported with a reason, never as an empty success.
 
@@ -113,21 +118,20 @@ Installer question (fresh interactive installs):
 
 - Given `DIA_MODULES=release-gate` and an external OIDC issuer, When the stack starts, Then only python-api, web, neo4j, qdrant, minio and tusd run; `regression` is enabled; a chat request answers `module_disabled`; the CI gate step returns an outcome.
 - Given `DIA_MODULES=developer`, When a developer signs in, Then the sidebar shows no Assessment or Release gate view, and Modules lists both as disabled with a reason.
-- Given a fresh interactive install, When the user answers "My own development work" and accepts the Runtime default, Then the review lists chat, frontend, schema and regression, no Runtime container starts, and `.install/choices.json` holds the selection.
+- Given a fresh interactive install, When the user answers "My own development work" and accepts the Runtime default, Then the review lists the nine modules of `developer`, no Runtime container starts, and `.install/choices.json` holds the selection.
 - Given an existing install with no saved selection, When the installer runs again, Then it asks no module question and every module stays on.
 - Given `DIA_MODULES` unset, When the stack starts, Then containers, routes and views match the install before this spec.
 
 Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/<file> -k <name>` unless noted):
 
-- 1–3, F1–F3: test_modules_registry.py::test_resolve_mount_and_refuse
+- 1–2, 26, F1–F2: test_modules_registry.py::test_resolve_and_refuse
+- 3, 10, 16, F3: test_modules_registry.py::test_only_enabled_modules_start
 - 4–5: `npx tsx --test tests/modules.test.ts` in @web/ ("disabled module answers module_disabled for browser, IDE and CI")
 - 6, 13, F4: test_modules_registry.py::test_status_reasons_and_degraded
 - 7–9, 17–18, F5: `npx tsx --test tests/modulesNav.test.ts` in @web/
-- 10: test_agent_tools_catalog.py::test_tools_follow_modules
 - 11–15: `python3 -m unittest scripts/installer/tests/test_modules_plan.py`
-- 16: test_modules_registry.py::test_toggle_keeps_data
 - 19: test_module_boundaries.py::test_imports_follow_requires_and_uses, test_core_imports_no_module, test_uses_names_each_link_once_and_inside_a_function; test_modules_registry.py::test_uses_names_files_of_other_optional_modules
-- 26–27: test_modules_registry.py::test_uses_of_a_disabled_module_is_reported_off
+- 27: test_modules_registry.py::test_uses_of_a_disabled_module_is_reported_off
 - 20–25, F6: `python3 -m unittest scripts/installer/tests/test_modules_choice.py`
 
 ## Clarifications
@@ -140,4 +144,6 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 2026-12-25: the user confirmed the 13 modules of the manifest. The catalog gained `data-checks`, `check-ins`, `handoff` and `test-checks`; data management and change impact belong to the core.
 - 2026-12-25: the core keeps Qdrant, because a revision becomes `ready` only after its vectors are stored (@docs/architecture.md).
 - 2026-12-25: the user chose `uses` with exact files for a module that reads another only when it is on. `requires` would form cycles and switch on nearly every module; a list of whole modules would let links grow unnoticed.
-- Open: which bundles besides `all` hold `data-checks`, `check-ins`, `handoff`, `test-checks` and `business-rules`; to settle before Phase 4 of the plan.
+- 2026-12-26: the user chose bundles by audience, `runtime` excepted. Turned down: adding only the developer modules, and keeping the bundles at four and three modules.
+- 2026-12-26: correction: the catalog named containers that @api/docker-compose.yml does not have (`docker-proxy`, `runtime-agent`); it now names the five of the Runtime profiles.
+- 2026-12-26: clause 7 hid views by role before. DIA's roles are viewer, operator and admin, none of which means developer or team, and hiding views would change existing installs. The user chose that a role hides no view.

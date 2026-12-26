@@ -15,8 +15,8 @@ Normative for the optional live part of a Code Quality assessment: choosing a de
 ## Surface
 
 - Live part, probe planning, passive checks and confirmation: @api/Python-Service/app/code_quality/live.py (session, readiness, revision check, provenance) with stages in @api/Python-Service/app/code_quality/live_checks.py, @api/Python-Service/app/code_quality/live_performance.py, @api/Python-Service/app/code_quality/live_active.py, @api/Python-Service/app/code_quality/live_scanner.py and @api/Python-Service/app/code_quality/live_browser.py, called from the assessment in @api/Python-Service/app/code_quality/service.py.
-- Saved targets and origin validation: @api/Python-Service/app/infra/live_targets.py (`validate_origin`, `LiveTargetStore`).
-- Auth modes and k6 runs: @api/Python-Service/app/code_quality/performance.py (`PerformanceStore`).
+- Saved targets and origin validation: @api/Python-Service/app/infra/live_targets.py (`validate_origin`, `LiveTargetStore`); target settings, auth modes included: @api/Python-Service/app/infra/target_settings.py (`validate_target`, `TargetStore`).
+- k6 runs: @api/Python-Service/app/code_quality/performance.py (`PerformanceStore`).
 - Plugin capability for exposure probes: @api/Python-Service/app/agent/core/capability.py (`EXPOSURE_PROBES`), with records from the framework plugins under @api/Python-Service/app/agent/plugins/frameworks/.
 - Rubric: @api/Python-Service/app/code_quality/rubrics/.
 - Start dialog, target settings and report view: @web/src/components/CodeQualityView.vue, @web/src/components/code-quality/LiveCheckChoice.vue, @web/src/components/code-quality/LiveChecksReport.vue, @web/src/components/code-quality/performance/TargetForm.vue and @web/src/server/codeQualityRoutes.ts.

@@ -176,7 +176,10 @@ def _sentry_errors(project_id: str, symbol_ids: list[str | None]) -> dict[str, A
 def _add_sentry_errors(report: dict[str, Any], errors: dict[str, Any] | None) -> None:
     """Flag changed and impacted symbols with recently reported Sentry errors (Sentry spec clause 31)."""
     if errors is None:
-        report["sentry"] = {"available": False}
+        from modules.registry import why_off
+
+        off = why_off("check-ins")  # that module registers the lookup, so without it nothing was read
+        report["sentry"] = {"available": False, **({"reason": off} if off else {})}
         return
     flagged = 0
     for row in [*report.get("changed", []), *report.get("impacted", [])]:

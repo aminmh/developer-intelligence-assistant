@@ -13,6 +13,8 @@ import zipfile
 from typing import Any
 from urllib.parse import urlsplit
 
+from analyzer_worker.settings import effective_worker_target
+
 MAX_WORKER_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_WORKER_RESPONSE_BYTES = 5 * 1024 * 1024
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
@@ -190,3 +192,28 @@ def source_bundle(archive_data: bytes, files: list[str]) -> tuple[bytes, dict[st
     if len(result) > MAX_WORKER_ARCHIVE_BYTES:
         raise RemoteWorkerError("The selected source bundle exceeds the worker transfer limit.")
     return result, line_counts
+
+
+def capability_snapshot(settings: dict[str, Any]) -> dict[str, Any]:
+    """Report remote-worker availability without claiming analyzer coverage."""
+    target = effective_worker_target(settings)
+    if target is None:
+        reason = "Configure a trusted remote worker and consent to source transfer."
+        return {"worker": {"enabled": False, "status": "unavailable", "reason": reason},
+                "sonarqube": {"enabled": bool(settings.get("sonarqube", {}).get("enabled")),
+                              "status": "unavailable", "reason": reason}}
+    try:
+        capabilities = get_worker_capabilities(target)
+        worker_status = "ready"
+        worker_reason = None
+    except Exception as exc:
+        capabilities = {}
+        worker_status = "unavailable"
+        worker_reason = str(exc)[:240]
+    return {
+        "worker": {"enabled": bool(target), "status": worker_status, "reason": worker_reason},
+        "sonarqube": capabilities.get("sonarqube", {"enabled": False, "status": worker_status,
+                                                       "reason": worker_reason}),
+        "scip": capabilities.get("scip", {"enabled": False, "status": worker_status,
+                                             "reason": worker_reason}),
+    }

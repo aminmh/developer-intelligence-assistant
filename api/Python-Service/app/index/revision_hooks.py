@@ -1,6 +1,6 @@
 """What optional modules do when a revision is stored or becomes ready, or a deployment changes.
 
-The core announces these events and imports no module to do it: ``main.py`` registers each module's hook. Hooks run
+The core announces these events and imports no module to do it: each module's entry file registers its hook. Hooks run
 one after another in the order they were registered, and a hook that raises is logged and skipped, because a
 module's problem must never fail indexing or a deployment report.
 """

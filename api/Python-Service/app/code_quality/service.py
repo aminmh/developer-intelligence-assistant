@@ -189,7 +189,7 @@ class ReportStore:
 
 
 def reported_revisions(project_id: str) -> set[str]:
-    """Retention keeps these revisions (registered in main.py)."""
+    """Retention keeps these revisions (registered in code_quality/module.py)."""
     with ReportStore()._connect() as db:
         rows = db.execute("SELECT DISTINCT revision_id FROM assessment_reports WHERE project_id=?",
                           (project_id,)).fetchall()
@@ -197,7 +197,7 @@ def reported_revisions(project_id: str) -> set[str]:
 
 
 def remove_revision_reports(project_id: str, revision_id: str) -> None:
-    """Goes with a removed revision (registered in main.py)."""
+    """Goes with a removed revision (registered in code_quality/module.py)."""
     with ReportStore()._connect() as db:
         db.execute("DELETE FROM assessment_reports WHERE project_id=? AND revision_id=?", (project_id, revision_id))
 
@@ -275,8 +275,12 @@ def _openapi_from_archive(archive_data: bytes, _files: list[str] | None = None) 
 
 def _browser_context(project_id: str, revision_id: str) -> dict:
     """Front-end routes (UI map) and screen views for choosing browser-audit pages (live spec clause 31b)."""
-    context: dict = {"ui_map_routes": [], "screen_views": []}
+    from modules.registry import require_on, why_off
+
+    context: dict = {"ui_map_routes": [], "screen_views": [],
+                     "page_sources_off": [off for name in ("frontend", "runtime") if (off := why_off(name))]}
     try:
+        require_on("frontend")
         from projects.frontend.service import ui_map_for_revision
 
         context["ui_map_routes"] = [{key: route.get(key) for key in ("path", "file", "component", "redirect")}
@@ -284,6 +288,7 @@ def _browser_context(project_id: str, revision_id: str) -> dict:
     except Exception:  # noqa: BLE001 — without a UI map only listed pages are audited
         pass
     try:
+        require_on("runtime")
         from telemetry.browser import screen_views
 
         context["screen_views"] = screen_views(project_id).get("screens") or []
@@ -932,7 +937,9 @@ def _suggest_rule_links_from_evidence(project_id: str, revision_id: str, evidenc
                 "symbol_id": item["symbol_id"], "file": item.get("file"), "line": item.get("line"),
                 "revision_id": revision_id, "score": None,
             })
-    if not by_rule:
+    from modules.registry import why_off
+
+    if not by_rule or why_off("business-rules"):   # the report names the module (outline_sync)
         return
     try:
         from code_quality.rule_index import RuleIndex
@@ -967,10 +974,15 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     except Exception as exc:
         raise AssessmentReportStoreUnavailable from exc
     from code_quality import run_progress
-    from code_quality.outline import OutlineConnectionStore, OutlineError, fetch_business_rules
-    outline_connection = OutlineConnectionStore().get(project_id)
-    outline_sync = {"status": "not_configured", "reason": "Connect an Outline collection to review project business rules."}
+    from modules.registry import why_off
+    outline_connection = None
     enabled_business_rules: list[dict[str, Any]] = []
+    if rules_off := why_off("business-rules"):
+        outline_sync = {"status": "unavailable", "reason": rules_off}
+    else:
+        from code_quality.outline import OutlineConnectionStore, OutlineError, fetch_business_rules
+        outline_connection = OutlineConnectionStore().get(project_id)
+        outline_sync = {"status": "not_configured", "reason": "Connect an Outline collection to review project business rules."}
     if outline_connection:
         try:
             if not outline_token:
@@ -1359,13 +1371,14 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     if live_plan is not None:
         from code_quality.live_checks import apply_confirmations, planning_records
         planning = planning_records(archive_data, list(files), snapshot.get("source_archive_sha256"))
+        browser_context = _browser_context(project_id, revision_id)
         live_result = _run_live_part(live_plan, {"project_id": project_id, "revision_id": revision_id,
                                                  "languages": languages, "findings": findings, "coverage": coverage,
                                                  "planning": planning, "user_id": user_id,
                                                  "commit_sha": snapshot.get("commit_sha"),
                                                  "collection": snapshot.get("collection_name"),
                                                  "openapi": _openapi_from_archive(archive_data),
-                                                 **_browser_context(project_id, revision_id)},
+                                                 **browser_context},
                                      cancel_requested, live_stages)
         # Live findings join the evidence like static findings; tested static findings carry their state.
         apply_confirmations(findings, live_result["confirmations"])
@@ -1707,6 +1720,8 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         "token_usage": token_usage,
     }
     if live_result is not None:
+        if browser_context["page_sources_off"] and isinstance(live_result.get("browser"), dict):
+            live_result["browser"]["page_sources_off"] = browser_context["page_sources_off"]
         report["live"] = {**live_result["provenance"], "findings": live_result["findings"],
                           "confirmations": live_result["confirmations"], "stages": live_result["stages"],
                           **{key: live_result.get(key) for key in ("benchmark", "runtime", "scanners", "reset",

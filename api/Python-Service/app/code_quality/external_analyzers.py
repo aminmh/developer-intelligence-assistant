@@ -21,7 +21,7 @@ from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 import zipfile
 
-from analyzer_worker.settings import SONAR_KEY, ExternalAnalyzerError, effective_worker_target, normalize_sonar_url
+from analyzer_worker.settings import SONAR_KEY, ExternalAnalyzerError, normalize_sonar_url
 
 
 def _limit_analyzer_process() -> None:
@@ -29,32 +29,6 @@ def _limit_analyzer_process() -> None:
         return
     resource.setrlimit(resource.RLIMIT_FSIZE, (512 * 1024 * 1024, 512 * 1024 * 1024))
     resource.setrlimit(resource.RLIMIT_CPU, (150, 150))
-
-
-def capability_snapshot(settings: dict[str, Any]) -> dict[str, Any]:
-    """Report remote-worker availability without claiming analyzer coverage."""
-    target = effective_worker_target(settings)
-    if target is None:
-        reason = "Configure a trusted remote worker and consent to source transfer."
-        return {"worker": {"enabled": False, "status": "unavailable", "reason": reason},
-                "sonarqube": {"enabled": bool(settings.get("sonarqube", {}).get("enabled")),
-                              "status": "unavailable", "reason": reason}}
-    try:
-        from analyzer_worker.client import get_worker_capabilities
-        capabilities = get_worker_capabilities(target)
-        worker_status = "ready"
-        worker_reason = None
-    except Exception as exc:
-        capabilities = {}
-        worker_status = "unavailable"
-        worker_reason = str(exc)[:240]
-    return {
-        "worker": {"enabled": bool(target), "status": worker_status, "reason": worker_reason},
-        "sonarqube": capabilities.get("sonarqube", {"enabled": False, "status": worker_status,
-                                                       "reason": worker_reason}),
-        "scip": capabilities.get("scip", {"enabled": False, "status": worker_status,
-                                             "reason": worker_reason}),
-    }
 
 
 class _NoRedirect(HTTPRedirectHandler):

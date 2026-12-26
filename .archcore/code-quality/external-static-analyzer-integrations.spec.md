@@ -14,7 +14,7 @@ Defines optional SonarQube, SCIP, LSP indexer, and Rector analyzer integrations 
 ## Surface
 
 - Analyzer registration, orchestration, normalization, and assessment provenance: @api/Python-Service/app/code_quality/.
-- Project-scoped integration settings and authenticated Web proxy: @api/Python-Service/app/code_quality/http.py and @web/src/server/codeQualityRoutes.ts.
+- Project-scoped integration settings and authenticated Web proxy: @api/Python-Service/app/routers/project_settings.py (settings and worker checks), @api/Python-Service/app/code_quality/http.py (SonarQube) and @web/src/server/codeQualityRoutes.ts.
 - Coverage and finding provenance in reports: @web/src/components/CodeQualityView.vue.
 - SonarQube and analyzer-worker setup, and the developer's list of open SonarQube findings: the Check-ins view, @web/src/components/checkins/SonarQubePanel.vue and @web/src/components/checkins/ExternalAnalyzerSetup.vue. The setup moved there from a Code quality tab (2026-12-18) so SonarQube sits next to the Sentry issues Check-ins already shows (@.archcore/check-in-calendar/sentry-backlog-goes-to-the-improvement-plan-not-the-calendar.adr.md); the settings API under `/code-quality/projects/{id}/external-analyzers` is unchanged because assessments still read it.
 - Existing assessment and analyzer contracts: @.archcore/code-quality/codebase-quality-assessment.spec.md and @.archcore/code-quality/expand-static-analyzer-coverage.plan.md.

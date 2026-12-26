@@ -1,4 +1,4 @@
-"""Hermetic Phase-3 answer-path tests (main._answer_context).
+"""Hermetic Phase-3 answer-path tests (rag.http._answer_context).
 
 Non-chat prompts with a project context (filename/collection) ground from the
 plan's persisted indexes via CodePropertyGraph().hybrid_retrieve while keeping
@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 import index.llamaindex_layer as lli
 import main as main_module
+import rag.http as chat_http
 from rag import answer
 
 
@@ -43,7 +44,7 @@ def _hermetic(monkeypatch):
         lli, "record_retrieval_trace",
         lambda trace_id, payload: traces.append(dict(payload)),
     )
-    monkeypatch.setattr(main_module, "_resolve_project_profile",
+    monkeypatch.setattr(chat_http, "_resolve_project_profile",
                         lambda body, query: None)
     monkeypatch.setattr(answer.settings, "lsp_validation_enabled", False)
     monkeypatch.setattr(answer, "complete_with_model", _fake_complete)
@@ -174,7 +175,7 @@ def _post_stream(body):
 
 
 def _patch_plan(monkeypatch, plan):
-    monkeypatch.setattr(main_module, "_index_plan_for",
+    monkeypatch.setattr(chat_http, "_index_plan_for",
                         lambda body, query, route: plan)
 
 
@@ -502,7 +503,7 @@ def test_unknown_route_with_filename_uses_plan_discovery(monkeypatch,
 
 def test_answer_context_drops_non_string_extra_context(fake_graph):
     """list/dict extra_context is coerced away (legacy) — never forwarded."""
-    _, _, extra = main_module._answer_context(
+    _, _, extra = chat_http._answer_context(
         {"query": "q", "route": "chat", "extra_context": ["a", "b"]},
         "q",
         None,
@@ -522,7 +523,7 @@ def test_index_plan_for_returns_off_dict_when_planner_raises(monkeypatch):
         raise RuntimeError("planning boom")
 
     monkeypatch.setattr(cplan, "build_index_plan", _boom)
-    plan = main_module._index_plan_for({"filename": "x.zip"}, "q", "search")
+    plan = chat_http._index_plan_for({"filename": "x.zip"}, "q", "search")
     assert plan["mode"] == "off"
     assert plan["route"] == "search"
     assert plan["collections"] == []

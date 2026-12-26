@@ -135,6 +135,66 @@ PATCH /code-quality/rules/{rule_id}/enabled
 POST /code-quality/rules/{rule_id}/test
 """
 
+# Served by main.py and by the chat module.
+MAIN_ROUTES = """
+GET /analysis
+POST /analysis
+DELETE /analysis/{analysis_id}
+GET /analysis/{analysis_id}
+GET /analysis/{analysis_id}/schema-visualization
+POST /answer
+DELETE /answer/conversations/{conversation_id}
+POST /answer/stream
+GET /answer/threads
+DELETE /answer/threads/{conversation_id}
+GET /answer/threads/{conversation_id}
+PUT /answer/threads/{conversation_id}
+POST /answer/threads/{conversation_id}/archive
+POST /api/internal/tusd/hooks
+DELETE /api/rag/files
+GET /api/rag/files
+GET /api/rag/index-job
+POST /api/rag/parse-code
+POST /api/rag/upload
+POST /api/workspace/prepare
+DELETE /api/workspace/{workspace_id}
+GET /api/workspaces
+GET /callees/{class_name}/{method_name}
+GET /callers/{class_name}/{method_name}
+POST /classify
+POST /code/index
+GET /docretrieval/deps
+GET /docretrieval/status
+POST /docretrieval/test
+POST /download-jobs
+GET /download-jobs/{download_id}/status
+GET /download/{token}
+POST /evaluate
+POST /extract
+POST /feedback
+GET /health
+POST /orchestrate
+GET /orchestrate/{job_id}/status
+GET /orchestrate/{job_id}/summary
+POST /rebuild
+GET /retrieval-insights/{trace_id}
+GET /search
+POST /search-all
+GET /settings
+PUT /settings
+POST /structure/analyze
+GET /symbols/{class_name}/{method_name}
+GET /templates/{name}
+POST /templates/{name}/render
+GET /tools
+POST /tools
+DELETE /tools/{tool_id}
+PUT /tools/{tool_id}
+POST /tools/{tool_id}/disable
+POST /tools/{tool_id}/enable
+POST /tools/{tool_id}/test
+"""
+
 
 def _served(prefix: str) -> list[str]:
     import main
@@ -150,3 +210,8 @@ def test_telemetry_routes_keep_their_paths():
 def test_code_quality_routes_keep_their_paths():
     """Assessment and business rules share the prefix; each path is served once."""
     assert _served("/code-quality/") == sorted(CODE_QUALITY_ROUTES.strip().splitlines())
+
+
+def test_routes_of_main_and_chat_keep_their_paths():
+    served = _served("/")
+    assert [route for route in MAIN_ROUTES.strip().splitlines() if served.count(route) != 1] == []

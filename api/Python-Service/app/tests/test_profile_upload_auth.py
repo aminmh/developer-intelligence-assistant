@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from telemetry import runtime_http as telemetry_http
+from telemetry.http import project_list_router
 from telemetry.runtime_http import runtime_router
 from telemetry.profile_tokens import profile_token
 
@@ -28,6 +29,7 @@ def _client(monkeypatch, stored):
     monkeypatch.setattr("telemetry.events.publish_runtime_update", lambda: None)
     app = FastAPI()
     app.include_router(runtime_router)
+    app.include_router(project_list_router)
     return TestClient(app)
 
 

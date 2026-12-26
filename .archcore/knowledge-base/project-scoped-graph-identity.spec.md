@@ -24,7 +24,7 @@ Background: before this contract, an older flow named collections after the arch
 - Inspection indexing: `POST /inspect/index` (@api/Python-Service/app/inspection/http.py), auto-grounding (@api/Python-Service/app/inspection/auto.py).
 - Graph reads: @api/Python-Service/app/index/llamaindex_layer.py `_NEIGHBOURS_CYPHER`, `_HAS_KNOWLEDGE_CYPHER`, `graph_collection_of`; @api/Python-Service/app/inspection/queries.py.
 - Ownership and removal: @api/Python-Service/app/data_admin/ownership.py, @api/Python-Service/app/index/revision_removal.py.
-- Profile cache and domain concepts: @api/Python-Service/app/projects/knowledge_cache.py; `index_domain_for_workspace` (@api/Python-Service/app/analysis/analysis_service.py); `_domain_project_id`, `_resolve_project_profile`, `get_domain_behavior_usages` (@api/Python-Service/app/main.py).
+- Profile cache: @api/Python-Service/app/projects/knowledge_cache.py; `_resolve_project_profile` (@api/Python-Service/app/rag/http.py).
 
 ## Normative Behavior
 
