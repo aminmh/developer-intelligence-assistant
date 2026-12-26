@@ -38,7 +38,12 @@ def person_of(store: PlanningStore, project_id: str, subject: str, verified_emai
     linked = [row for row in people if row["subject"] == subject]
     if not linked and verified_email:
         linked = [row for row in people if not row["subject"] and row["email"] and row["email"] == verified_email.strip().lower()]
-    return linked[0] if len(linked) == 1 else None
+    if len(linked) != 1:
+        return None
+    if not linked[0]["subject"]:  # kept, so that the editor plugins know the person without an address
+        with store.connect() as db:
+            db.execute("UPDATE planning_people SET subject=?, claim_subject=NULL, claim_label=NULL WHERE person_id=? AND subject IS NULL", (subject, linked[0]["person_id"]))
+    return linked[0]
 
 
 def claim(store: PlanningStore, project_id: str, person_id: str, *, subject: str, label: str) -> None:

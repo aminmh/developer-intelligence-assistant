@@ -88,6 +88,19 @@ export function registerGitLabWebhook(app: Express, deps: GitWebhookDependencies
           : { detail: 'The release baseline could not be recorded.' });
       } catch { return res.status(503).json({ detail: 'The release baseline could not be recorded.' }); }
     }
+    if (req.header('x-gitlab-event') === 'Merge Request Hook') {
+      // A merge can lead to a next task (planning spec clauses 23 and 27). Only the repository and the number go on; the
+      // API reads the merge request from GitLab, and its 10-minute check repairs what fails here.
+      const { action, iid } = payload.object_attributes ?? {};
+      if (action !== 'merge' || !Number.isSafeInteger(iid) || iid < 1 || !target?.repository || !await moduleRunning(app, 'planning')) {
+        return res.status(202).json({ accepted: true, ignored: true });
+      }
+      const forwarded = await fetch(`${deps.apiUrl}/planning/merges/events`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': deps.internalSecret },
+        body: JSON.stringify({ repository: target.repository, iid }), signal: AbortSignal.timeout(10_000),
+      }).catch(() => null);
+      return forwarded?.ok ? res.status(202).json({ accepted: true }) : res.status(503).json({ detail: 'The merge could not be passed on.' });
+    }
     if (req.header('x-gitlab-event') !== 'Push Hook') return res.status(202).json({ accepted: true, ignored: true });
     const ref = payload.ref;
     const deleted = /^0+$/.test(String(payload.after || ''));

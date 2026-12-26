@@ -15,7 +15,7 @@ Developer Assistant's Git source tab, illustrating @.archcore/code-quality/git-s
 | Actor | Who they are | What they want |
 |---|---|---|
 | Operator | A project operator setting up a repository | Pushes and deployments reach the app without editing server files |
-| GitLab | The provider hosting the repository | Deliver push and deployment events to a verified address |
+| GitLab | The provider hosting the repository | Deliver push, merge request and deployment events to a verified address |
 
 ## Flows
 
@@ -68,7 +68,7 @@ Illustrates: 11, 12, 14
 
 Given the token had the `api` scope and Maintainer access.
 When the operator registered the webhook.
-Then GitLab held one hook for `https://dia.example.com/api/git/gitlab/webhook` with push and deployment events.
+Then GitLab held one hook for `https://dia.example.com/api/git/gitlab/webhook` with push, merge request and deployment events.
 And the test delivery arrived and `delivery` passed.
 
 ### Starting the handshake without the helper

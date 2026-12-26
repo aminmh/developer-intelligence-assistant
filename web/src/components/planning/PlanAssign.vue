@@ -1,13 +1,14 @@
 <script setup lang="ts">
 /** Operators: who belongs to the team, who could take each open Jira issue, and a review step before Jira changes. */
-import { AlertTriangle, CheckCircle2, Info, Send, Users, XCircle } from 'lucide-vue-next';
+import { AlertTriangle, CheckCircle2, GitMerge, Info, Send, Users, XCircle } from 'lucide-vue-next';
 import { computed, onMounted, reactive, ref } from 'vue';
 import ConfirmModal from '../ConfirmModal.vue';
-import { confirmed, messageOf, plural, when, type Assignments, type Call, type Overview, type Person } from './planningView';
+import { confirmed, messageOf, plural, when, type Assignments, type Call, type NextTasks, type Overview, type Person } from './planningView';
 
 const props = defineProps<{ overview: Overview; call: Call }>();
 const team = ref<Person[] | null>(null);
 const found = ref<Assignments | null>(null);
+const next = ref<NextTasks | null>(null);
 const picks = reactive<Record<string, string>>({});
 const results = ref<Record<string, { state: string; note: string }>>({});
 const reviewing = ref(false);
@@ -29,7 +30,7 @@ async function suggest() {
   for (const key of Object.keys(picks)) delete picks[key];
   for (const row of found.value.rows) picks[row.issue_key] = row.person_id ?? '';
 }
-const load = () => run(async () => { team.value = (await props.call<{ team: Person[] }>('/team')).team; await suggest(); });
+const load = () => run(async () => { team.value = (await props.call<{ team: Person[] }>('/team')).team; await suggest(); next.value = await props.call<NextTasks>('/next-tasks'); });
 const change = (id: string, wanted: Partial<Person> & { link?: string }) => run(async () => { team.value = (await props.call<{ team: Person[] }>(`/team/${id}`, 'PATCH', wanted)).team; await suggest(); });
 const write = () => run(async () => {
   reviewing.value = false;
@@ -37,6 +38,9 @@ const write = () => run(async () => {
   results.value = Object.fromEntries(answer.results.map((row) => [row.issue_key, row]));
   await suggest();
 });
+const other = (id: string, key: string) => run(async () => { next.value = await props.call<NextTasks>(`/next-tasks/${id}`, 'PUT', { issue_key: key }); });
+const withdraw = (id: string) => run(async () => { await props.call(`/next-tasks/${id}`, 'DELETE'); next.value = await props.call<NextTasks>('/next-tasks'); });
+const author = (id: string, person: string) => run(async () => { if (person) next.value = await props.call<NextTasks>(`/merges/${id}/author`, 'PUT', { person_id: person === 'nobody' ? null : person }); });
 onMounted(load);
 </script>
 
@@ -61,6 +65,17 @@ onMounted(load);
             <optgroup v-if="row.options.length" label="Best matches"><option v-for="one in row.options" :key="one.person_id" :value="one.person_id">{{ one.display }}{{ one.fits ? '' : ' (no room)' }}</option></optgroup>
             <optgroup v-if="found!.people.length > row.options.length" label="Others"><option v-for="one in found!.people.filter((person) => !row.options.some((option) => option.person_id === person.person_id))" :key="one.person_id" :value="one.person_id">{{ one.display }}</option></optgroup></select></li></ul>
         <p v-if="found && found.total > found.rows.length" class="rt-hint">The first {{ found.rows.length }} of {{ found.total }} are shown.</p></section>
+
+      <section v-if="next && (next.open.length || next.unmatched.length)" class="rt-card" aria-labelledby="pl-merges"><h2 id="pl-merges" class="rt-sec-title"><GitMerge aria-hidden="true" />Suggested after a merge</h2>
+        <p class="rt-hint">Each person sees their own suggestion under My work and decides there.</p>
+        <ul class="pl-plain"><li v-for="row in next.open" :key="row.next_id" class="pl-line"><span class="pl-grow">{{ row.person }}: <a class="rt-link" :href="row.options[0].url" target="_blank" rel="noopener noreferrer">{{ row.options[0].issue_key }}</a> {{ row.options[0].title }}
+            <span class="rt-hint rt-block">{{ row.merge ? `after !${row.merge.iid} “${row.merge.title}”` : '' }}{{ row.held ? `, kept free until ${when(row.held_until)}` : ', no longer kept free' }}</span></span>
+          <select class="cq-input pl-pick" :value="row.options[0].issue_key" :disabled="busy" :aria-label="`Task for ${row.person}`" @change="other(row.next_id, ($event.target as HTMLSelectElement).value)"><option :value="row.options[0].issue_key">{{ row.options[0].issue_key }}</option>
+            <option v-for="one in found?.rows.filter((task) => task.issue_key !== row.options[0].issue_key) ?? []" :key="one.issue_key" :value="one.issue_key">{{ one.issue_key }} {{ one.title }}</option></select>
+          <button type="button" class="rt-btn rt-btn-sm" :disabled="busy" @click="withdraw(row.next_id)">Withdraw</button></li></ul>
+        <template v-if="next.unmatched.length"><h3 class="pl-sub">Merges by someone DIA doesn't know</h3>
+          <ul class="pl-plain"><li v-for="row in next.unmatched" :key="row.merge_id" class="pl-line"><span class="pl-grow">{{ row.author }} (@{{ row.author_username }})<span class="rt-hint rt-block">!{{ row.iid }} {{ row.title }}</span></span>
+            <select class="cq-input pl-pick" :disabled="busy" :aria-label="`Who is ${row.author}?`" @change="author(row.merge_id, ($event.target as HTMLSelectElement).value)"><option value="">Who is this?</option><option v-for="one in next.people" :key="one.person_id" :value="one.person_id">{{ one.display }}</option><option value="nobody">Nobody on this team</option></select></li></ul></template></section>
 
       <section class="rt-card" aria-labelledby="pl-team"><h2 id="pl-team" class="rt-sec-title"><Users aria-hidden="true" />Team</h2>
         <p class="rt-hint">Everyone Jira assigns work to in the linked issues. Choose who belongs to this team. Leave the area empty to let DIA read it from the components of past issues.</p>

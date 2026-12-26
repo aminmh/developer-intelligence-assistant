@@ -13,6 +13,7 @@
 - Accept, reject or move tasks; DIA records who decided, and why.
 - Connect Jira Data Center to rank its issues together with the roadmap. Paste a link to a board, filter, search, epic or release; DIA only reads, except when an operator confirms an assignment.
 - See who could take each open Jira issue, and why, then assign them in Jira after a review step. Velocity is off until a project admin switches it on, and each person can see their own.
+- After a GitLab merge request is merged, its author gets a suggestion for their next task, on the page and in the VS Code and JetBrains plugins. They take it with one click, or skip it.
 - A project admin can switch on reasons written by the external model. This is off by default and never changes the order.
 - Planning appears after the upgrade in installs that don't set `DIA_MODULES`, and in the `developer` and `team` bundles.
 

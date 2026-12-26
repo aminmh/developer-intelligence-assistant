@@ -31,7 +31,7 @@ export interface Recommendation {
   rejected_rows: { id: string; title: string; reason: string; actor: string; at: string }[];
 }
 export interface Overview {
-  role: Role; jira: Jira | null; velocity_enabled: boolean; model: { consent: boolean; configured: boolean }; roadmaps: Roadmap[]; goals: Goal[]; requests: Wish[]; capacity: Capacity[];
+  role: Role; jira: Jira | null; repositories: Repository[]; velocity_enabled: boolean; model: { consent: boolean; configured: boolean }; roadmaps: Roadmap[]; goals: Goal[]; requests: Wish[]; capacity: Capacity[];
   recommendation: Recommendation | null; running: boolean; failed: string | null;
 }
 export interface Person { person_id: string; display: string; status: 'suggested' | 'member' | 'left_out'; area: string; availability: number; claim_label: string | null; linked: boolean; has_email: boolean }
@@ -41,8 +41,18 @@ export interface Assignments {
   rows: AssignRow[]; total: number; people: { person_id: string; display: string }[]; velocity: boolean; commits_known: boolean; missing: string | null;
   log: { assignment_id: string; issue_key: string; display: string; state: string; note: string; via: string; actor: string; at: string }[];
 }
+export interface Repository { repository_id: string; repository: string; source_project_id: string | null; last_checked_at: string | null; last_error: string | null }
+export interface NextOption { issue_key: string; title: string; url: string; size: string | null; due_on: string | null; reasons: string[] }
+export interface NextTask {
+  next_id: string; options: NextOption[]; held_until: string; held: boolean; created_at: string; person?: string;
+  merge: { iid: number; title: string; url: string; merged_at: string } | null;
+}
+export interface NextTasks {
+  open: NextTask[]; people: { person_id: string; display: string }[];
+  unmatched: { merge_id: string; iid: number; title: string; url: string; author: string; author_username: string; merged_at: string }[];
+}
 export interface Velocity { unit: 'points' | 'issues'; period: 'sprint' | 'two weeks'; periods: number; enough: boolean; low?: number; high?: number; finished?: number; cycle_days?: number | null }
-export interface Mine { person: { person_id: string; display: string } | null; enabled: boolean; velocity: Velocity | null; claimed: string | null; people: { person_id: string; display: string }[] }
+export interface Mine { person: { person_id: string; display: string } | null; enabled: boolean; velocity: Velocity | null; next: NextTask | null; claimed: string | null; people: { person_id: string; display: string }[] }
 export interface Changes { added: string[]; removed: string[]; changed: { title: string; fields: Record<string, [string | null, string | null]> }[] }
 export interface Preview {
   filename: string; items: Item[]; warnings: string[]; sheets: string[]; sheet: string; columns: { index: number; name: string; field: string | null; sample: string }[];

@@ -9,6 +9,9 @@ export const shown = {
   badge: undefined as { value: number; tooltip: string } | undefined,
   context: new Map<string, unknown>(),
   messages: [] as string[],
+  /** The button that the next message answers with, and the links opened from buttons. */
+  answer: undefined as string | undefined,
+  opened: [] as string[],
   commands: new Map<string, (...args: any[]) => unknown>(),
   tree: undefined as any,
   /** Problems-panel entries by file. */
@@ -37,7 +40,7 @@ class Diagnostic { constructor(readonly range: unknown, readonly message: string
 class TreeItem { constructor(readonly label: string, readonly collapsibleState = 0) {} }
 
 const disposable = () => ({ dispose() { /* nothing to release */ } });
-const message = async (text: string) => { shown.messages.push(text); return undefined; };
+const message = async (text: string, ...actions: string[]) => { shown.messages.push(text); return actions.find((action) => action === shown.answer); };
 
 const stub = {
   Uri, EventEmitter, TreeItem, ThemeIcon: Plain, ThemeColor: Plain, MarkdownString: Plain, Range: Plain, Position: Plain,
@@ -51,6 +54,7 @@ const stub = {
     registerCodeActionsProvider: disposable, registerCodeLensProvider: disposable,
   },
   extensions: { getExtension: () => undefined },
+  env: { openExternal: async (uri: Uri) => { shown.opened.push(uri.toString()); return true; } },
   commands: {
     registerCommand: (name: string, action: (...args: any[]) => unknown) => { shown.commands.set(name, action); return disposable(); },
     executeCommand: async (name: string, key: string, value: unknown) => { if (name === 'setContext') shown.context.set(key, value); },

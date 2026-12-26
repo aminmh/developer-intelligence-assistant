@@ -25,7 +25,7 @@ async function withServers(user: string | null, run: (base: string, received: an
   app.use(express.json());
   app.use((_req, res, next) => { if (user) res.locals.authUser = { sub: user, ...who }; next(); });
   registerPlanningRoutes(app, { apiUrl: `http://127.0.0.1:${(python.address() as AddressInfo).port}`, internalSecret: 'secret',
-    getUser: (res) => res.locals.authUser, projectRole: (who, project) => (project === 'shop' ? ROLES[who?.sub ?? ''] ?? null : null) });
+    getUser: (res) => res.locals.authUser, projectRole: (who, project) => (project === 'shop' ? ROLES[who?.sub ?? ''] ?? null : project === 'mine' && who?.sub === 'ada' ? 'admin' : project === 'half' ? 'operator' : null) });
   const web = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => web.once('listening', resolve));
   try { await run(`http://127.0.0.1:${(web.address() as AddressInfo).port}/api/planning/projects`, received); } finally { web.close(); python.close(); }
@@ -35,9 +35,9 @@ const OPERATOR: [string, string][] = [['PATCH', `/requests/${ID}`], ['DELETE', `
   ['DELETE', `/roadmaps/${ID}`], ['PATCH', `/items/${ID}`], ['POST', '/goals'], ['PUT', `/goals/${ID}`], ['DELETE', `/goals/${ID}`], ['POST', '/capacity'],
   ['DELETE', `/capacity/${ID}`], ['POST', '/recommendations'], ['POST', `/recommendations/${ID}/decisions`], ['PUT', `/suggestions/${ID}`],
   ['POST', '/jira/links'], ['DELETE', `/jira/links/${ID}`], ['POST', '/jira/sync'], ['GET', '/team'], ['PATCH', `/team/${ID}`], ['GET', '/assignments'],
-  ['POST', '/assignments']];
-const MEMBER: [string, string][] = [['GET', ''], ['GET', '/decisions'], ['POST', '/requests'], ['GET', '/me'], ['POST', '/me/claim']];
-const ADMIN: [string, string][] = [['PUT', '/settings'], ['PUT', '/jira'], ['DELETE', '/jira'], ['POST', '/jira/check']];
+  ['POST', '/assignments'], ['GET', '/next-tasks'], ['PUT', `/next-tasks/${ID}`], ['DELETE', `/next-tasks/${ID}`], ['PUT', `/merges/${ID}/author`]];
+const MEMBER: [string, string][] = [['GET', ''], ['GET', '/decisions'], ['POST', '/requests'], ['GET', '/me'], ['POST', '/me/claim'], ['POST', `/me/tasks/${ID}/accept`], ['POST', `/me/tasks/${ID}/skip`]];
+const ADMIN: [string, string][] = [['PUT', '/settings'], ['PUT', '/jira'], ['DELETE', '/jira'], ['POST', '/jira/check'], ['POST', '/repositories'], ['DELETE', `/repositories/${ID}`]];
 
 async function statuses(base: string, project: string, routes: [string, string][]) {
   return Promise.all(routes.map(async ([method, address]) => (await fetch(`${base}/${project}${address}`, { method,
@@ -87,6 +87,15 @@ test('a file is passed on as it is, with its name and options', async () => {
   });
 });
 
+test("another project's repository is linked only by someone who administers both", async () => {
+  await withServers('ada', async (base, received) => {
+    const link = (body: object) => fetch(`${base}/shop/repositories`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((answer) => answer.status);
+    assert.deepEqual([await link({ source_project_id: 'mine' }), await link({ url: 'https://gitlab.example.com/a/b', token: 't' })], [200, 200]);
+    assert.deepEqual([await link({ source_project_id: 'half' }), await link({ source_project_id: 'other' }), await link({ source_project_id: ['mine'] })], [403, 403, 403]);
+    assert.equal(received.length, 2);
+  });
+});
+
 test('answers keep their status, say what is wrong with a field, and never forward an odd id', async () => {
   await withServers('olga', async (base, received) => {
     const bad = await fetch(`${base}/shop/requests`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
@@ -116,6 +125,8 @@ test('an address reaches the API only when the provider verified it, and only fo
 test('a viewer writes a request and what concerns only themselves', () => {
   assert.equal(isMemberRequest('POST', '/planning/projects/shop/requests'), true);
   assert.equal(isMemberRequest('POST', '/planning/projects/shop/me/claim'), true);
+  assert.equal(isMemberRequest('POST', `/planning/projects/shop/me/tasks/${ID}/accept`), true);
+  assert.equal(isMemberRequest('POST', '/planning/projects/shop/me/tasks/x/../../goals'), false);
   for (const [method, address] of [['PATCH', '/planning/projects/shop/requests'], ['POST', `/planning/projects/shop/requests/${ID}`], ['POST', '/planning/projects/shop/goals'],
     ['POST', '/x/planning/projects/shop/requests'], ['POST', '/planning/projects/a/b/requests']]) assert.equal(isMemberRequest(method, address), false, `${method} ${address}`);
 });

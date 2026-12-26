@@ -253,6 +253,11 @@
           "default": true,
           "description": "Show a notification when a back-end developer warns you about an uncommitted contract change (a draft)."
         },
+        "developerAssistant.nextTasks.notify": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a notification when Developer Assistant suggests your next task after your merge request was merged. You take or skip it in the web app."
+        },
         "developerAssistant.branches.notify": {
           "type": "boolean",
           "default": false,

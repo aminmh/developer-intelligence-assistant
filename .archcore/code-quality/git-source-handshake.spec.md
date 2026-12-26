@@ -42,7 +42,7 @@ Not covered: what a verified push or deployment event triggers (@.archcore/relea
 9. WHEN an operator starts the handshake, the web server MUST check repository access with the saved Git source token.
 10. WHEN the handshake checks the token, the web server MUST report whether it can post commit statuses, or `unknown` when the provider cannot tell.
 11. WHEN an operator requests registration and the token may manage webhooks, the web server MUST create or update the source's webhook.
-12. WHEN the web server registers a webhook, the web server MUST set the source's secret, the webhook address and the push and deployment events.
+12. WHEN the web server registers a webhook, the web server MUST set the source's secret, the webhook address and the push and deployment events, and on GitLab the merge request events.
 13. IF the token may not manage webhooks, THEN the web server MUST return the address, events and secret instructions for a manual setup.
 14. WHEN a webhook exists, the web server MUST request a provider test delivery and report whether it arrived.
 15. WHEN the Git source tab opens, the web view MUST show each handshake step with its state, reason and fix.

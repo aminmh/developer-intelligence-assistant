@@ -28,6 +28,7 @@ class AlertConfigurable : BoundConfigurable("Developer Assistant") {
                     .bindItem({ settings.state.notifyOn }, { settings.state.notifyOn = it ?: Severity.RISKY })
             }
             row { checkBox("Uncommitted drafts that a back-end developer shares").bindSelected(settings.state::notifyDrafts) }
+            row { checkBox("My suggested next task after a merge").bindSelected(settings.state::notifyNextTasks) }
             row { checkBox("Changes on branches that are not merged yet").bindSelected(settings.state::notifyBranches) }
         }
         group("Contracts That You Serve") {

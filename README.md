@@ -370,11 +370,10 @@ Open **Planning** in the sidebar, under Analyze, for one ranked list of what the
 - **Written reasons are optional.** A project admin can let the external model write a summary, reasons and risks, and propose goal links and duplicates. It is off by default, can't change the order, and a proposal counts only once an operator confirms it. DIA removes secrets, e-mail addresses and the names in the owner and capacity fields first; other names in free text can still be sent.
 - **Assign.** Operators choose who belongs to the team from the people Jira names. For each open, unassigned issue DIA suggests someone who has room and knows the area, with its reasons. An operator reviews and confirms; only then DIA sets the assignee in Jira, and it skips an issue that someone took in the meantime. Jira shows the change under the shared account; DIA records who confirmed it.
 - **Velocity is optional.** A project admin can switch it on. DIA then works out how much each person usually finishes, as a range from the last 6 sprints or 12 weeks: in story points when 80% of finished issues have them, otherwise in issues. Operators see it while assigning, everyone sees their own under **My work**, and it is never stored or sent to a model. Check first whether your team has to be told or has to agree.
+- **Next task after a merge.** A project admin links the team's GitLab repositories, for example the front end and the back end. When a merge request is merged, DIA suggests its author one task and up to two alternatives: ready, unassigned, not blocked, in the area they work in, and highest on the list. The first is kept free for them for 24 hours. They take or skip it under **My work**; taking it assigns it in Jira. The VS Code and JetBrains plugins show it too, with a link. DIA checks for merges every 10 minutes. To hear of them at once, a webhook that was set up before this version needs **Merge request events** switched on in GitLab. GitHub repositories aren't supported yet.
 - **Decisions.** Operators accept, reject or move tasks. DIA records who did it, why, and on which version of the list. A rejected task stays off new lists until it is reopened.
 
-DIA refuses a Jira on a private address, so that a public server can't be used to reach your internal network. For an install inside the company network, set `PLANNING_ALLOW_PRIVATE_HOSTS=1` in `api/.env`.
-
-Next-task suggestions are not part of this version.
+DIA refuses a Jira or GitLab on a private address, so that a public server can't be used to reach your internal network. For an install inside the company network, set `PLANNING_ALLOW_PRIVATE_HOSTS=1` in `api/.env`.
 
 ### Check-ins, improvement plan and roadmap
 

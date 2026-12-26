@@ -18,7 +18,7 @@ export interface PlanningDependencies {
 }
 
 /** What a viewer may write: a request, and what concerns only themselves. The sign-in guard lets it pass; the route here still checks the membership. */
-export const isMemberRequest = (method: string, path: string) => method === 'POST' && /^\/planning\/projects\/[^/]+\/(requests|me\/claim)\/?$/i.test(path);
+export const isMemberRequest = (method: string, path: string) => method === 'POST' && /^\/planning\/projects\/[^/]+\/(requests|me\/claim|me\/tasks\/[a-z]{3}_[0-9a-f]{32}\/(accept|skip))\/?$/i.test(path);
 
 const RANK: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 };
 const REFUSED: Record<Role, string> = { viewer: 'Project access denied.', operator: 'Operator access to this project is required.', admin: 'Project admin access is required.' };
@@ -85,6 +85,23 @@ export function registerPlanningRoutes(server: Express, deps: PlanningDependenci
   route('post', '/assignments', 'operator');
   route('get', '/me', 'viewer');
   route('post', '/me/claim', 'viewer');
+  // The API answers only for the task that was suggested to the caller.
+  route('post', '/me/tasks/:id/accept', 'viewer');
+  route('post', '/me/tasks/:id/skip', 'viewer');
+  route('get', '/next-tasks', 'operator');
+  route('put', '/next-tasks/:id', 'operator');
+  route('delete', '/next-tasks/:id', 'operator');
+  route('put', '/merges/:id/author', 'operator');
+  route('delete', '/repositories/:id', 'admin');
+  app.post('/api/planning/projects/:projectId/repositories', (req, res) => {
+    const caller = allowed(req, res, 'admin'); if (!caller) return;
+    // Another project's repository is read with that project's token, so its admin has to be the one who lends it.
+    const source = req.body?.source_project_id;
+    if (source != null && (typeof source !== 'string' || deps.projectRole(deps.getUser(res), source) !== 'admin')) {
+      return res.status(403).json({ detail: 'You must also be an admin of the project whose repository you link.' });
+    }
+    return forward(req, res, caller.sub, '/repositories', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body ?? {}) });
+  });
   // The Jira token goes one way: into the API, which keeps it encrypted. No answer holds it.
   route('put', '/jira', 'admin');
   route('delete', '/jira', 'admin');

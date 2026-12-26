@@ -151,6 +151,9 @@ def test_an_account_is_linked_by_an_operator_or_a_verified_address(store):
     who = ids(store)
     assert team.person_of(store, "shop", "sub-1", None) is None
     assert team.person_of(store, "shop", "sub-1", "Ann@Example.com")["jira_name"] == "ann"
+    assert team.person_of(store, "shop", "sub-1", None)["jira_name"] == "ann", "the link is kept for the editor plugins"
+    assert team.person_of(store, "shop", "sub-2", "ann@example.com") is None, "a second account doesn't get the person"
+    team.change(store, "shop", who["ann"], {"link": "remove"}, actor="olga")
     team.claim(store, "shop", who["ann"], subject="eve", label="Eve")
     assert team.person_of(store, "shop", "eve", None) is None, "a claim alone opens nothing"
     team.change(store, "shop", who["ann"], {"link": "confirm"}, actor="olga")

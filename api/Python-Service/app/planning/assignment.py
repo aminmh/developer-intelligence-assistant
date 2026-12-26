@@ -165,8 +165,9 @@ def _assign_one(client: JiraClient, key: str, person: dict[str, Any]) -> tuple[s
     if fields.get("security"):
         return "skipped", "This issue can't be changed from DIA."
     if holder := fields.get("assignee"):
-        return "skipped", "It is assigned to this person already." if holder.get("name") == person["jira_name"] else \
-            f"Someone assigned it to {holder.get('displayName') or holder.get('name')} in the meantime."
+        if holder.get("name") == person["jira_name"]:
+            return "assigned", f"It was assigned to {person['display']} already."
+        return "skipped", f"Someone assigned it to {holder.get('displayName') or holder.get('name')} in the meantime."
     if ((fields.get("status") or {}).get("statusCategory") or {}).get("key") == "done":
         return "skipped", "It was finished in the meantime."
     client.assign(key, person["jira_name"])

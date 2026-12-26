@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import Field
 
-from planning import assignment, team
+from planning import assignment, next_task, team
 from planning.http import Actor, Project, _Body, _guard, _store
 from planning.jira.http import _client, _remote
 from planning.values import JIRA_KEY
@@ -90,10 +90,10 @@ def me(project: Project, actor: Actor, x_user_verified_email: VerifiedEmail = No
     enabled = store.velocity_enabled(project)
     if person is None:
         people = team.members(store, project)
-        return {"person": None, "enabled": enabled, "velocity": None, "claimed": next((row["person_id"] for row in people if row["claim_subject"] == actor), None),
+        return {"person": None, "enabled": enabled, "velocity": None, "next": None, "claimed": next((row["person_id"] for row in people if row["claim_subject"] == actor), None),
                 "people": [{"person_id": row["person_id"], "display": row["display"]} for row in people if not row["subject"]]}
     found = assignment.Situation(store, project, commits=lambda _project: None).velocities.of(person["jira_name"]) if enabled else None
-    return {"person": {"person_id": person["person_id"], "display": person["display"]}, "enabled": enabled, "velocity": found, "claimed": None, "people": []}
+    return {"person": {"person_id": person["person_id"], "display": person["display"]}, "enabled": enabled, "velocity": found, "next": next_task.open_for(store, project, person), "claimed": None, "people": []}
 
 
 @router.post("/me/claim", status_code=204, response_model=None)

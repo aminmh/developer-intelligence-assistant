@@ -9,12 +9,13 @@ import { Delivery, type ProjectState } from '../src/delivery';
 import { marksOf } from '../src/marks';
 import { callSitesNote, clientIsBehind, commandsFor, describe, draftSummary, EventList, originLine, projectOf, shownSeverity, staleMockWarnings,
   statusLines, staysInside, title, withoutCredentials, type ChangeEvent } from '../src/model';
+import { nextTaskLink, nextTaskNews, nextTaskText, type NextTask } from '../src/nextTasks';
 import { SseParser } from '../src/sse';
 import { event as deliveredEvent, FakeApi, FAST, Recorder, until } from './fakeApi';
 
 const FOLDER = join(__dirname, '../../../shared/cases');
 type Case = { name: string; [field: string]: any };
-type File = { event?: ChangeEvent; cases: Case[] };
+type File = { event?: ChangeEvent; task?: NextTask; cases: Case[] };
 /** JSON has no `undefined`: leave such fields out before comparing. */
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value ?? null));
 
@@ -76,6 +77,20 @@ function marksCase(row: Case, file: File): void {
   assert.deepEqual(marksOf(details), row.expect);
 }
 
+function nextTasksCase(row: Case, file: File): void {
+  const task: NextTask = { ...file.task!, ...row.task };
+  const calls: Record<string, () => unknown> = {
+    text: () => nextTaskText(task),
+    link: () => nextTaskLink(row.server, task),
+    news: () => {
+      const { tell, known } = nextTaskNews(row.listed.map((next_id: string) => ({ ...task, next_id })) as NextTask[], row.known);
+      return { tell: tell.map((one) => one.next_id), known };
+    },
+  };
+  assert.ok(calls[row.call], `unknown call ${row.call}`);
+  assert.deepEqual(calls[row.call](), row.expect);
+}
+
 async function deliveryCase(row: Case): Promise<void> {
   const api = new FakeApi();
   api.streamWorks = row.stream;
@@ -127,7 +142,7 @@ async function deliveryCase(row: Case): Promise<void> {
 
 const RUNNERS: Record<string, (row: Case, file: File) => void | Promise<void>> = {
   'anchor.json': anchorCase, 'sse.json': sseCase, 'events.json': eventsCase, 'texts.json': textsCase, 'marks.json': marksCase,
-  'delivery.json': deliveryCase,
+  'delivery.json': deliveryCase, 'next_tasks.json': nextTasksCase,
 };
 
 test('every shared case file is known and passes', async (suite) => {

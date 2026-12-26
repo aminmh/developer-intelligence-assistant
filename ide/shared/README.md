@@ -11,6 +11,7 @@ To change behavior, change or add a case first. Then make both clients pass it.
 | `events.json` | Which copy of an event is kept, and what counts as open |
 | `texts.json` | Titles, notifications, status text and the notes shown with a change |
 | `marks.json` | Which lines are marked, how severe, and with what text |
+| `next_tasks.json` | Which suggested next tasks are told, with what text and link |
 | `delivery.json` | The live stream, long-polling, lost access and reconnecting, step by step |
 
 Run them with `npm test` in `ide/vscode` and `./gradlew test` in `ide/jetbrains`.

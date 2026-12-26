@@ -116,7 +116,7 @@ export async function checkAccess(target: ProviderTarget, token: string, fetchFn
 }
 
 export const WEBHOOK_EVENTS: Record<Provider, string[]> = {
-  gitlab: ['Push events', 'Deployment events'], github: ['push', 'deployment_status'] };
+  gitlab: ['Push events', 'Merge request events', 'Deployment events'], github: ['push', 'deployment_status'] };
 
 const hooksUrl = (target: ProviderTarget) => `${repositoryUrl(target)}/hooks`;
 
@@ -130,13 +130,13 @@ export async function findHook(target: ProviderTarget, token: string, webhookUrl
 
 /**
  * Clauses 11-12 and F3: create the source's webhook, or update the one already pointing at `webhookUrl`, with the
- * secret, the address and the push and deployment events. A refusal comes back with the provider's reason.
+ * secret, the address and the events in `WEBHOOK_EVENTS`. A refusal comes back with the provider's reason.
  */
 export async function registerHook(target: ProviderTarget, token: string, webhookUrl: string, secret: string, fetchFn: Fetch):
   Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
   const existing = await findHook(target, token, webhookUrl, fetchFn);
   const body = target.provider === 'gitlab'
-    ? { url: webhookUrl, token: secret, push_events: true, deployment_events: true, enable_ssl_verification: webhookUrl.startsWith('https://') }
+    ? { url: webhookUrl, token: secret, push_events: true, merge_requests_events: true, deployment_events: true, enable_ssl_verification: webhookUrl.startsWith('https://') }
     : { ...(existing ? {} : { name: 'web' }), active: true, events: WEBHOOK_EVENTS.github,
       config: { url: webhookUrl, content_type: 'json', secret, insecure_ssl: '0' } };
   const url = existing ? `${hooksUrl(target)}/${encodeURIComponent(existing.id)}` : hooksUrl(target);

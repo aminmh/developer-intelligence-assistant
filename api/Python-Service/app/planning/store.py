@@ -82,18 +82,34 @@ _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS planning_people (
         person_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, jira_name TEXT NOT NULL, jira_key TEXT, display TEXT NOT NULL,
         email TEXT, status TEXT NOT NULL DEFAULT 'suggested', area TEXT NOT NULL DEFAULT '', availability INTEGER NOT NULL DEFAULT 100,
-        subject TEXT, claim_subject TEXT, claim_label TEXT, updated_by TEXT, updated_at TEXT NOT NULL, UNIQUE (project_id, jira_name))""",
+        subject TEXT, claim_subject TEXT, claim_label TEXT, git_username TEXT, updated_by TEXT, updated_at TEXT NOT NULL, UNIQUE (project_id, jira_name))""",
     # Jira shows every change under the shared account, so this is where DIA records who confirmed one.
     """CREATE TABLE IF NOT EXISTS planning_assignments (
         assignment_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, issue_key TEXT NOT NULL, jira_name TEXT NOT NULL, display TEXT NOT NULL,
         state TEXT NOT NULL, note TEXT NOT NULL, via TEXT NOT NULL, actor TEXT NOT NULL, at TEXT NOT NULL)""",
     "CREATE INDEX IF NOT EXISTS planning_assignments_project ON planning_assignments(project_id, at)",
+    # GitLab repositories whose merges lead to a next task (planning/gitlab.py). The token is read from the Git source of
+    # ``source_project_id``, or is the encrypted one here.
+    """CREATE TABLE IF NOT EXISTS planning_repositories (
+        repository_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, repository TEXT NOT NULL, url TEXT NOT NULL,
+        source_project_id TEXT, token_enc TEXT, since TEXT NOT NULL, last_checked_at TEXT, last_try_at TEXT, last_error TEXT,
+        created_by TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (project_id, repository))""",
+    """CREATE TABLE IF NOT EXISTS planning_merges (
+        merge_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, repository_id TEXT NOT NULL, iid INTEGER NOT NULL, title TEXT NOT NULL,
+        url TEXT NOT NULL, author TEXT NOT NULL, author_username TEXT NOT NULL, merged_at TEXT NOT NULL, issue_keys_json TEXT NOT NULL,
+        person_id TEXT, state TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (project_id, repository_id, iid))""",
+    # ``held`` is the one open suggestion of a person; it keeps the task from others until ``held_until``.
+    """CREATE TABLE IF NOT EXISTS planning_next_tasks (
+        next_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, person_id TEXT NOT NULL, merge_id TEXT, issue_key TEXT NOT NULL,
+        options_json TEXT NOT NULL, state TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', held_until TEXT NOT NULL,
+        created_at TEXT NOT NULL, decided_by TEXT, decided_at TEXT)""",
+    "CREATE UNIQUE INDEX IF NOT EXISTS planning_next_tasks_open ON planning_next_tasks(project_id, person_id) WHERE state='held'",
 )
 _ADDED_COLUMNS = (("planning_settings", "velocity_enabled", "INTEGER NOT NULL DEFAULT 0"),)
 TABLES = ("planning_settings", "planning_roadmaps", "planning_items", "planning_goals", "planning_requests",
           "planning_capacity", "planning_recommendations", "planning_suggestions", "planning_decisions",
           "planning_jira", "planning_jira_links", "planning_jira_issues", "planning_jira_sprints",
-          "planning_people", "planning_assignments")
+          "planning_people", "planning_assignments", "planning_repositories", "planning_merges", "planning_next_tasks")
 KEPT_RECOMMENDATIONS = 50
 
 

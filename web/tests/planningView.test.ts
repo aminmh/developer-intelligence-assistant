@@ -9,7 +9,7 @@ const row = (id: string, more: Partial<Row> = {}): Row => ({ id, source: 'roadma
 const list = (more: Partial<Recommendation> = {}): Recommendation => ({ recommendation_id: `prc_${'a'.repeat(32)}`, version: 3, created_at: '2027-01-10T10:00:00Z', created_by: 'olga',
   model: null, model_note: null, summary: '', rows: [row('a'), row('b')], total: 2, capacity_days: null, coverage: { evidence: { status: 'ok' } }, inputs_changed: false,
   suggestions: [], rejected_rows: [], ...more });
-const overview = (more: Partial<Overview> = {}): Overview => ({ role: 'operator', jira: null, velocity_enabled: false, model: { consent: false, configured: true }, roadmaps: [], goals: [], requests: [], capacity: [],
+const overview = (more: Partial<Overview> = {}): Overview => ({ role: 'operator', jira: null, repositories: [], velocity_enabled: false, model: { consent: false, configured: true }, roadmaps: [], goals: [], requests: [], capacity: [],
   recommendation: list(), running: false, failed: null, ...more });
 const call = async () => ({});
 /** A plain copy: views run in their own JavaScript context, whose arrays and objects are never strictly equal to ours. */
