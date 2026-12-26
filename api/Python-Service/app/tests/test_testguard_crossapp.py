@@ -489,6 +489,23 @@ def test_targets_weigh_routes_by_front_end_callers_and_list_fields_read():
     assert "consumers" not in plain["factors"]
 
 
+def test_files_no_route_reaches_rank_the_same_with_a_linked_front_end():
+    from bootstrap.churn import FileChurn
+    from bootstrap.ranking import Evidence, rank
+    from agent.core.records import RouteRecord
+
+    routes = [RouteRecord(framework="laravel", methods=("GET",), path="/orders/{order}", handler="OrderController@show",
+                          file="routes/api.php", line=3)]
+    evidence = Evidence(files={"routes/api.php", "app/Jobs/SyncInvoices.php", "app/Services/Billing.php"}, routes=routes,
+                        pages=[], tests=[], complexity={}, errors=None,
+                        churn={"app/Jobs/SyncInvoices.php": FileChurn(9, "2026-12-01", 120),
+                               "app/Services/Billing.php": FileChurn(2, "2026-06-01", 10)})
+    plain, linked = rank(evidence), rank(dataclasses.replace(evidence, consumers=[_view()]))
+    assert [row["file"] for row in linked["files"]] == ["app/Jobs/SyncInvoices.php", "app/Services/Billing.php"]
+    assert linked["files"] == plain["files"]          # front ends call routes, so these files have no consumer factor
+    assert linked["routes"][0]["factors"]["consumers"] == 1
+
+
 def test_targets_tests_to_run_include_consumer_and_page_tests():
     from bootstrap.verify import tests_to_run
 
