@@ -1,6 +1,6 @@
 ---
 title: "Front-End Tests, Coverage and Page Vitals per Component and Screen"
-status: draft
+status: accepted
 tags:
   - "frontend"
   - "runtime-telemetry"

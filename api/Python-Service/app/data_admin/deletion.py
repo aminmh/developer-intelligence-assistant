@@ -180,6 +180,10 @@ def _plan_project(project_id: str, inv: dict[str, Any], registry: Any, warnings:
             steps.append(_step("neo4j_delete_tagged", "neo4j", f"Delete graph nodes tagged {item['name']}",
                                {"project_id": project_id, "revision_id": item["revision_id"]},
                                estimate=item["count"], project_id=project_id))
+        elif item["id"].startswith("collection:") and item["project_id"] == project_id and item["owner"] == "orphan":
+            # A UI map left by a revision that is already gone; no revision removal reaches it any more.
+            steps.append(_step("neo4j_delete_collection", "neo4j", f"Delete graph {item['name']}",
+                               {"collection": item["name"]}, estimate=item["count"], project_id=project_id))
     if any(item["project_id"] == project_id for item in inv["stores"]["clickhouse"]["items"]):
         rows = sum(item["count"] or 0 for item in inv["stores"]["clickhouse"]["items"] if item["project_id"] == project_id)
         steps.append(_step("clickhouse_delete", "clickhouse", "Delete this project's runtime telemetry",

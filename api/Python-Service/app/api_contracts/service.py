@@ -546,7 +546,7 @@ class ContractService:
         embed it, or that it wraps as a layout), its requests, and the API operations they call. Read from the
         code graph; from the cached UI map when the graph cannot answer. Spec: agent-project-reads."""
         from api_contracts.conformance import ContractIndex, Reach, match_calls
-        from projects.frontend.service import ui_graph_collection
+        from telemetry.snapshot import ui_graph_collection
 
         if ui_map_loader is None:
             from projects.frontend.service import ui_map_for_revision as ui_map_loader

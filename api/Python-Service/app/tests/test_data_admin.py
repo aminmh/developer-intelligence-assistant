@@ -33,6 +33,35 @@ def test_collections_are_attributed_to_their_owner():
     assert classify_collection("sym_Archive", o)["owner"] == "legacy"
 
 
+def test_ui_map_graphs_belong_to_the_revision_they_are_named_after():
+    from telemetry.snapshot import ui_graph_collection
+
+    o, gone = owners(), "rev_" + "b" * 32
+    for folder in ("", "apps/admin", "apps/x_cohere_v5"):
+        found = classify_collection(ui_graph_collection("shop", REV, folder), o)
+        assert (found["owner"], found["project_id"], found["revision_id"]) == ("revision", "shop", REV)
+        assert classify_collection(ui_graph_collection("shop", gone, folder), o)["owner"] == "orphan"
+    assert classify_collection(ui_graph_collection("other", REV), o)["owner"] == "orphan"
+
+
+def test_ui_map_graphs_are_deletable_only_once_their_revision_is_gone(local_stores, monkeypatch):
+    from telemetry.snapshot import ui_graph_collection
+
+    live, left, other = (ui_graph_collection(project, "rev_" + digit * 32, folder) for project, digit, folder in (
+        ("shop", "a", ""), ("shop", "b", "apps/admin"), ("other", "c", "")))
+    rows = {"RETURN n.collection": [{"collection": name, "labels": ["UiComponent"], "nodes": 3} for name in (live, left, other)]}
+    monkeypatch.setitem(inventory.COLLECTORS, "neo4j", lambda _owners: inventory.collect_neo4j(
+        owners(), run=lambda query, **_params: next((found for text, found in rows.items() if text in query), [])
+        if query.startswith("MATCH (n)") else []))
+    inventory.invalidate()
+    items = {item["name"]: item["deletable"] for item in inventory.snapshot(refresh=True)["stores"]["neo4j"]["items"]}
+    assert items == {live: False, left: True, other: True}
+    with pytest.raises(deletion.PlanError, match="belongs to a revision"):
+        deletion.plan({"kind": "items", "items": [{"store": "neo4j", "id": f"collection:{live}"}]})
+    steps = deletion.plan({"kind": "project", "project_id": "shop"})["steps"]
+    assert [step["args"] for step in steps if step["store"] == "neo4j"] == [{"collection": left}]
+
+
 def test_tagged_data_is_orphaned_when_its_revision_or_project_is_gone():
     o = owners()
     assert classify_revision_ref("shop", REV, o)["owner"] == "revision"

@@ -13,7 +13,7 @@ from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 
 from telemetry.registry import default_registry
-from telemetry.snapshot import Snapshot, source_reference
+from telemetry.snapshot import Snapshot, source_reference, ui_graph_collection
 
 
 class RevisionBusy(RuntimeError):
@@ -193,12 +193,18 @@ _GRAPH_DELETE_BATCH = 2000
 
 def _delete_graph_in_batches(store, collections: list[str], project_id: str, revision_id: str) -> None:
     """Delete the revision's graph nodes in small transactions: one transaction over a large
-    revision exhausts the Neo4j heap. Each pass is idempotent, so a retry resumes where it stopped."""
+    revision exhausts the Neo4j heap. Each pass is idempotent, so a retry resumes where it stopped.
+
+    UI map nodes carry only their collection, one per application folder of the revision. The core removes them, so
+    they also go while the module that wrote them is switched off."""
     query = (
         "MATCH (n) WHERE n.collection IN $collections OR (n.project_id = $project AND n.revision_id = $revision) "
+        "OR n.collection STARTS WITH $ui_folders "
         f"WITH n LIMIT {_GRAPH_DELETE_BATCH} DETACH DELETE n RETURN count(*) AS removed"
     )
-    params = {"collections": collections, "project": project_id, "revision": revision_id}
+    ui_map = ui_graph_collection(project_id, revision_id)
+    params = {"collections": [*collections, ui_map], "ui_folders": ui_map + ":", "project": project_id,
+              "revision": revision_id}
     while True:
         rows = store.structured_query(query, param_map=params)
         removed = rows[0]["removed"] if rows else 0

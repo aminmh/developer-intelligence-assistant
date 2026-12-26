@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from hashlib import sha1
 from typing import Any
 
+from telemetry.snapshot import ui_graph_owner
+
 SHARED_COLLECTIONS = ("domain_concepts", "route_feedback", "runtime_exceptions")
 LEGACY_PREFIXES = ("chunk_code_", "proj_knowledge_", "sym_")
 _GENERATION = re.compile(r"^(?P<base>.+?)_cohere_(?:v5|[0-9a-f]{32})$")
@@ -66,6 +68,8 @@ def load_owners(registry: Any) -> Owners:
 
 def classify_collection(name: str, owners: Owners) -> dict[str, Any]:
     """Owner of a Qdrant collection or a Neo4j ``collection`` property value."""
+    if ui_owner := ui_graph_owner(name):
+        return classify_revision_ref(*ui_owner, owners)
     base = name
     for prefix in ("sym_", "knowledge_"):  # a revision's symbol graph and saved-analysis knowledge
         if name.startswith(prefix + "snapshot_"):

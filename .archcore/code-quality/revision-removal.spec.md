@@ -23,6 +23,7 @@ Remove one immutable revision and its application-owned source and index data wh
 
 1. WHEN a project administrator confirms removal, the service MUST scope cleanup to the selected project and revision.
 2. WHEN removing a revision, the service MUST remove its stored source archives, graph nodes, vector data, and assessment reports.
+2a. WHEN removing a revision, the core MUST remove the UI map graph of each of its application folders, also while the front-end module is off.
 3. WHEN runtime storage is configured, the service MUST remove supported revision-scoped telemetry records.
 4. WHEN an indexing, assessment, or rebuild job holds the revision lock, the service MUST reject removal for retry.
 5. WHEN a storage operation or a feature's registered removal fails, the service MUST retain a non-ready revision record for retry.
@@ -47,4 +48,4 @@ Shared project settings and other revisions remain available. Runtime tables mus
 
 ## Conformance
 
-Verification covers authorization, confirmation, scoped deletion, active job exclusion, partial failure, and retry. Clauses 9 and 9a, and failure 3 for release baselines and handoff holds: @api/Python-Service/app/tests/test_retention.py. Clause 5 for registered removals, and what each feature registers: @api/Python-Service/app/tests/test_revision_removal_hooks.py. Clause 6a, and that app imports in shell scripts exist: @scripts/tests/test_scripts.py.
+Verification covers authorization, confirmation, scoped deletion, active job exclusion, partial failure, and retry. Clauses 9 and 9a, and failure 3 for release baselines and handoff holds: @api/Python-Service/app/tests/test_retention.py. Clause 5 for registered removals, and what each feature registers: @api/Python-Service/app/tests/test_revision_removal_hooks.py. Clause 2a: the same file, and against a real graph @api/Python-Service/app/tests/test_neo4j_integration.py. Clause 6a, and that app imports in shell scripts exist: @scripts/tests/test_scripts.py.

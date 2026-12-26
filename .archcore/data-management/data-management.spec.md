@@ -20,6 +20,7 @@ Show every piece of data the app stores (Qdrant, Neo4j, MinIO, ClickHouse, the l
 ## Normative Behavior
 
 1. WHEN the inventory runs, the service MUST classify each item as revision, project, shared, legacy, orphan, global or transient.
+1a. WHEN the inventory classifies a UI map graph, the service MUST assign it to the project and revision in its collection name, and mark it orphan once that revision is no longer registered.
 2. WHEN a store cannot be reached, the inventory MUST report that store as unavailable and still list the other stores.
 3. WHEN a non-administrator reads the inventory, the web server MUST return only items of their projects, plus their own rows of shared items.
 4. WHEN a non-administrator requests a preview of shared or global data, the web server MUST refuse it.
@@ -29,6 +30,7 @@ Show every piece of data the app stores (Qdrant, Neo4j, MinIO, ClickHouse, the l
 8. WHEN an administrator executes a plan, the service MUST plan again and refuse with 409 if the hash of the steps changed.
 9. WHEN a project purge is executed, the web server MUST require the typed project id as confirmation.
 10. WHEN a project purge runs, the service MUST remove each revision through revision removal, and only then remove the project's leftover rows, points, nodes, objects and settings.
+10a. WHEN a project purge runs, the service MUST also remove UI map graphs of that project whose revision is already gone.
 11. WHEN an item deletion targets data that a revision or project owns, the planner MUST refuse it and direct the administrator to revision removal or project purge.
 12. WHEN a deletion job runs, the service MUST run one job at a time and record the status of each step.
 13. WHEN a dry run or execution happens, the service MUST write an audit entry with the actor, the target, the plan and the result.

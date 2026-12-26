@@ -78,6 +78,17 @@ def storage_id(project_id: str, commit_sha: str, symbol_id: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def ui_graph_collection(project_id: str, revision_id: str, app_root: str = "") -> str:
+    """The code-graph collection holding one revision's UI map (per application folder)."""
+    return f"ui:{project_id}:{revision_id}" + (f":{app_root}" if app_root else "")
+
+
+def ui_graph_owner(collection: str) -> tuple[str, str] | None:
+    """The project and revision a UI map collection is named after; None for any other collection."""
+    match = re.fullmatch(r"ui:([^:]+):(rev_[0-9a-f]{32})(?::.+)?", collection)
+    return (match[1], match[2]) if match else None
+
+
 SOURCE_KINDS = ("upload", "git", "working_tree")
 
 

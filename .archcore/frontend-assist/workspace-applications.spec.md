@@ -1,6 +1,6 @@
 ---
 title: "Applications of a Workspace in the UI Map"
-status: draft
+status: accepted
 tags:
   - "frontend"
 surface: behavior

@@ -38,7 +38,8 @@ Not covered: starting assessments or regression checks, accepting gate findings,
 
 ## Constraints & Invariants
 
-- The MCP server MUST NOT offer a tool that starts an assessment, starts a check, or accepts a gate finding. Rationale: IDE tokens only read.
+- The MCP server MUST NOT offer a tool that starts an assessment or accepts a gate finding.
+- The MCP server MUST start a check only through `validate_changes`. Rationale: the user allowed a personal IDE token to start this one kind of check (@.archcore/regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md).
 - Graph writes MUST replace the revision's previous UI nodes, so a rebuilt map leaves no stale edges.
 - A ranked match MUST name the words it matched, so an agent can judge the match.
 
