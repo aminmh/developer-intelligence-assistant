@@ -16,6 +16,7 @@ import {
 } from '../../utils/releaseGate';
 import { useModules } from '../../composables/useModules';
 import ModulePartOff from '../../components/ModulePartOff.vue';
+import BranchPicker from './BranchPicker.vue';
 
 const modules = useModules();
 
@@ -42,13 +43,22 @@ const pickedRevision = computed(() => (scope.revision.value === 'latest' ? null 
 const pendingReplace = ref<{ projectId: string; revisionId: string; label: string } | null>(null);
 const askToFetch = computed(() => gate.value?.reason === 'branch_not_indexed' && !pendingReplace.value);
 const gitSourceLink = computed(() => `/?tab=files&panel=git-source&project=${encodeURIComponent(props.projectId)}`);
+const branchesLoading = ref(false);
+const branchesError = ref('');
 async function loadBranches() {
-  branches.value = null;
-  if (!props.projectId) return;
+  const projectId = props.projectId;
+  branches.value = null; branchesError.value = '';
+  if (!projectId) { branchesLoading.value = false; return; }
+  branchesLoading.value = true;
+  let list: BranchList | null = null;
+  let failure = '';
   try {
-    const response = await makeRequest(`/api/release/projects/${encodeURIComponent(props.projectId)}/branches`);
-    if (response.ok) branches.value = await response.json();
-  } catch { /* the fields still take a typed branch or commit */ }
+    const response = await makeRequest(`/api/release/projects/${encodeURIComponent(projectId)}/branches`);
+    if (response.ok) list = await response.json();
+    else failure = await detail(response, 'The branch list is unavailable.');
+  } catch { failure = 'The branch list is unavailable.'; }  // the fields still take a typed branch or commit
+  if (projectId !== props.projectId) return;  // another project was chosen meanwhile; its own list is loading
+  branches.value = list; branchesError.value = failure; branchesLoading.value = false;
 }
 const saved = reactive<Record<string, boolean>>({});  // drafted rules and suggestions saved since the gate was read
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -286,20 +296,17 @@ async function recordBaseline() {
       <label class="text-xs text-slate-400">Environment
         <input v-model="environment" class="mt-1.5 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm" maxlength="64" required />
       </label>
-      <label class="min-w-0 text-xs text-slate-400">Candidate
-        <input v-model="candidate" list="gate-candidate-branches" class="mt-1.5 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 font-mono text-sm"
-               spellcheck="false" autocomplete="off" placeholder="Choose a branch or enter a full commit SHA" required />
-        <datalist id="gate-candidate-branches"><option v-for="option in branchOptions" :key="option.value" :value="option.value" :label="option.label" /></datalist>
-      </label>
-      <label class="min-w-0 text-xs text-slate-400">Baseline (optional)
-        <input v-model="baseline" list="gate-baseline-branches" class="mt-1.5 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 font-mono text-sm"
-               spellcheck="false" autocomplete="off" placeholder="Empty: the deployed commit. Or a branch or SHA" />
-        <datalist id="gate-baseline-branches"><option v-for="option in branchOptions" :key="option.value" :value="option.value" :label="option.label" /></datalist>
-      </label>
+      <BranchPicker v-model="candidate" label="Candidate" :options="branchOptions" :loading="branchesLoading"
+                    placeholder="Choose a branch or enter a full commit SHA" required />
+      <BranchPicker v-model="baseline" label="Baseline (optional)" :options="branchOptions" :loading="branchesLoading"
+                    placeholder="Empty: the deployed commit. Or a branch or SHA" />
       <button type="submit" class="min-h-10 rounded-lg bg-indigo-500 px-4 text-sm font-medium text-white disabled:opacity-50"
               :disabled="busy || !projectId">{{ busy ? 'Reading…' : 'Read gate' }}</button>
     </form>
-    <p v-if="branches?.source === 'indexed_only'" class="mt-2 text-xs text-amber-300">{{ branches.reason }}</p>
+    <p v-if="branchesError || branches?.source === 'indexed_only'" class="mt-2 text-xs text-amber-300">
+      {{ branchesError || branches?.reason }}
+      <button type="button" class="ml-1 font-medium underline" @click="loadBranches">Load branches again</button>
+    </p>
     <p v-else-if="branches?.truncated" class="mt-2 text-xs text-slate-500">The list shows the repository's first 500 branches; type any other name.</p>
     <p v-if="error" class="mt-3 text-sm text-rose-300" role="alert">{{ error }}</p>
     <p v-if="notice" class="mt-3 text-sm text-emerald-300" role="status">{{ notice }}</p>

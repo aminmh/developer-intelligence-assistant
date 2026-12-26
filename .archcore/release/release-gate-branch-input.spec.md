@@ -27,7 +27,7 @@ Not covered: deployment baselines (unchanged), working-tree candidates (never ga
 - Incomplete reasons added: `branch_indexing`, `branch_unknown`, `branch_not_indexed` (the remote has a head the read did not fetch). Answer field `git_source` is false when the project has none.
 - Fetch modes: the panel reads with `fetch_branches=auto` when the revision picker is on latest and `ask` otherwise; `POST /api/release/projects/:p/branches/fetch` (operators) fetches named heads after the user chose. Replacing removes the picked revision through the existing revision removal route (@.archcore/code-quality/revision-removal.spec.md).
 - Branch list: `GET /projects/{p}/release-branches` in @api/Python-Service/app/release/http.py and `GET /api/release/projects/:p/branches` in @web/src/server/releaseGateRoutes.ts. Each row: `name`, `commit` (remote head or null), `indexed_commit` (newest ready revision or null), `indexed` (true when the two match), `is_default`. Answer fields: `branches[]`, `source` (`remote` or `indexed_only`), `truncated`, `reason`. Remote rows come from `inspect_remote` (@api/Python-Service/app/telemetry/git_source.py), at most 500, default branch first.
-- Panel: a searchable Baseline dropdown (the deployed commit, every listed branch, or a typed commit SHA) and a searchable Candidate dropdown (every listed branch or a typed commit SHA) (@web/src/components/release/ReleaseGate.vue, @web/src/utils/releaseGate.ts).
+- Panel: a searchable Baseline dropdown (the deployed commit, every listed branch, or a typed commit SHA) and a searchable Candidate dropdown (every listed branch or a typed commit SHA) (@web/src/components/release/ReleaseGate.vue, @web/src/components/release/BranchPicker.vue, @web/src/utils/releaseGate.ts).
 
 ## Normative Behavior
 
@@ -50,6 +50,9 @@ Not covered: deployment baselines (unchanged), working-tree candidates (never ga
 17. WHEN the user chooses to replace and the new candidate revision is ready, the web view MUST remove the picked revision and select latest.
 18. WHEN a named branch is unknown and the project has no Git source, the web view MUST offer to connect a Git source.
 19. WHEN a named head is being fetched or indexed, the gate service MUST return `incomplete` with reason `branch_indexing`.
+22. WHEN a user opens either dropdown, the web view MUST list every branch of the branch list, whatever the field already holds.
+23. WHEN a user types in an open dropdown, the web view MUST narrow the list to the matching branches.
+24. WHEN the branch list fails or is `indexed_only`, the web view MUST show the reason and offer to load the list again.
 
 ## Constraints & Invariants
 
@@ -71,10 +74,11 @@ Not covered: deployment baselines (unchanged), working-tree candidates (never ga
 
 Given `main` indexed at commit A and `feature/x` indexed at commit B, When the gate is read with `candidate_branch=feature/x` and `baseline_branch=main`, Then the answer compares A with B and names both branches and both commits; no status is queued for the read.
 
-Check map: `test_release_branches.py` (1-7, 9, 14, F1-F3), web `tests/releaseGateRoutes.test.ts` (3-5, 9-10, 16, F2-F4), web `tests/releaseGate.test.ts` (8, 11-13, 15, 17-18, F5).
+Check map: `test_release_branches.py` (1-7, 9, 14, F1-F3), web `tests/releaseGateRoutes.test.ts` (3-5, 9-10, 16, F2-F4), web `tests/releaseGate.test.ts` (8, 11-13, 15, 17-18, 22-23, F5).
 
 ## Clarifications
 
 - 2026-12-07: the user asked that an unindexed branch be synced from the Git source: automatically when the project picker is on the latest revision, and after asking "Do you need a new revision or replace it with the updated version from the Git source?" when it is on an older one.
 - 2026-12-07: with no Git source, the gate prompts to connect one (user's choice over fetching from a local checkout).
+- 2026-12-26: the user asked that both sides show all branches of the saved Git repository. The native `datalist` hid every branch that did not match the field, so a prefilled commit hid them all (clauses 22-24; 20-21 are kept for the indexing progress work).
 - 2026-12-07: "replace" removes the picked revision after the new one is ready (user's choice over keeping it). Revisions stay immutable (@.archcore/knowledge-base/sync-creates-new-revisions-and-reuses-unchanged-vectors.adr.md): the new revision is added, then the old one is removed through the existing removal route, which only project administrators may use.

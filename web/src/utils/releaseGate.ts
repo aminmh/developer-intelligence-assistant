@@ -102,17 +102,26 @@ export function replacementReady(gate: Pick<Gate, 'outcome' | 'reason' | 'candid
 export type BranchRow = { name: string; commit: string | null; indexed_commit: string | null; indexed: boolean; is_default: boolean };
 export type BranchList = { branches: BranchRow[]; source: 'remote' | 'indexed_only'; truncated: boolean; reason: string };
 
+export type BranchOption = { value: string; label: string; detail: string };
+
 /**
  * One dropdown option: the branch name as value, its commit and indexed state as label (clauses 10-11). A row
  * without a remote commit is gone from the remote only when the remote was listed; in an indexed-only list there
  * was no remote to ask, so it is simply indexed.
  */
-export function branchOption(row: BranchRow, source: BranchList['source'] = 'remote'): { value: string; label: string } {
+export function branchOption(row: BranchRow, source: BranchList['source'] = 'remote'): BranchOption {
   const commit = (row.commit ?? row.indexed_commit ?? '').slice(0, 12);
   const state = row.commit === null
     ? (source === 'indexed_only' ? 'indexed' : 'indexed (not on the remote)')
     : row.indexed ? 'indexed' : 'will be indexed';
-  return { value: row.name, label: [row.name, commit, ...(row.is_default ? ['default'] : []), state].filter(Boolean).join(' · ') };
+  const detail = [commit, ...(row.is_default ? ['default'] : []), state].filter(Boolean).join(' · ');
+  return { value: row.name, label: `${row.name} · ${detail}`, detail };
+}
+
+/** The options whose name or commit contains the typed text; every option when nothing is typed. */
+export function filterBranchOptions(options: BranchOption[], typed: string): BranchOption[] {
+  const needle = typed.trim().toLowerCase();
+  return needle ? options.filter((option) => option.label.toLowerCase().includes(needle)) : options;
 }
 
 /** Clause 12: with nothing deployed or recorded in the environment, the default branch is the baseline. */

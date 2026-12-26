@@ -110,9 +110,9 @@ test('branch dropdowns choose each side', async () => {
   const indexed = { name: 'main', commit: 'a'.repeat(40), indexed_commit: 'a'.repeat(40), indexed: true, is_default: true };
   const pending = { name: 'feature/x', commit: 'e'.repeat(40), indexed_commit: 'b'.repeat(40), indexed: false, is_default: false };
   const gone = { name: 'old', commit: null, indexed_commit: 'c'.repeat(40), indexed: true, is_default: false };
-  assert.deepEqual(branchOption(indexed), { value: 'main', label: 'main · aaaaaaaaaaaa · default · indexed' });
-  assert.deepEqual(branchOption(pending), { value: 'feature/x', label: 'feature/x · eeeeeeeeeeee · will be indexed' });
-  assert.deepEqual(branchOption(gone), { value: 'old', label: 'old · cccccccccccc · indexed (not on the remote)' });
+  assert.deepEqual(branchOption(indexed), { value: 'main', label: 'main · aaaaaaaaaaaa · default · indexed', detail: 'aaaaaaaaaaaa · default · indexed' });
+  assert.deepEqual(branchOption(pending), { value: 'feature/x', label: 'feature/x · eeeeeeeeeeee · will be indexed', detail: 'eeeeeeeeeeee · will be indexed' });
+  assert.deepEqual(branchOption(gone), { value: 'old', label: 'old · cccccccccccc · indexed (not on the remote)', detail: 'cccccccccccc · indexed (not on the remote)' });
 
   // With nothing deployed or recorded, the default branch becomes the baseline.
   const list = { source: 'remote' as const, truncated: false, reason: '', branches: [pending, indexed] };
@@ -166,4 +166,29 @@ test('asks or fetches by picker state', async () => {
 test('front-end findings and checks read as "front end"', () => {
   assert.equal(categoryLabel('frontend'), 'front end');
   assert.equal(categoryLabel('static_rules'), 'static rules');
+});
+
+test('opening a branch picker lists every branch, whatever the field holds', async () => {
+  const { mountView } = await import('./viewHarness');
+  const options = ['main', 'feature/a', 'feature/b'].map((value) => ({ value, label: `${value} · ${'c'.repeat(12)} · indexed`, detail: '' }));
+  const names = (view: any) => view.state.shown.value.map((option: any) => option.value);
+  // The candidate is prefilled with a commit and the baseline with a branch; neither may hide the others.
+  for (const modelValue of [SHA, 'main', '']) {
+    const view = mountView('components/release/BranchPicker.vue', { props: { modelValue, label: 'Candidate', options } });
+    view.state.show();
+    assert.deepEqual(names(view), ['main', 'feature/a', 'feature/b']);
+  }
+  // Typing narrows the list, choosing sends the branch, and reopening lists everything again.
+  const view = mountView('components/release/BranchPicker.vue', { props: { modelValue: 'main', label: 'Baseline', options } });
+  view.state.show();
+  view.state.onInput({ target: { value: 'FEATURE' } });
+  view.props.modelValue = 'FEATURE';
+  assert.deepEqual(names(view), ['feature/a', 'feature/b']);
+  view.state.choose(view.state.shown.value[1]);
+  assert.deepEqual(view.emitted.at(-1), ['update:modelValue', ['feature/b']]);
+  view.props.modelValue = 'feature/b';
+  assert.equal(view.state.open.value, false);
+  view.state.show();
+  assert.equal(names(view).length, 3);
+  assert.equal(view.state.active.value, 2);
 });
