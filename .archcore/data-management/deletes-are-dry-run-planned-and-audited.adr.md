@@ -1,6 +1,6 @@
 ---
 title: "Data Deletions Are Dry-Run Planned, Hash-Checked and Audited"
-status: draft
+status: accepted
 tags:
   - "api"
   - "frontend"

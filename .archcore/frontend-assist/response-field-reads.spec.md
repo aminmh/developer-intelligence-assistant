@@ -1,6 +1,6 @@
 ---
 title: "Response Field Reads: Which Components Read Which Response Fields"
-status: draft
+status: accepted
 tags:
   - "api"
   - "frontend"

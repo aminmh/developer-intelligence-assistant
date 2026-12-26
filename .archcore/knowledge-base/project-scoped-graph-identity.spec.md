@@ -17,12 +17,12 @@ Background: before this contract, an older flow named collections after the arch
 
 ## Surface
 
-- Revision identity: `Snapshot`, `storage_id` (@api/Python-Service/app/telemetry/snapshot.py). Collections: `snapshot_<key>` (vectors, `CodeSymbol`), `sym_snapshot_<key>` (`Symbol`), `knowledge_snapshot_<key>` (saved-analysis knowledge, new).
+- Revision identity: `Snapshot`, `storage_id` (@api/Python-Service/app/telemetry/snapshot.py). Collections: `snapshot_<key>` (vectors, `CodeSymbol`), `sym_snapshot_<key>` (`Symbol`), `knowledge_snapshot_<key>` (saved-analysis knowledge, new), `ui:<project>:<revision>[:<app folder>]` (UI map graph, one per application folder; `ui_graph_collection` in the same file).
 - Upload: @api/Python-Service/app/index/upload_service.py, @api/Python-Service/app/index/storage.py `put_rag_file`.
 - Orchestration and parse: `POST /orchestrate`, `POST /api/rag/parse-code` (@api/Python-Service/app/main.py), @api/Python-Service/app/pipelines/orchestrator.py.
 - Saved analyses: `POST /analysis` → @api/Python-Service/app/analysis/analysis_service.py `persist_for_bundle`.
 - Inspection indexing: `POST /inspect/index` (@api/Python-Service/app/inspection/http.py), auto-grounding (@api/Python-Service/app/inspection/auto.py).
-- Graph reads: @api/Python-Service/app/index/llamaindex_layer.py `_NEIGHBOURS_CYPHER`, `_HAS_KNOWLEDGE_CYPHER`, `_collection_stem`; @api/Python-Service/app/inspection/queries.py.
+- Graph reads: @api/Python-Service/app/index/llamaindex_layer.py `_NEIGHBOURS_CYPHER`, `_HAS_KNOWLEDGE_CYPHER`, `graph_collection_of`; @api/Python-Service/app/inspection/queries.py.
 - Ownership and removal: @api/Python-Service/app/data_admin/ownership.py, @api/Python-Service/app/index/revision_removal.py.
 - Profile cache and domain concepts: @api/Python-Service/app/projects/knowledge_cache.py; `index_domain_for_workspace` (@api/Python-Service/app/analysis/analysis_service.py); `_domain_project_id`, `_resolve_project_profile`, `get_domain_behavior_usages` (@api/Python-Service/app/main.py).
 
@@ -45,8 +45,6 @@ Background: before this contract, an older flow named collections after the arch
 15. WHEN the service starts and filename-keyed graph data exists, the service MUST log one warning naming the data-admin removal path.
 16. WHEN the orchestrator caches a framework or structure profile, the orchestrator MUST key it by the job's revision collection.
 17. WHEN an answer reads a cached profile, the answer path MUST look it up by the pinned revision collection.
-18. WHEN domain concepts are indexed for a saved analysis, the analysis service MUST read the bundle revision's source under that revision's project id.
-19. WHEN an answer or behaviour lookup reads domain concepts, the caller MUST take the project id from the pinned or saved revision.
 
 ## Constraints & Invariants
 
@@ -71,3 +69,4 @@ Background: before this contract, an older flow named collections after the arch
 
 - 2026-11-27: the user chose to retire the filename-keyed paths rather than add an owner key to their ids.
 - 2026-11-28: clauses 16–19 added while starting Phase 3. The framework-profile cache and the domain-concept index were still keyed by the archive file stem, so two `Archive.zip` uploads shared a profile and a concept set, and the concept index read its source from a workspace found by file name. Concepts already stored under a file stem stay until removed through data administration.
+- 2026-12-26: clauses 18 and 19 removed. The domain concepts they covered are gone (@.archcore/knowledge-base/domain-knowledge-is-removed.adr.md).

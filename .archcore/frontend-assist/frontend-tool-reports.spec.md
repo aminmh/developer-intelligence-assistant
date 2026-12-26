@@ -1,6 +1,6 @@
 ---
 title: "Front-End Tool Reports: CI Uploads, Checks, Coupling and Bundle Growth"
-status: draft
+status: accepted
 tags:
   - "code-quality"
   - "frontend"

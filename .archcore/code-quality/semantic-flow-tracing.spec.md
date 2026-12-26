@@ -1,6 +1,6 @@
 ---
 title: "Semantic Flow Tracing for Code Quality Assessment"
-status: draft
+status: accepted
 tags:
   - "api"
   - "code-quality"

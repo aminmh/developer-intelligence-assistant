@@ -22,7 +22,7 @@ Terms: a **contract source** is a configured origin of one document. A **contrac
 - Revision identity this store builds on: @api/Python-Service/app/telemetry/registry.py and @api/Python-Service/app/telemetry/snapshot.py.
 - Revision producers that trigger `repo_path` ingestion: @api/Python-Service/app/index/upload_service.py, @api/Python-Service/app/telemetry/git_source.py, @api/Python-Service/app/telemetry/working_tree.py.
 - Remote-model consent check: @api/Python-Service/app/infra/remote_consent.py.
-- The store, its HTTP API, and its web view do not exist yet; the plan names where they go.
+- Store: @api/Python-Service/app/api_contracts/store.py. HTTP API: @api/Python-Service/app/routers/api_contracts.py. Web view: @web/src/components/contracts/ApiContractManager.vue.
 
 ## Normative Behavior
 
