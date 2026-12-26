@@ -198,6 +198,20 @@ modules:
     packages:
       - handoff
 
+  planning:
+    title: Planning
+    purpose: Recommends what a project should do next, from its roadmap, goals, requests and the problems DIA found.
+    entry: planning.module
+    audience: both
+    views: [planning]
+    settings:
+      - {name: external-chat-model, title: External chat model, features: [Written reasons, Items from running text]}
+    requires: []
+    uses:
+      check-ins: [checkins.plan_evidence, checkins.store]
+    packages:
+      - planning
+
   regression:
     title: Regression check
     purpose: Compares two revisions of a project, and lists what the change may break.

@@ -126,8 +126,8 @@ names and bundles, separated by commas:
 
 | Bundle | Modules |
 | --- | --- |
-| `developer` | `chat`, `frontend`, `schema`, `data-checks`, `check-ins`, `handoff`, `regression`, `test-checks`, `business-rules` |
-| `team` | `check-ins`, `handoff`, `regression`, `release-gate`, `code-quality`, `business-rules` |
+| `developer` | `chat`, `frontend`, `schema`, `data-checks`, `check-ins`, `handoff`, `planning`, `regression`, `test-checks`, `business-rules` |
+| `team` | `check-ins`, `handoff`, `planning`, `regression`, `release-gate`, `code-quality`, `business-rules` |
 | `all` | every module, `runtime` included |
 
 `runtime` is in neither of the first two bundles, because it needs containers of its own: `DIA_MODULES=developer,runtime`

@@ -103,8 +103,8 @@ test('on a server only global admins reach whole-server settings; a local instal
   const session = (sub: string) => [crypto.createHmac('sha256', secret).update(`sid-${sub}`).digest('hex'),
     { user: { sub }, expires: Date.now() + 60_000 }];
   fs.writeFileSync(process.env.AUTH_STORE_PATH!, JSON.stringify({ flows: {}, global_admins: ['chief'],
-    sessions: Object.fromEntries(['owner', 'chief', 'lead'].map(session)),
-    memberships: [{ project_id: 'shop', subject: 'lead', role: 'admin' }] }));
+    sessions: Object.fromEntries(['owner', 'chief', 'lead', 'reader'].map(session)),
+    memberships: [{ project_id: 'shop', subject: 'lead', role: 'admin' }, { project_id: 'shop', subject: 'reader', role: 'viewer' }] }));
   const { authIsKnownCaller, installOidcAuth } = await import(`../src/server/oidcAuth?server-mode=${Date.now()}`);
   const app = express();
   installOidcAuth(app);
@@ -130,6 +130,12 @@ test('on a server only global admins reach whole-server settings; a local instal
     await inServerMode(async () => {
       assert.equal(await status('lead', 'POST', '/code-quality/projects/shop/anything'), 200, 'a project admin keeps their own project');
       assert.equal(await status('lead', 'POST', '/code-quality/projects/other/anything'), 403);
+      // A viewer writes one thing only: a planning request in their own project.
+      assert.equal(await status('reader', 'POST', '/planning/projects/shop/requests'), 200);
+      assert.equal(await status('reader', 'POST', '/planning/projects/other/requests'), 403);
+      for (const [method, route] of [['POST', '/planning/projects/shop/goals'], ['PATCH', '/planning/projects/shop/requests/x'], ['POST', '/planning/projects/shop/recommendations']]) {
+        assert.equal(await status('reader', method, route), 403, `${method} ${route}`);
+      }
     });
   } finally {
     await new Promise((resolve) => server.close(resolve));

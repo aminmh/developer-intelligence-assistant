@@ -364,3 +364,21 @@ def test_the_data_check_store_is_the_file_data_management_lists(tmp_path, monkey
 
     monkeypatch.setenv("TELEMETRY_SNAPSHOT_ROOT", str(tmp_path))
     assert DataCheckStore().path == paths.sqlite_files()["data_checks"] == tmp_path / "data_checks.sqlite"
+
+
+def test_project_purge_removes_planning(local_stores, tmp_path):
+    from planning.store import TABLES, PlanningStore
+
+    files = local_stores["files"]
+    files["planning"] = tmp_path / "planning.sqlite"
+    PlanningStore(files["planning"])
+    with sqlite3.connect(files["planning"]) as db:
+        for table in TABLES:
+            for project in ("shop", "other"):
+                _insert(db, table, project_id=project)
+    inventory.invalidate()
+    planned = deletion.plan({"kind": "project", "project_id": "shop"})
+    job = deletion.start(planned["target"], planned["hash"], {"sub": "admin"}, journal=local_stores["journal"], background=False)
+    assert local_stores["journal"].job(job["job_id"])["state"] == "succeeded"
+    for table in TABLES:
+        assert [_count(files["planning"], f"SELECT count(*) FROM {table} WHERE project_id='{project}'") for project in ("shop", "other")] == [0, 1], table
