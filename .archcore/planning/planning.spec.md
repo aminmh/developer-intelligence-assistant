@@ -14,13 +14,14 @@ Excluded: developer measures (their own spec), Linear, GitLab issues, wikis, wri
 
 ## Surface
 
-Everything here is planned; no file exists yet.
+Exists:
 
-- `api/Python-Service/app/planning/`: store, imports, candidates, priority, recommendation, Jira, velocity, assignment, GitLab, next task.
+- @api/Python-Service/app/planning/: store, imports, candidates, priority, recommendation, endpoints under `/planning/projects/{project_id}`.
 - `planning.sqlite`: every table holds `project_id`.
-- `web/src/server/planningRoutes.ts` and `PlanningView.vue`: panels Recommendation, Roadmap, Inputs, Assign, My next task, Decisions.
-- @web/src/server/gitWebhookRoutes.ts: accepts GitLab merge request events.
-- `ide/vscode/` and `ide/jetbrains/`: a notification that links to DIA.
+- @web/src/server/planningRoutes.ts and @web/src/components/PlanningView.vue: panels Recommendation, Roadmap, Inputs, Decisions.
+- @web/src/server/oidcAuth.ts: adding a request is the only write that a viewer may do.
+
+Planned, no file exists yet: Jira, velocity, assignment, GitLab and next task; the panels Assign and My next task; GitLab merge request events in @web/src/server/gitWebhookRoutes.ts; a notification that links to DIA in `ide/vscode/` and `ide/jetbrains/`.
 
 | Role | May do |
 |---|---|
@@ -36,7 +37,7 @@ Import
 1. WHEN an operator uploads a roadmap, Planning MUST show the items it understood and save nothing before the operator confirms them.
 2. WHEN an operator uploads a newer version, Planning MUST show added, changed and removed items before applying them.
 3. WHEN Planning reads a file, it MUST parse it in a separate process with time and memory limits.
-4. WHEN an import ends, Planning MUST delete the original file.
+4. WHEN Planning reads an uploaded file, it MUST keep the file in memory only and never store it.
 5. WHEN an operator pastes a Jira link, Planning MUST read it only if it points to the connected Jira.
 6. WHEN the link names an Advanced Roadmaps plan, Planning MUST ask for the plan's CSV export or its boards or filters.
 
@@ -45,7 +46,7 @@ Ranking
 8. WHEN Planning ranks candidates, it MUST compute the order in code and show each part of the score.
 9. WHEN the inputs are unchanged, Planning MUST return the same order.
 10. WHEN the model answers, Planning MUST drop every id it was not given.
-11. WHEN the model suggests a goal link, Planning MUST leave it out of the score until an operator confirms it.
+11. WHEN the model suggests a goal link or a duplicate, Planning MUST leave it out of the ranking until an operator confirms it.
 12. WHILE the project's planning consent is off, Planning MUST send nothing to the external model and MUST still rank.
 13. WHEN an operator accepts, reorders or rejects a row, Planning MUST record who, why and on which inputs.
 
@@ -73,11 +74,12 @@ Next task
 
 ## Constraints & Invariants
 
-- No prompt, MCP answer or export holds a person's name, velocity or measure.
+- No prompt, MCP answer or export holds a person's velocity or measure, an e-mail address, or a name from the owner and capacity fields. A name that Planning doesn't know can stay in free text, and the consent switch says so.
 - A skipped suggestion and its reason are never a measure.
 - Planning works with every other optional module off, and names the source that is off.
 - Tokens never appear in an answer, a log or the browser.
-- Every reason shown for a suggestion is written by code.
+- Every reason shown for an assignment or next-task suggestion is written by code. Reasons in the ranked list that the model wrote are marked as AI.
+- A move applies to the list it was made on. A new list starts from the computed order.
 
 ## Failure Behavior
 
@@ -86,17 +88,22 @@ Next task
 - F3. IF one assignment fails, THEN Planning MUST report it on its row and continue with the others.
 - F4. IF the model call fails, THEN Planning MUST show the ranking without written reasons and say so.
 - F5. IF the author of a merge request matches nobody on the team list, THEN Planning MUST list the merge for an operator.
-- F6. IF Planning stops during an import or run, THEN it MUST close that work as interrupted at the next start.
+- F6. IF Planning stops during an import or run, THEN it MUST close a run as interrupted at the next start. An import holds no stored state, so nothing is left to close.
 
 ## Conformance
 
-Planned tests in `api/Python-Service/app/tests/`, run with `python -m pytest tests/<file>`; none exists yet:
+Tests in `api/Python-Service/app/tests/`, run with `python -m pytest tests/<file>`:
 
-- 1–4, F1, F6: `test_planning_imports.py`
+- 1–4, F1: @api/Python-Service/app/tests/test_planning_imports.py
+- 7–13, F4: @api/Python-Service/app/tests/test_planning_ranking.py
+- Endpoints, consent, F6: @api/Python-Service/app/tests/test_planning_http.py
+- Roles: @web/tests/planningRoutes.test.ts and @web/tests/serverMode.test.ts (the sign-in guard)
+- Page: @web/tests/planningView.test.ts
+
+Planned, none exists yet:
+
 - 5–6, 14–16, F2: `test_planning_jira.py`
-- 7–13, F4: `test_planning_ranking.py`
 - 17–22, F3: `test_planning_assignment.py`
 - 23–29, F5: `test_planning_next_task.py`
-- Roles, module off, merge events: `web/tests/planningRoutes.test.ts`
 
 Example: Given a back-end merge that adds an endpoint and a front-end task blocked by it, When each developer merges, Then the back-end developer gets the next back-end task and the front-end developer gets the unblocked screen.

@@ -9,6 +9,7 @@ import {
   Activity,
   CalendarDays,
   ArrowRightLeft,
+  ListOrdered,
   PanelLeftClose,
   PanelLeftOpen,
   ShieldCheck,
@@ -55,6 +56,7 @@ const CodeQualityView = defineAsyncComponent(() => import('./components/CodeQual
 const DataAdminView = defineAsyncComponent(() => import('./components/DataAdminView.vue'));
 const CheckInsView = defineAsyncComponent(() => import('./components/CheckInsView.vue'));
 const UiMapView = defineAsyncComponent(() => import('./components/UiMapView.vue'));
+const PlanningView = defineAsyncComponent(() => import('./components/PlanningView.vue'));
 const HandoffView = defineAsyncComponent(() => import('./components/HandoffView.vue'));
 // A member whose open work Project access asked to hand off; the Handoff view clears it once opened.
 const handoffSource = ref('');
@@ -1343,6 +1345,7 @@ const navGroups: Array<{ label: string; items: Array<{ id: AppTab; label: string
     { id: 'code-quality', label: 'Code quality', icon: ShieldCheck },
     { id: 'runtime', label: 'Runtime', icon: Activity },
     { id: 'check-ins', label: 'Check-ins', icon: CalendarDays },
+    { id: 'planning', label: 'Planning', icon: ListOrdered },
     { id: 'handoff', label: 'Handoff', icon: ArrowRightLeft },
     { id: 'schema', label: 'Database schema', icon: Database },
     { id: 'ui-map', label: 'UI map', icon: LayoutPanelLeft },
@@ -1368,6 +1371,7 @@ const pageMeta: Record<AppTab, { title: string; description: string }> = {
   'code-quality': { title: 'Code quality', description: 'Scores, analyzers and rule reviews' },
   runtime: { title: 'Runtime', description: 'Traces and host telemetry' },
   'check-ins': { title: 'Check-ins', description: 'Follow-ups, Sentry issues and SonarQube findings for the project' },
+  planning: { title: 'Planning', description: 'What this project should do next, and why' },
   handoff: { title: 'Handoff', description: 'What changed since you were here, and handing work over' },
   schema: { title: 'Database schema', description: 'Explore and edit the data model' },
   'ui-map': { title: 'UI map', description: 'Routes, components and requests of a front end' },
@@ -1737,6 +1741,8 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
       <UiMapView v-else-if="activeTab === 'ui-map'" />
 
       <CheckInsView v-else-if="activeTab === 'check-ins'" />
+
+      <PlanningView v-else-if="activeTab === 'planning'" />
 
       <HandoffView v-else-if="activeTab === 'handoff'" :me="authUser?.sub || ''" :admin="isProjectAdmin"
         :source="handoffSource" @source-handled="handoffSource = ''" />

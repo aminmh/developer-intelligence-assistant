@@ -1,0 +1,103 @@
+<script setup lang="ts">
+// Planning: what the project picked in the header should do next. Contract: .archcore/planning/planning.spec.md.
+import { AlertTriangle, ClipboardList, History, ListOrdered, Map as MapIcon } from 'lucide-vue-next';
+import { computed, onUnmounted, ref, watch } from 'vue';
+import { useProjectScope } from '../composables/useProjectScope';
+import { useUrlTab } from '../composables/useUrlTab';
+import PlanDecisions from './planning/PlanDecisions.vue';
+import PlanInputs from './planning/PlanInputs.vue';
+import PlanRecommendation from './planning/PlanRecommendation.vue';
+import PlanRoadmap from './planning/PlanRoadmap.vue';
+import { planningCall } from './planning/planningCall';
+import { messageOf, type Overview } from './planning/planningView';
+
+const TABS = ['recommendation', 'roadmap', 'inputs', 'decisions'] as const;
+type Tab = (typeof TABS)[number];
+const tabs = [{ id: 'recommendation' as Tab, label: 'Recommendation', icon: ListOrdered }, { id: 'roadmap' as Tab, label: 'Roadmap', icon: MapIcon },
+  { id: 'inputs' as Tab, label: 'Inputs', icon: ClipboardList }, { id: 'decisions' as Tab, label: 'Decisions', icon: History }];
+const POLL_MS = 3_000;
+
+const active = useUrlTab<Tab>({ values: TABS, fallback: 'recommendation' });
+const scope = useProjectScope();
+const projectId = computed(() => scope.projectId.value || '');
+const call = computed(() => planningCall(projectId.value));
+const overview = ref<Overview | null>(null);
+const error = ref('');
+let timer: ReturnType<typeof setTimeout> | undefined;
+let latest = 0;
+
+async function load() {
+  clearTimeout(timer);
+  if (!projectId.value) return;
+  const mine = ++latest;
+  try {
+    const found = await call.value<Overview>('');
+    if (mine !== latest) return;  // the project changed, or a newer answer is on its way
+    overview.value = found; error.value = '';
+  } catch (cause) { if (mine === latest) error.value = messageOf(cause); }
+  if (mine === latest && overview.value?.running) timer = setTimeout(load, POLL_MS);
+}
+watch(projectId, () => { overview.value = null; error.value = ''; void load(); }, { immediate: true });
+onUnmounted(() => { latest += 1; clearTimeout(timer); });
+</script>
+
+<template>
+  <section class="rt-page" aria-label="Planning"><div class="rt-wrap">
+    <p v-if="!projectId" class="rt-hint">Pick a project in the header to plan its next work.</p>
+    <template v-else>
+      <nav class="cq-tabs pl-tabs" role="tablist" aria-label="Planning sections"><button v-for="tab in tabs" :id="`planning-${tab.id}-tab`" :key="tab.id" type="button" role="tab"
+        :aria-selected="active === tab.id" aria-controls="planning-panel" @click="active = tab.id"><component :is="tab.icon" aria-hidden="true" />{{ tab.label }}</button></nav>
+      <p v-if="error" class="rt-banner" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span class="rt-banner-text">{{ error }}</span><button type="button" class="rt-btn rt-btn-sm" @click="load">Try again</button></p>
+      <p v-if="!overview && !error" class="rt-hint" role="status">Loading the plan…</p>
+      <div v-if="overview" id="planning-panel" :key="projectId" role="tabpanel" :aria-labelledby="`planning-${active}-tab`">
+        <PlanRecommendation v-if="active === 'recommendation'" :overview="overview" :call="call" @reload="load" @open="active = $event as Tab" />
+        <PlanRoadmap v-else-if="active === 'roadmap'" :overview="overview" :call="call" @reload="load" />
+        <PlanInputs v-else-if="active === 'inputs'" :overview="overview" :call="call" @reload="load" />
+        <PlanDecisions v-else :call="call" />
+      </div>
+    </template>
+  </div></section>
+</template>
+
+<!-- Shared by the panels in components/planning. -->
+<style>
+.pl-tabs { align-self: flex-start; }
+.pl-stack { display: flex; flex-direction: column; gap: 0.75rem; }
+.pl-grow { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.pl-plain { margin: 0; padding: 0; list-style: none; }
+.pl-list { margin: 0.25rem 0 0; padding-left: 1.1rem; list-style: disc; font-size: 0.8125rem; line-height: 1.55; }
+.pl-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.625rem 0; border-top: 1px solid var(--shell-line); font-size: 0.8125rem; }
+.pl-line:first-child { border-top: 0; }
+.pl-row { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) auto; gap: 0.75rem; }
+.pl-stack .rt-note > span { flex: 1 1 0; min-width: 0; }
+@media (max-width: 760px) { .pl-row .pl-side { grid-column: 2; flex-direction: row; flex-wrap: wrap; justify-content: space-between; align-items: center; } }
+.pl-place { font-family: var(--font-mono); font-size: 1.125rem; color: var(--shell-text-3); text-align: right; }
+.pl-side { display: flex; flex-direction: column; align-items: flex-end; gap: 0.5rem; }
+.pl-score { font-family: var(--font-mono); font-size: 1.125rem; font-weight: 600; }
+.pl-title { margin: 0; font-size: 0.90625rem; font-weight: 600; }
+.pl-sub { margin: 0.625rem 0 0; font-size: 0.78125rem; font-weight: 600; }
+.pl-tags { display: flex; flex-wrap: wrap; gap: 0.375rem; margin: 0.375rem 0; }
+.pl-tags .rt-tag { height: auto; white-space: normal; overflow-wrap: anywhere; }
+.pl-text { margin: 0.375rem 0 0; font-size: 0.8125rem; line-height: 1.55; color: var(--shell-text-2); }
+.pl-prose { white-space: pre-line; }
+.pl-row details summary, .pl-stack > details > summary, .pl-items summary { margin-top: 0.375rem; font-size: 0.75rem; color: rgb(var(--shell-grad-a-rgb)); cursor: pointer; }
+.app-shell[data-theme="light"] :is(.pl-row, .pl-stack, .pl-items) summary { color: #0e7490; }
+.pl-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.625rem; margin: 0.75rem 0; }
+.pl-form > .rt-btn { height: 2.25rem; }
+.pl-wide { flex-basis: 100%; margin: 0; }
+.pl-short { max-width: 20rem; }
+.pl-pick { width: auto; max-width: 11rem; }
+.cq-input.pl-tiny { width: 5.5rem; }
+.pl-scroll { max-height: 34rem; overflow: auto; margin-top: 0.625rem; }
+.pl-table { border-collapse: collapse; margin-top: 0.5rem; font-size: 0.8125rem; }
+.pl-table th, .pl-table td { padding: 0.375rem 0.625rem 0.375rem 0; text-align: left; vertical-align: top; }
+.pl-table th { font-weight: 500; color: var(--shell-text-3); white-space: nowrap; }
+.pl-table .pl-num { font-family: var(--font-mono); text-align: right; }
+.pl-items { width: 100%; margin-top: 0; }
+.pl-items td { min-width: 5rem; border-top: 1px solid var(--shell-line); overflow-wrap: anywhere; }
+.pl-items td:first-child:has(input[type="checkbox"]) { min-width: 0; }
+[data-out="true"] { opacity: 0.6; }
+.pl-columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 0.625rem; margin-top: 0.5rem; }
+.pl-drop { display: grid; gap: 0.25rem; padding: 1.25rem; border: 1.5px dashed var(--shell-line-strong); border-radius: 0.875rem; font-size: 0.8125rem; text-align: center; cursor: pointer; }
+.pl-drop:hover, .pl-drop:focus-within { border-color: rgb(var(--shell-grad-a-rgb) / 0.6); }
+</style>

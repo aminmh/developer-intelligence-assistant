@@ -6,6 +6,14 @@
 - On every install, an upload is now checked before it starts, and the Dockerfile editor's service needs a sign-in.
 - A new install's first administrator is no longer asked for a name at the first sign-in.
 
+**Planning, a new tab**
+
+- Import a roadmap from a spreadsheet, document, Markdown or text file, or a PDF with selectable text. You check what DIA read before it is saved, and a newer version first shows what changed.
+- Get one ranked list of what the project should do next, from the roadmap, the team's requests, goals and the problems DIA found. Every row shows how its score was made.
+- Accept, reject or move tasks; DIA records who decided, and why.
+- A project admin can switch on reasons written by the external model. This is off by default and never changes the order.
+- Planning appears after the upgrade in installs that don't set `DIA_MODULES`, and in the `developer` and `team` bundles.
+
 **Changes to existing tabs:**
 
 - **Extracted Definitions** gets the biggest upgrade. Next to each class and method you'll see how often it runs, when it last ran, how fast it is, and how often it fails. New filters let you find code that never runs (possibly dead) or runs a lot (hot). Opening a method shows who actually calls it, which pages or routes lead to it, and which database tables it uses.

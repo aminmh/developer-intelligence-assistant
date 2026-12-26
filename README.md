@@ -23,6 +23,7 @@ https://github.com/user-attachments/assets/32b5506e-93f9-42e9-baa6-1e068a45313d
 - [Framework version support](#framework-version-support)
 - [Release gate](#release-gate)
 - [Check-ins, improvement plan and roadmap](#check-ins-improvement-plan-and-roadmap)
+- [Planning](#planning)
 - [Runtime telemetry and PHP packages](#runtime-telemetry)
 - [Architecture](#architecture)
 - [Configuration](#configuration)
@@ -357,6 +358,18 @@ One answer a CI job can enforce: may this commit replace what runs in an environ
 - **For agents and other CI:** `GET /api/ide/projects/<project>/release-gate?candidate=<sha>&environment=<env>` with an IDE token. Only an operator's personal token may start a missing regression check; no token can accept findings.
 
 Step-by-step setup with a CI script: [Release gate](https://aminmh.github.io/developer-intelligence-assistant/release-gate.html) (user guide).
+
+### Planning
+
+Open **Planning** in the sidebar, under Analyze, for one ranked list of what the selected project should do next.
+
+- **Roadmap.** An operator imports `.xlsx`, `.csv`, `.docx`, `.md`, `.txt` or a `.pdf` with selectable text, up to 20 MB. DIA shows the tasks it read, and the columns can be corrected, before anything is saved. A newer version of the file first shows what was added, changed and removed. DIA keeps the tasks, not the file.
+- **Inputs.** Every member can add requests. Operators add goals, constraints and team capacity.
+- **Recommendation.** The list joins roadmap tasks, open requests and the problems Check-ins collected; tasks with the same Jira key count once. DIA's code computes the order from goals, due date, priority, problems found and size, and every row shows where its points come from. With Check-ins off, the list works and says so.
+- **Written reasons are optional.** A project admin can let the external model write a summary, reasons and risks, and propose goal links and duplicates. It is off by default, can't change the order, and a proposal counts only once an operator confirms it. DIA removes secrets, e-mail addresses and the names in the owner and capacity fields first; other names in free text can still be sent.
+- **Decisions.** Operators accept, reject or move tasks. DIA records who did it, why, and on which version of the list. A rejected task stays off new lists until it is reopened.
+
+Jira, assignment suggestions and next-task suggestions are not part of this version.
 
 ### Check-ins, improvement plan and roadmap
 

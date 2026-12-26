@@ -10,6 +10,7 @@ import json
 from typing import Any, Callable
 
 from checkins.plan_priority import band, band_rank, task_score
+from runtime.remote_answer import remote_model_call
 
 # The model gateway drops a request that takes over ~25 s in all; about 9k characters of evidence answers in ~13 s.
 MAX_PROMPT_CHARS = 9_000
@@ -141,37 +142,8 @@ def candidate_owners(store: Any, project_id: str, items: list[dict[str, Any]]) -
     return sorted(owner for owner in owners if not str(owner).startswith("system:"))[:50]
 
 
-def _remote_model_call(prompt: str, **kwargs: Any) -> tuple[str, str, str]:
-    """Stream the answer: a plan takes long, and a proxy in front of the model can drop a silent non-streaming request."""
-    from infra.settings import settings
-    from runtime import llm
-
-    if not llm.remote_configured():
-        return tuple(llm.complete_with_model(prompt, **kwargs))  # type: ignore[return-value]
-    model = settings.llm_remote_model or settings.ollama_llm_model
-    messages = ([{"role": "system", "content": kwargs["system"]}] if kwargs.get("system") else []) + [
-        {"role": "user", "content": prompt}]
-    import time
-
-    started = time.monotonic()
-    client = llm._get_remote_client()
-    try:
-        stream = client.chat.completions.create(
-            model=model, messages=messages, max_tokens=kwargs.get("max_tokens", 2048), temperature=kwargs.get("temperature"),
-            top_p=kwargs.get("top_p"), timeout=kwargs.get("timeout"), stream=True)
-        parts = [choice.delta.content for chunk in stream for choice in (chunk.choices or []) if choice.delta.content]
-    except Exception as exc:
-        llm._log_call(model, client, messages, error=exc, started=started, stream=True)
-        raise
-    content = "".join(parts)
-    llm._log_call(model, client, messages, response=content, started=started, stream=True)
-    if not content:
-        raise RuntimeError("The configured remote model returned an empty completion.")
-    return content, model, "remote"
-
-
 def generate(pack: dict[str, Any], owners: list[str], period: dict[str, str], *,
-             model_call: Callable[..., tuple[str, str, str]] = _remote_model_call) -> tuple[dict[str, Any], str, str]:
+             model_call: Callable[..., tuple[str, str, str]] = remote_model_call) -> tuple[dict[str, Any], str, str]:
     """Ask the remote model for the plan; raises PlanError when the answer is unusable."""
     from runtime.model_json import AnalysisError, parse_model_json
 

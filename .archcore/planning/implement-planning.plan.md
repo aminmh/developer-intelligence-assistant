@@ -25,9 +25,9 @@ Ship Planning on a public server: a ranked list of what to do next from the road
 
 ### Phase 2: Planning with roadmap files
 
-- [ ] T8 Add the `planning` module, its store and its pages.
-- [ ] T9 Read roadmap files in a limited process, with review before saving.
-- [ ] T10 Add goals, requests, capacity, ranking, the model's reasons and the decision record.
+- [x] T8 Add the `planning` module, its store and its pages. proof: `python -m pytest app/tests/test_planning_http.py app/tests/test_modules_registry.py` and `npx tsx --test tests/planningRoutes.test.ts tests/planningView.test.ts` in `web` @ 112222f6
+- [x] T9 Read roadmap files in a limited process, with review before saving. proof: `python -m pytest app/tests/test_planning_imports.py` @ 112222f6
+- [x] T10 Add goals, requests, capacity, ranking, the model's reasons and the decision record. proof: `python -m pytest app/tests/test_planning_ranking.py` @ 112222f6
 
 ### Phase 3: Jira and roadmap links
 

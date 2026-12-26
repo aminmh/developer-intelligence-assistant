@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import express, { type Request, type Response, type NextFunction } from 'express';
+import { isMemberRequest } from './planningRoutes';
 import { serverMode } from './serverMode';
 
 type Role = 'viewer' | 'operator' | 'admin';
@@ -370,7 +371,7 @@ export function installOidcAuth(app: express.Express): void {
     if (projectId) {
       const role = roleFor(user, projectId);
       if (!role) return res.status(403).json({ error: 'Project access denied.' });
-      if (!['GET', 'HEAD'].includes(req.method) && !(req.method === 'POST' && readOnlyPost) && role === 'viewer') {
+      if (!['GET', 'HEAD'].includes(req.method) && !(req.method === 'POST' && readOnlyPost) && !isMemberRequest(req.method, req.path) && role === 'viewer') {
         return res.status(403).json({ error: 'Operator access required.' });
       }
     } else {

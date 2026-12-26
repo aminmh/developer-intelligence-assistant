@@ -19,4 +19,5 @@ DATA_DELETION = "data_deletion"
 SENTRY_SYNC = "sentry_sync"
 ASSESSMENT = "assessment"
 AI_SUGGESTION = "ai_suggestion"
+PLANNING_RECOMMENDATION = "planning_recommendation"  # .archcore/planning/planning.spec.md
 IMPROVEMENT_PLAN = "improvement_plan"  # .archcore/check-in-calendar/check-in-improvement-plan.spec.md

@@ -31,7 +31,7 @@ app/
                           #   Qdrant/Neo4j knowledge link)
   pipelines/              # pipelines/steps.py (declarative step plan + runner),
                           #   orchestrator.py (job lifecycle + capabilities)
-  runtime/                # LLM clients: llm, lmstudio
+  runtime/                # LLM clients: llm, lmstudio, remote_answer (one call to the external model)
   telemetry/              # opt-in CI source snapshots, canonical PHP symbol
                           #   identity, registry and authenticated upload router
   agent/                  # framework/language plugin registry + Laravel/php

@@ -46,7 +46,7 @@ test('navigation follows the modules of the API', () => {
 
 test('every view of the manifest is a tab or panel of the app, and every tab belongs to a module', () => {
   const panels: Record<string, readonly string[]> = { 'code-quality': QUALITY_PANELS, files: KNOWLEDGE_PANELS, config: CONFIG_PANELS };
-  assert.equal(ROWS.length, 13);
+  assert.equal(ROWS.length, 14);
   for (const view of ROWS.flatMap((row) => row.views)) {
     const [tab, panel] = view.split('/');
     assert.ok((APP_TABS as readonly string[]).includes(tab) && (!panel || panels[tab]?.includes(panel)), view);

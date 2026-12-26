@@ -35,6 +35,10 @@ sentence-transformers==5.1.2
 minio==7.2.16
 asyncssh==2.24.1
 cryptography==50.0.2
+# Roadmap files (planning/imports); .xlsx and .docx are read as ZIP and XML, without an Office library.
+defusedxml==0.7.1
+markdown-it-py==4.3.0
+pypdf==5.9.0
 pytest==8.3.5
 
 # Read-only schema inspection drivers
