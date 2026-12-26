@@ -300,18 +300,18 @@ Measured on `4c8fffcc`: every API path belongs to exactly one module, and the we
    - done when: `npx tsx --test --test-name-pattern="parts of a module that is off say so" tests/modulesNav.test.ts` in @web/ passes
    - proof: `npx tsx --test --test-name-pattern="parts of a module that is off say so" tests/modulesNav.test.ts` @ 2bb39b0c
 
-5. [ ] T50 Offer accepting findings and recording baselines only to operators
+5. [x] T50 Offer accepting findings and recording baselines only to operators
 
    - files: @web/src/App.vue @web/src/components/CodeQualityView.vue @web/src/components/release/ReleaseGate.vue @web/src/utils/releaseGate.ts @web/tests/modulesNav.test.ts
    - why: today the page shows both to everyone, and the server refuses them only after the click
    - rule: the server's own check stays as it is
    - covers: optional-modules#18
    - done when: `npx tsx --test --test-name-pattern="only operators are offered gate actions" tests/modulesNav.test.ts` in @web/ passes
-   - proof: —
+   - proof: `npx tsx --test --test-name-pattern="only operators are offered gate actions" tests/modulesNav.test.ts` @ 6f76609a
 
 6. [ ] T51 List every module under Settings, and offer `DIA_MODULES` in Compose and the docs
 
-   - files: @web/src/components/config/ModulesCard.vue (new) @web/src/components/RAGConfig.vue @web/src/utils/modules.ts @web/tests/modulesNav.test.ts @api/Python-Service/app/config/modules.yml (gains `purpose`, one sentence per module) @api/Python-Service/app/modules/http.py @api/Python-Service/app/tests/test_modules_registry.py @api/docker-compose.yml (`DIA_MODULES: ${DIA_MODULES:-}`) @api/.env.example @docs/installation.md @docs/architecture.md
+   - files: @web/src/components/config/ModulesCard.vue (new) @web/src/components/RAGConfig.vue @web/src/utils/modules.ts @web/tests/modulesNav.test.ts @api/Python-Service/app/config/modules.yml (gains `purpose`, one sentence per module) @api/Python-Service/app/modules/http.py @api/Python-Service/app/tests/test_modules_registry.py @api/docker-compose.yml (`DIA_MODULES: ${DIA_MODULES:-}`) @api/.env.example @docs/installation.md @docs/architecture.md @README.md
    - shows: audience, purpose, status, reason and missing settings of each module, read-only, for every signed-in user
    - docs: switching a module off starts no fewer containers yet, and its data is kept
    - order: last, because it makes the setting known to users

@@ -117,6 +117,39 @@ Environment files use single-line values; ambiguous dollar interpolation,
 multiline values, duplicate keys and symlinked environment files require manual
 resolution before configuration generation.
 
+## Choosing modules
+
+An install runs every module unless `DIA_MODULES` in `api/.env` selects some of them. The value is a list of module
+names and bundles, separated by commas:
+
+| Bundle | Modules |
+| --- | --- |
+| `developer` | `chat`, `frontend`, `schema`, `data-checks`, `check-ins`, `handoff`, `regression`, `test-checks`, `business-rules` |
+| `team` | `check-ins`, `handoff`, `regression`, `release-gate`, `code-quality`, `business-rules` |
+| `all` | every module, `runtime` included |
+
+`runtime` is in neither of the first two bundles, because it needs containers of its own: `DIA_MODULES=developer,runtime`
+adds it. A module brings the modules it requires, so `release-gate` also starts `regression`. Projects, indexing, search,
+data management and settings are the core and always run.
+
+After a change, recreate the API container and reload the web app:
+
+```bash
+cd api && docker compose up -d --no-deps python-api
+```
+
+A name that does not exist stops the API, and its log lists the valid names. **Settings > Modules** shows every signed-in
+user what each module is for, whether it runs, and which settings it lacks.
+
+What to know before switching a module off:
+
+- Its pages, API and background jobs stop for everyone, including IDE extensions and CI. They answer `module_disabled`
+  with the module's name.
+- Its data is kept, and still removed with its project or revision. The data is there again when the module is back on.
+- The same containers still start. Switching modules off does not lower the memory the stack needs yet.
+- A CI job that asks a switched-off release gate ends as `incomplete` and fails. A job that only records a deployed
+  commit passes with a warning. Jobs that pin an older version of the CI step show the HTTP error instead.
+
 ## Progress and recovery
 
 ```bash

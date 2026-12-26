@@ -9,6 +9,7 @@
 #           The core imports no module (tests/test_module_boundaries.py).
 # uses:     files of other modules this one reads only when that module is on, by module. Such an import stays
 #           inside a function, so this module loads without the other one.
+# purpose:  what the module is for, in one sentence; Settings > Modules shows it.
 # audience: developer, team or both. It decides which bundle holds the module, never who may open or do something.
 # views:    the web app's pages that show this module, as tab or tab/panel of the address. Two modules may share one.
 # settings: what the module or some of its features need. features: what is unavailable without it; required: the
@@ -21,6 +22,7 @@
 modules:
   core:
     title: Projects, indexing, code graph and shared services
+    purpose: Uploads or syncs projects, indexes them, searches their code and shows what a change affects. Always on.
     audience: both
     views: [files, data, logs, config]
     settings:
@@ -51,6 +53,7 @@ modules:
 
   chat:
     title: Chat
+    purpose: Answers questions about a project from its code and documents.
     entry: rag.module
     audience: developer
     views: [chat, config/prompt]
@@ -68,6 +71,7 @@ modules:
 
   frontend:
     title: UI map and API contracts
+    purpose: Maps the routes, components and requests of a front end, and checks them against API contracts.
     entry: projects.frontend.module
     audience: developer
     views: [ui-map, files/api-contracts]
@@ -88,6 +92,7 @@ modules:
 
   schema:
     title: Database schema
+    purpose: Shows a database schema, and edits it as a draft that becomes a migration.
     entry: analysis.schema_module
     audience: developer
     views: [schema]
@@ -110,6 +115,7 @@ modules:
 
   data-checks:
     title: Data checks and repair
+    purpose: Finds broken rows in a database and writes a reversible fix.
     entry: data_checks.module
     audience: developer
     views: [schema]
@@ -123,6 +129,7 @@ modules:
 
   runtime:
     title: Runtime
+    purpose: Records traces, database calls and host load from running applications.
     entry: telemetry.runtime_module
     audience: developer
     views: [runtime, config/runtime]
@@ -154,6 +161,7 @@ modules:
 
   check-ins:
     title: Check-ins and improvement plan
+    purpose: Plans follow-ups for open problems, and imports Sentry issues.
     entry: checkins.module
     audience: both
     views: [check-ins]
@@ -173,6 +181,7 @@ modules:
 
   handoff:
     title: Project handoff
+    purpose: Shows what changed while someone was away, and hands work over to a teammate.
     entry: handoff.module
     audience: both
     views: [handoff]
@@ -191,6 +200,7 @@ modules:
 
   regression:
     title: Regression check
+    purpose: Compares two revisions of a project, and lists what the change may break.
     entry: regression.module
     audience: both
     views: [code-quality/regression]
@@ -208,6 +218,7 @@ modules:
 
   test-checks:
     title: Test bootstrapper and checks for agent-written tests
+    purpose: Shows where to test first, and finds tests that a change weakened.
     entry: testguard.module
     audience: developer
     views: [code-quality/tests]
@@ -222,6 +233,7 @@ modules:
 
   release-gate:
     title: Release gate
+    purpose: Decides whether a commit may replace the one that runs in an environment, in the browser and in CI.
     entry: release.module
     audience: team
     views: [code-quality/release-gate]
@@ -231,6 +243,7 @@ modules:
 
   code-quality:
     title: Assessment
+    purpose: Scores a revision, lists its findings and measures performance.
     entry: code_quality.module
     audience: team
     views: [code-quality/assessment, code-quality/compare, code-quality/performance, code-quality/rules]
@@ -249,6 +262,7 @@ modules:
 
   business-rules:
     title: Business rules
+    purpose: Reads business rules from Outline, and links them to the code that implements them.
     entry: code_quality.business_rules_module
     audience: both
     views: [files/business-rules]

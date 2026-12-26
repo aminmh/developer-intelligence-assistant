@@ -7,8 +7,10 @@
 import type { Ref } from 'vue';
 
 export type ModuleInfo = {
-  name: string; title: string; audience: string; requires: string[]; views: string[];
+  name: string; title: string; purpose: string; audience: 'developer' | 'team' | 'both'; requires: string[]; views: string[];
   status: 'enabled' | 'disabled' | 'degraded'; reason: string | null; detail: string | null;
+  /** `configured` is null when only a project or the web app holds the setting, or the module does not run. */
+  settings: { name: string; title: string; required: boolean; features: string[]; configured: boolean | null; reason: string | null }[];
 };
 
 /** Every tab, in the order of the sidebar. */
@@ -16,7 +18,18 @@ export const APP_TABS = ['chat', 'files', 'code-quality', 'runtime', 'check-ins'
 export type AppTab = typeof APP_TABS[number];
 export const QUALITY_PANELS = ['assessment', 'compare', 'regression', 'tests', 'release-gate', 'performance', 'rules'] as const;
 export const KNOWLEDGE_PANELS = ['files', 'git-source', 'business-rules', 'api-contracts'] as const;
-export const CONFIG_PANELS = ['appearance', 'models', 'prompt', 'retrieval', 'tools', 'runtime', 'ide', 'reporting', 'frameworks'] as const;
+export const CONFIG_PANELS = ['appearance', 'models', 'prompt', 'retrieval', 'tools', 'runtime', 'ide', 'reporting', 'frameworks', 'modules'] as const;
+
+const AUDIENCE = { developer: 'Developers', team: 'Teams', both: 'Developers and teams' } as const;
+const STATUS = { enabled: 'On', disabled: 'Off', degraded: 'Needs attention' } as const;
+/** The rows of Settings > Modules (clause 9). `missing` holds only what the API checked and found absent. */
+export const moduleRows = (modules: ModuleInfo[]) => modules.map((module) => ({
+  name: module.name, title: module.title, purpose: module.purpose, audience: AUDIENCE[module.audience], state: module.status,
+  status: STATUS[module.status], reason: module.detail,
+  requires: module.requires.map((name) => modules.find((other) => other.name === name)?.title ?? name),
+  missing: module.settings.filter((setting) => setting.configured === false)
+    .map((setting) => ({ title: setting.title, reason: setting.reason, features: setting.features })),
+}));
 
 /** A module whose routes answer: neither switched off nor failed to load. */
 export const runs = (module: ModuleInfo) => module.status !== 'disabled' && module.reason !== 'failed_to_load';

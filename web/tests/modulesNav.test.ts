@@ -14,7 +14,8 @@ import { mountView, renderView } from './viewHarness';
 const manifest = readFileSync(fileURLToPath(new URL('../../api/Python-Service/app/config/modules.yml', import.meta.url)), 'utf8').split('\nmodules:\n')[1];
 const ROWS: ModuleInfo[] = manifest.split(/^  (?=[\w-]+:$)/m).slice(1).map((block) => {
   const list = (key: string) => (new RegExp(`^    ${key}: \\[(.*)\\]`, 'm').exec(block)?.[1] ?? '').split(',').map((item) => item.trim()).filter(Boolean);
-  return { name: block.split(':')[0], title: /^    title: (.*)$/m.exec(block)![1], audience: /^    audience: (.*)$/m.exec(block)![1],
+  return { name: block.split(':')[0], title: /^    title: (.*)$/m.exec(block)![1], purpose: /^    purpose: (.*)$/m.exec(block)![1],
+    audience: /^    audience: (.*)$/m.exec(block)![1] as ModuleInfo['audience'], settings: [],
     requires: list('requires'), views: list('views'), status: 'enabled', reason: null, detail: null };
 });
 const TITLES = Object.fromEntries(ROWS.map((row) => [row.name, row.title]));
@@ -168,4 +169,20 @@ test('only operators are offered gate actions', async () => {
   assert.match(operator, /Accept…/); assert.match(operator, /Record baseline/);
   assert.match(readFileSync(fileURLToPath(new URL('../src/components/CodeQualityView.vue', import.meta.url)), 'utf8'), /<ReleaseGate[^>]*:can-operate="mayOperate\(roles, /);
   assert.match(readFileSync(fileURLToPath(new URL('../src/App.vue', import.meta.url)), 'utf8'), /<CodeQualityView[^>]*:roles="authProjects"/);
+});
+
+test('Modules lists every module with its status and reason', async () => {
+  const setting = { name: 'live-scanner', title: 'Live scanner', required: false, features: ['Live checks'], configured: false, reason: 'LIVE_EGRESS_CONTROL_TOKEN is not set.' };
+  const modules = only('chat', 'code-quality').map((row) => (row.name === 'chat' ? { ...row, status: 'degraded' as const, reason: 'setting_missing', detail: 'No external chat model is set.' }
+    : row.name === 'code-quality' ? { ...row, settings: [setting, { ...setting, title: 'SonarQube worker', configured: null, reason: 'Set for each project.' }] } : row));
+  const html = await renderView('components/config/ModulesCard.vue', { modules });
+  const rows = Object.fromEntries([...html.matchAll(/<tr data-module="([\w-]+)">(.*?)<\/tr>/g)].map(([, name, row]) => [name, row.replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ')]));
+  assert.deepEqual(Object.keys(rows), ROWS.map((row) => row.name));
+  for (const row of ROWS) assert.ok(rows[row.name].includes(row.title) && rows[row.name].includes(row.purpose), row.name);
+  assert.match(rows.chat, /Developers Needs attention No external chat model is set\./);
+  assert.match(rows['release-gate'], /Also starts: Regression check Teams Off The module Release gate is switched off\. DIA_MODULES does not select it\./);
+  assert.match(rows['code-quality'], /Teams On Live scanner: LIVE_EGRESS_CONTROL_TOKEN is not set\. Not available: Live checks\./);
+  assert.equal(rows['code-quality'].includes('SonarQube worker'), false, 'a setting of each project is not missing here');
+  assert.match(await renderView('components/config/ModulesCard.vue', { modules: null }), /could not be read/);
+  assert.equal(viewsOf(only()).shown('config/modules'), true, 'every install and every user can open it');
 });

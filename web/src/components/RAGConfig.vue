@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Activity, Boxes, Check, Database, KeyRound, Layers3, MessageSquareText, Palette, Save, Wrench } from 'lucide-vue-next';
+import { Activity, Blocks, Boxes, Check, Database, KeyRound, Layers3, MessageSquareText, Palette, Save, Wrench } from 'lucide-vue-next';
 import type { AppearancePreferences, RAGConfig } from '../types';
 import { useUrlTab } from '../composables/useUrlTab';
 import { useModules } from '../composables/useModules';
 import { CONFIG_PANELS } from '../utils/modules';
 import ModuleOff from './ModuleOff.vue';
+import ModulesCard from './config/ModulesCard.vue';
 import AppearanceCard from './config/AppearanceCard.vue';
 import LlmProvidersCard from './config/LlmProvidersCard.vue';
 import ExternalModelCard from './config/ExternalModelCard.vue';
@@ -43,6 +44,7 @@ const sections: Array<{ value: ConfigSection; label: string; description: string
   { value: 'runtime', label: 'Runtime telemetry', description: 'ClickHouse and collectors', summary: '', icon: Activity },
   { value: 'ide', label: 'IDE extension', description: 'Tokens for API change alerts', summary: '', icon: KeyRound },
   { value: 'reporting', label: 'Automatic bug reporting', description: 'Report product failures to GitHub', summary: '', icon: Activity },
+  { value: 'modules', label: 'Modules', description: 'What this install runs', summary: 'Which parts of the app this install runs, and what each of them lacks.', icon: Blocks },
   { value: 'frameworks', label: 'Framework support', description: 'New Laravel, Symfony and front-end releases', summary: 'Which framework versions the analysis is verified against, and new releases it has not verified yet.', icon: Boxes },
 ];
 
@@ -122,6 +124,7 @@ const updateAppearance = <K extends keyof AppearancePreferences>(
           <div v-else-if="activeSection === 'ide'" class="st-legacy" data-own-head><IdeTokensCard /></div>
           <BugReportingCard v-else-if="activeSection === 'reporting'" />
           <FrameworkUpdatesCard v-else-if="activeSection === 'frameworks'" />
+          <ModulesCard v-else-if="activeSection === 'modules'" />
           </template>
 
           <div v-if="needsSave" class="st-savebar">

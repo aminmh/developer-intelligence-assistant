@@ -536,8 +536,8 @@ def test_status_reasons_and_degraded(monkeypatch, unregistered):
     assert "telemetry-clickhouse" in listed["runtime"]["detail"]
     assert listed["chat"]["detail"] == "No model."
     for name, item in listed.items():
-        assert (item["title"], item["audience"], item["requires"], item["views"]) == tuple(
-            modules[name][key] for key in ("title", "audience", "requires", "views")) and item["views"]
+        assert (item["title"], item["purpose"], item["audience"], item["requires"], item["views"]) == tuple(
+            modules[name][key] for key in ("title", "purpose", "audience", "requires", "views")) and item["views"]
         assert bool(item["detail"]) == (item["status"] != "enabled")
 
     settings = {setting["name"]: setting for setting in listed["code-quality"]["settings"]}
