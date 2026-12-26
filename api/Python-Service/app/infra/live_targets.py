@@ -18,6 +18,8 @@ import ssl
 from typing import Any
 from urllib.parse import urlsplit
 
+from infra.server_mode import deployment_mode
+
 LOCAL_DOCKER_HOST = "host.docker.internal"
 # Ports of this application's own services on the Docker host: the credential helper, analyzer
 # worker / telemetry ingress, MinIO, Qdrant, Neo4j, the collector, Keycloak and Outline.
@@ -170,12 +172,6 @@ def fill_route(template: str, values: dict[str, Any]) -> str:
 def replay_user_key(user_id: str) -> str:
     """The run-store key that marks this user's running replays; a live assessment part waits for them."""
     return f"replay:user:{sha256(user_id.encode('utf-8')).hexdigest()}"
-
-
-def deployment_mode() -> str:
-    """Return the explicit application deployment mode, failing closed on unknown values."""
-    value = os.environ.get("APP_DEPLOYMENT_MODE", "developer").strip().lower()
-    return value if value in {"developer", "production"} else "invalid"
 
 
 class PinnedHTTPS(http.client.HTTPSConnection):

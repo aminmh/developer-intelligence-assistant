@@ -105,6 +105,15 @@ class SnapshotRegistry:
                            "webhook_hook_id", "webhook_verified_at"):
                 if column not in source_columns:
                     db.execute(f"ALTER TABLE git_sources ADD COLUMN {column} TEXT")
+            # Tokens of outside services, encrypted (telemetry/connector_tokens.py). Projects can share a Git
+            # credential, so its token goes when the last source that uses it is removed or gets another one.
+            db.execute("""CREATE TABLE IF NOT EXISTS connector_tokens (
+                connector TEXT NOT NULL, credential_id TEXT NOT NULL, token_enc TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(connector, credential_id))""")
+            for name, event in (("removed", "DELETE"), ("replaced", "UPDATE OF credential_id")):
+                db.execute(f"""CREATE TRIGGER IF NOT EXISTS git_source_token_{name} AFTER {event} ON git_sources BEGIN
+                    DELETE FROM connector_tokens WHERE connector='git' AND credential_id=OLD.credential_id
+                        AND NOT EXISTS (SELECT 1 FROM git_sources WHERE credential_id=OLD.credential_id); END""")
             db.execute("""CREATE TABLE IF NOT EXISTS working_tree_grants (
                 grant_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_json TEXT NOT NULL,
                 token_sha256 TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -532,6 +541,27 @@ class SnapshotRegistry:
             row = db.execute("SELECT * FROM git_sources WHERE repository=? ORDER BY updated_at DESC LIMIT 1",
                              (repository,)).fetchone()
         return dict(row) if row else None
+
+    def has_git_credential(self, project_id: str, credential_id: str) -> bool:
+        with self._connect() as db:
+            return db.execute("SELECT 1 FROM git_sources WHERE project_id=? AND credential_id=?",
+                              (project_id, credential_id)).fetchone() is not None
+
+    def save_connector_token(self, connector: str, credential_id: str, token_enc: str) -> None:
+        with self._connect() as db:
+            db.execute("""INSERT INTO connector_tokens(connector, credential_id, token_enc) VALUES (?,?,?)
+                ON CONFLICT(connector, credential_id) DO UPDATE SET token_enc=excluded.token_enc,
+                updated_at=CURRENT_TIMESTAMP""", (connector, credential_id, token_enc))
+
+    def connector_token(self, connector: str, credential_id: str) -> str | None:
+        with self._connect() as db:
+            row = db.execute("SELECT token_enc FROM connector_tokens WHERE connector=? AND credential_id=?",
+                             (connector, credential_id)).fetchone()
+        return row["token_enc"] if row else None
+
+    def delete_connector_token(self, connector: str, credential_id: str) -> None:
+        with self._connect() as db:
+            db.execute("DELETE FROM connector_tokens WHERE connector=? AND credential_id=?", (connector, credential_id))
 
     def set_webhook_secret(self, user_id: str, project_id: str, *, secret_sha256: str | None,
                            secret_enc: str | None, hook_id: str | None = None) -> bool:

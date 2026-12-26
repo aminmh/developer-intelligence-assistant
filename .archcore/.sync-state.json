@@ -1176,6 +1176,26 @@
       "source": "api-alerts-and-requests/jetbrains-api-alert-plugin.spec.md",
       "target": "frontend-assist/contract-change-notifications.spec.md",
       "type": "depends_on"
+    },
+    {
+      "source": "planning/implement-planning.plan.md",
+      "target": "installation/public-server-mode.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "planning/implement-planning.plan.md",
+      "target": "planning/planning.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "installation/public-server-mode.spec.md",
+      "target": "installation/dia-runs-on-a-public-server-for-one-organization.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "planning/planning.spec.md",
+      "target": "planning/planning-is-two-modules-and-ranks-in-code.adr.md",
+      "type": "depends_on"
     }
   ]
 }

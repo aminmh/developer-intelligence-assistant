@@ -1,5 +1,7 @@
 # Local installation and recovery
 
+For a server that a team reaches over the internet, see [DIA on a public server](server-installation.md).
+
 From the complete downloaded application folder, run:
 
 ```bash

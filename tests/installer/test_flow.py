@@ -20,6 +20,7 @@ if action=='logs':
  for line in sys.stdin: print(line,end='',flush=True)
  sys.exit(0)
 with (state/'calls').open('a') as log: log.write(' '.join([action,*args])+'\\n')
+if action=='is-server': sys.exit(0 if os.environ.get('SERVER') else 1)
 if action=='valid': sys.exit(0 if (state/('stage-'+args[0])).exists() else 1)
 if action=='probe': sys.exit(1 if os.environ.get('INVALIDATE')==args[0] else 0)
 if action=='checkpoint': (state/('stage-'+args[0])).touch()

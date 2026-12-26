@@ -107,6 +107,13 @@ app/
   so module import is side-effect free.
 - **Browser access fails closed**: the web API requires an OIDC session. Upload and indexing writes
   require an operator or admin membership for the request's project; legacy uploads stay unattributed.
+- **Uploads are authorized before the first byte**: tusd asks `python-api` (`pre-create`), which checks the session
+  token and the size.
+- **A public server fails closed**: with `APP_DEPLOYMENT_MODE=production`, `infra/server_mode.py` and
+  `web/src/server/serverMode.ts` stop the start on a missing, default or short secret and name the setting, never its
+  value. Settings of the whole server are then for global administrators only.
+- **Tokens DIA keeps itself are encrypted**: `infra/app_secrets.py` (AES-GCM, key from `APP_SECRETS_KEY`). On a server
+  the Git source token goes there (`telemetry/connector_tokens.py`); locally it stays in the desktop helper.
 
 ## Web layout
 

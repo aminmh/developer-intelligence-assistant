@@ -21,7 +21,10 @@ services:
       RAG_CALLBACK_SECRET: ${RAG_CALLBACK_SECRET}
       # Modules and bundles to run (docs/installation.md, "Choosing modules"); empty runs all of them.
       DIA_MODULES: ${DIA_MODULES:-}
+      # production: a public server (docs/server-installation.md). The API then refuses unsafe secrets.
       APP_DEPLOYMENT_MODE: ${APP_DEPLOYMENT_MODE:-developer}
+      # Encrypts the tokens DIA keeps itself. Unset, a local install uses a key file in its data folder.
+      APP_SECRETS_KEY: ${APP_SECRETS_KEY:-}
       ANALYZER_WORKER_CA_FILE: /run/analyzer-tls/worker-ca.crt
       ANALYZER_WORKER_CLIENT_CERT_FILE: /run/analyzer-tls/api.crt
       ANALYZER_WORKER_CLIENT_KEY_FILE: /run/analyzer-tls/api.key
@@ -125,7 +128,9 @@ services:
       - -s3-endpoint=http://minio:9000
       - -max-size=2147483648
       - -hooks-http=http://python-api:9002/api/internal/tusd/hooks
-      - -hooks-enabled-events=post-finish
+      # pre-create: python-api refuses an upload without a valid session token before any byte is stored.
+      - -hooks-enabled-events=pre-create,post-finish
+      - -disable-download
       - -hooks-http-forward-headers=Authorization
       - -cors-allow-origin=${WEB_ORIGIN:-http://localhost:3000}
     environment:

@@ -7,6 +7,7 @@ import { CHECKIN_WEBHOOK_EVENTS, mapWebhookEvent } from './githubCheckins';
 import { checkAccess, findHook, providerTarget, registerHook, registryNow, requestTestDelivery, step, waitForDelivery, WEBHOOK_EVENTS,
   type Step } from './gitHandshake';
 import { moduleRunning, needs } from './modules';
+import { serverMode } from './serverMode';
 
 type AuthUser = { sub: string; email?: string; name?: string } | null;
 
@@ -99,6 +100,15 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   const callGitCredentialHelper = async (projectId: string, targetId: string,
     operation: 'code-quality-github-manage' | 'code-quality-github-fetch',
     method: 'POST' | 'DELETE', body: Record<string, unknown>) => {
+    if (serverMode()) {
+      // A public server has no desktop helper: the API keeps the token encrypted and answers in the helper's shape
+      // (.archcore/installation/public-server-mode.spec.md clause 9).
+      const action = method === 'DELETE' ? 'remove' : operation === 'code-quality-github-fetch' ? 'read' : body.action;
+      const response = await forward(`/telemetry/git/projects/${encodeURIComponent(projectId)}/credential`, null,
+        { method: 'POST', body: JSON.stringify({ action, credential_id: targetId, ...(action === 'save' ? { token: body.token } : {}) }),
+          signal: AbortSignal.timeout(15_000) });
+      return { response, data: await response.json().catch(() => ({ detail: 'The token store returned an invalid response.' })) as any };
+    }
     const token = helperAuthorization(operation, targetId, projectId);
     const path = operation === 'code-quality-github-fetch' ? '/code-quality-github-use' : '/code-quality-github';
     const response = await fetch(`${dependencies.helperUrl}${path}`, {
@@ -400,7 +410,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       const result = await callGitCredentialHelper(req.params.projectId, credentialId, 'code-quality-github-manage', 'POST',
         { action: 'save', token: req.body?.token });
       return res.status(result.response.status).json(result.data);
-    } catch { return res.status(503).json({ detail: 'The GitHub token could not be saved to the OS credential store.' }); }
+    } catch { return res.status(503).json({ detail: 'The Git token could not be saved.' }); }
   });
 
   app.get('/api/code-quality/projects/:projectId/git-source/credential', async (req, res) => {
@@ -431,7 +441,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       }
       const result = await callGitCredentialHelper(req.params.projectId, credentialId, 'code-quality-github-manage', 'DELETE', {});
       return res.status(result.response.status).json(result.data);
-    } catch { return res.status(503).json({ detail: 'The GitHub token could not be removed from the OS credential store.' }); }
+    } catch { return res.status(503).json({ detail: 'The Git token could not be removed.' }); }
   });
 
   app.post('/api/code-quality/projects/:projectId/git-source/sync', async (req, res) => {

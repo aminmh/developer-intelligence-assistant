@@ -125,6 +125,8 @@ services:
     env_file:
       - .env
     environment:
+      # production: a public server (docs/server-installation.md). The web server then refuses unsafe settings.
+      APP_DEPLOYMENT_MODE: ${APP_DEPLOYMENT_MODE:-developer}
       OLLAMA_URL: http://host.docker.internal:11434
       PYTHON_API_URL: http://python-api:9002
       RUNTIME_HELPER_URL: http://host.docker.internal:47831

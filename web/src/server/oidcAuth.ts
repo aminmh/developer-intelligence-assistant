@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import express, { type Request, type Response, type NextFunction } from 'express';
+import { serverMode } from './serverMode';
 
 type Role = 'viewer' | 'operator' | 'admin';
 type User = { sub: string; email?: string; name?: string };
@@ -633,6 +634,11 @@ export function authUserForIdeToken(header: string | undefined): IdeTokenUser | 
   if (!row.issued_by) return row.user;
   return { ...row.user, projects: row.projects ?? [], issued_by: row.issued_by, ...(row.ci_project ? { ci: true } : {}) };
 }
+/** Whether a request comes from a signed-in browser or a valid IDE or CI token, for checks before the session guard. */
+export function authIsKnownCaller(req: Request): boolean {
+  return Boolean(sessionUser(req) || authUserForIdeToken(req.headers.authorization));
+}
+
 // ── Check-in event and feed tokens (.archcore/check-in-calendar/check-in-event-tokens-and-calendar-feed.spec.md) ──
 
 export const EVENT_TOKEN_TTL_MS = 365 * 24 * 60 * 60 * 1000;
@@ -762,8 +768,11 @@ export function authCanRunRuntimeSetup(user: User): boolean {
   if (authIsGlobalAdmin(user)) return true;
   return liveMemberships(readStore()).some((row) => row.subject === user.sub && (row.role === 'operator' || row.role === 'admin'));
 }
+/** Who may change or read what belongs to the whole server. On a public server, the admin of one project may not
+ * (.archcore/installation/public-server-mode.spec.md clause 11). */
 function isAdmin(user: User): boolean {
   const store = readStore();
+  if (serverMode()) return isGlobalAdminIn(user, store);
   return isGlobalAdminIn(user, store) || store.memberships.some((row) => row.subject === user.sub && row.role === 'admin');
 }
 function isGlobalAdminIn(user: User, store: Store): boolean {
