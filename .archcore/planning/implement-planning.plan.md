@@ -15,12 +15,12 @@ Ship Planning on a public server: a ranked list of what to do next from the road
 
 ### Phase 1: Public server mode
 
-- [ ] T1 Move the encryption out of `telemetry/webhook_secrets.py` into `infra/app_secrets.py` and add the connector token store.
-- [ ] T2 Save and read the Git source token through the API in server mode.
-- [ ] T3 Check secrets and addresses when the API and the web server start in server mode.
-- [ ] T4 Limit whole-server settings to global admins in server mode.
-- [ ] T5 Add the server mode to the installer: public proxy, certificates, closed ports, preflight and verification.
-- [ ] T6 Write the setup, backup and restore guide.
+- [x] T1 Move the encryption out of `telemetry/webhook_secrets.py` into `infra/app_secrets.py` and add the connector token store. proof: `python -m pytest app/tests/test_app_secrets.py` @ 64713c44
+- [x] T2 Save and read the Git source token through the API in server mode. proof: `npx tsx --test tests/serverMode.test.ts` @ 64713c44
+- [x] T3 Check secrets and addresses when the API and the web server start in server mode. proof: `python -m pytest app/tests/test_server_mode.py` @ 64713c44
+- [x] T4 Limit whole-server settings to global admins in server mode. proof: `npx tsx --test tests/serverMode.test.ts` @ 64713c44
+- [x] T5 Add the server mode to the installer: public proxy, certificates, closed ports, preflight and verification. proof: `python3 -m unittest test_server_mode` in `tests/installer` @ 64713c44
+- [ ] T6 Write the setup, backup and restore guide. Written in @docs/server-installation.md; close it once its backup and restore steps have been tried in T7.
 - [ ] T7 Install on a test server and scan it from outside.
 
 ### Phase 2: Planning with roadmap files
