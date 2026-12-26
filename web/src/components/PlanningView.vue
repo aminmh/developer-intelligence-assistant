@@ -1,23 +1,26 @@
 <script setup lang="ts">
 // Planning: what the project picked in the header should do next. Contract: .archcore/planning/planning.spec.md.
-import { AlertTriangle, ClipboardList, History, ListOrdered, Map as MapIcon, UserCheck, Users } from 'lucide-vue-next';
+import { AlertTriangle, ClipboardList, History, Info, ListOrdered, Map as MapIcon, Scale, UserCheck, Users } from 'lucide-vue-next';
 import { computed, onUnmounted, ref, watch } from 'vue';
+import { useModules } from '../composables/useModules';
 import { useProjectScope } from '../composables/useProjectScope';
 import { useUrlTab } from '../composables/useUrlTab';
 import PlanAssign from './planning/PlanAssign.vue';
 import PlanDecisions from './planning/PlanDecisions.vue';
 import PlanInputs from './planning/PlanInputs.vue';
+import PlanMeasures from './planning/PlanMeasures.vue';
 import PlanMine from './planning/PlanMine.vue';
 import PlanRecommendation from './planning/PlanRecommendation.vue';
 import PlanRoadmap from './planning/PlanRoadmap.vue';
 import { planningCall } from './planning/planningCall';
 import { canOperate, messageOf, type Overview } from './planning/planningView';
 
-const TABS = ['recommendation', 'mine', 'assign', 'roadmap', 'inputs', 'decisions'] as const;
+const TABS = ['recommendation', 'mine', 'assign', 'roadmap', 'inputs', 'decisions', 'measures'] as const;
 type Tab = (typeof TABS)[number];
 const tabs = [{ id: 'recommendation' as Tab, label: 'Recommendation', icon: ListOrdered }, { id: 'mine' as Tab, label: 'My work', icon: UserCheck },
   { id: 'assign' as Tab, label: 'Assign', icon: Users }, { id: 'roadmap' as Tab, label: 'Roadmap', icon: MapIcon },
-  { id: 'inputs' as Tab, label: 'Inputs', icon: ClipboardList }, { id: 'decisions' as Tab, label: 'Decisions', icon: History }];
+  { id: 'inputs' as Tab, label: 'Inputs', icon: ClipboardList }, { id: 'decisions' as Tab, label: 'Decisions', icon: History },
+  { id: 'measures' as Tab, label: 'Measures', icon: Scale }];
 const POLL_MS = 3_000;
 
 const active = useUrlTab<Tab>({ values: TABS, fallback: 'recommendation' });
@@ -25,7 +28,19 @@ const scope = useProjectScope();
 const projectId = computed(() => scope.projectId.value || '');
 const call = computed(() => planningCall(projectId.value));
 const overview = ref<Overview | null>(null);
-const shown = computed(() => tabs.filter((tab) => tab.id !== 'assign' || (overview.value && canOperate(overview.value.role))));
+const modules = useModules();
+const measures = computed(() => planningCall(projectId.value, 'developer-measures'));
+const measurable = computed(() => overview.value?.role === 'admin' && modules.on('developer-measures'));
+const shown = computed(() => tabs.filter((tab) => (tab.id === 'assign' ? overview.value && canOperate(overview.value.role) : tab.id !== 'measures' || measurable.value)));
+/** What every member is told while people are measured. */
+const notice = ref<string[]>([]);
+async function readNotice() {
+  const project = projectId.value;
+  notice.value = [];
+  if (!project || !modules.on('developer-measures')) return;
+  try { const found = await measures.value<{ measures: string[] }>('/notice'); if (project === projectId.value) notice.value = found.measures ?? []; } catch { /* the page works without it */ }
+}
+watch([projectId, () => modules.on('developer-measures')], () => void readNotice(), { immediate: true });
 const error = ref('');
 let timer: ReturnType<typeof setTimeout> | undefined;
 let latest = 0;
@@ -51,6 +66,8 @@ onUnmounted(() => { latest += 1; clearTimeout(timer); });
     <template v-else>
       <nav class="cq-tabs pl-tabs" role="tablist" aria-label="Planning sections"><button v-for="tab in shown" :id="`planning-${tab.id}-tab`" :key="tab.id" type="button" role="tab"
         :aria-selected="active === tab.id" aria-controls="planning-panel" @click="active = tab.id"><component :is="tab.icon" aria-hidden="true" />{{ tab.label }}</button></nav>
+      <details v-if="notice.length" class="rt-note pl-notice"><summary><Info aria-hidden="true" />This project measures how each developer's work turns out. What is measured?</summary>
+        <ul class="pl-list"><li v-for="text in notice" :key="text">{{ text }}</li></ul><p class="pl-text">Only admins of this project can see the figures, and DIA logs every look. They don't influence which tasks are suggested to you. Ask a project admin about your figures, or to correct a wrong one.</p></details>
       <p v-if="error" class="rt-banner" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span class="rt-banner-text">{{ error }}</span><button type="button" class="rt-btn rt-btn-sm" @click="load">Try again</button></p>
       <p v-if="!overview && !error" class="rt-hint" role="status">Loading the plan…</p>
       <div v-if="overview" id="planning-panel" :key="projectId" role="tabpanel" :aria-labelledby="`planning-${active}-tab`">
@@ -60,6 +77,8 @@ onUnmounted(() => { latest += 1; clearTimeout(timer); });
         <PlanRoadmap v-else-if="active === 'roadmap'" :overview="overview" :call="call" @reload="load" />
         <PlanInputs v-else-if="active === 'inputs'" :overview="overview" :call="call" @reload="load" />
         <PlanDecisions v-else-if="active === 'decisions'" :call="call" />
+        <PlanMeasures v-else-if="active === 'measures' && measurable" :call="measures" />
+        <p v-else-if="active === 'measures'" class="rt-hint">There is nothing to show here.</p>
         <p v-else class="rt-hint">Only operators of this project can assign tasks.</p>
       </div>
     </template>
@@ -69,6 +88,9 @@ onUnmounted(() => { latest += 1; clearTimeout(timer); });
 <!-- Shared by the panels in components/planning. -->
 <style>
 .pl-tabs { align-self: flex-start; }
+.pl-notice { display: block; }
+.pl-notice summary { cursor: pointer; }
+.pl-notice summary svg { display: inline; width: 0.875rem; height: 0.875rem; margin-right: 0.375rem; vertical-align: -0.125em; }
 .pl-stack { display: flex; flex-direction: column; gap: 0.75rem; }
 .pl-grow { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
 .pl-plain { margin: 0; padding: 0; list-style: none; }

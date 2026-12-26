@@ -18,6 +18,8 @@ export const APP_TABS = ['chat', 'files', 'code-quality', 'runtime', 'check-ins'
 export type AppTab = typeof APP_TABS[number];
 export const QUALITY_PANELS = ['assessment', 'compare', 'regression', 'tests', 'release-gate', 'performance', 'rules'] as const;
 export const KNOWLEDGE_PANELS = ['files', 'git-source', 'business-rules', 'api-contracts'] as const;
+/** A part of Planning that belongs to another module. */
+export const PLANNING_PANELS = ['measures'] as const;
 export const CONFIG_PANELS = ['appearance', 'models', 'prompt', 'retrieval', 'tools', 'runtime', 'ide', 'reporting', 'frameworks', 'modules'] as const;
 
 const AUDIENCE = { developer: 'Developers', team: 'Teams', both: 'Developers and teams' } as const;

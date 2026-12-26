@@ -128,10 +128,10 @@ names and bundles, separated by commas:
 | --- | --- |
 | `developer` | `chat`, `frontend`, `schema`, `data-checks`, `check-ins`, `handoff`, `planning`, `regression`, `test-checks`, `business-rules` |
 | `team` | `check-ins`, `handoff`, `planning`, `regression`, `release-gate`, `code-quality`, `business-rules` |
-| `all` | every module, `runtime` included |
+| `all` | every module, `runtime` and `developer-measures` included |
 
 `runtime` is in neither of the first two bundles, because it needs containers of its own: `DIA_MODULES=developer,runtime`
-adds it. A module brings the modules it requires, so `release-gate` also starts `regression`. Projects, indexing, search,
+adds it. `developer-measures` compares people, so it is added by name too: `DIA_MODULES=team,developer-measures`. A module brings the modules it requires, so `release-gate` also starts `regression`. Projects, indexing, search,
 data management and settings are the core and always run.
 
 After a change, recreate the API container and reload the web app:

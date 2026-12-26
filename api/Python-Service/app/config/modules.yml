@@ -212,6 +212,19 @@ modules:
     packages:
       - planning
 
+  developer-measures:
+    title: Developer measures
+    purpose: Shows project admins how each developer's work on the plan turned out. A project admin switches it on.
+    entry: developer_measures.module
+    audience: team
+    bundled: false         # it measures people, so an install selects it by name, or with "all"
+    views: [planning/measures]
+    requires: [planning]
+    uses:
+      handoff: [handoff.attribution]
+    packages:
+      - developer_measures
+
   regression:
     title: Regression check
     purpose: Compares two revisions of a project, and lists what the change may break.

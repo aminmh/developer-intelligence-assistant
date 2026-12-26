@@ -96,11 +96,26 @@ test('an import saves only the ticked tasks, against the version it was compared
 test('the page loads the picked project and shows the reason when that fails', async () => {
   const view = mountView('components/PlanningView.vue', { respond: (_request: Request) => overview() });
   await view.settle();
-  assert.equal(view.requests[0].url, '/api/planning/projects/shop');
+  assert.deepEqual(view.requests.map((request) => request.url).sort(), ['/api/developer-measures/projects/shop/notice', '/api/planning/projects/shop']);
   assert.equal(view.state.overview.value.recommendation.version, 3);
   const refused = mountView('components/PlanningView.vue', { respond: () => Response.json({ detail: 'Planning is unavailable.' }, { status: 502 }) });
   await refused.settle();
   assert.equal(refused.state.error.value, 'Planning is unavailable.');
+});
+
+test('every member is told that people are measured, and only an admin gets the tab with the figures', async () => {
+  const open = async (role: Overview['role'], options: object = {}) => {
+    const view = mountView('components/PlanningView.vue', { respond: (request: Request) => (request.url.includes('/notice') ? { on: true, measures: ['Tasks you finished'] } : overview({ role })), ...options });
+    await view.settle();
+    return { notice: [...view.state.notice.value], tabs: view.state.shown.value.map((tab: { id: string }) => tab.id), asked: view.requests.map((request) => request.url) };
+  };
+  for (const role of ['viewer', 'operator'] as const) {
+    const seen = await open(role);
+    assert.deepEqual([seen.notice, seen.tabs.includes('measures')], [['Tasks you finished'], false], role);
+  }
+  assert.ok((await open('admin')).tabs.includes('measures'));
+  const off = await open('admin', { modules: [{ name: 'developer-measures', title: 'Developer measures', views: ['planning/measures'], status: 'disabled', reason: 'not_selected' }] });
+  assert.deepEqual([off.notice, off.tabs.includes('measures'), off.asked], [[], false, ['/api/planning/projects/shop']]);
 });
 
 test('only an admin can switch the external model on', async () => {

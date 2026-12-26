@@ -47,14 +47,14 @@ Module catalog. Modules, audiences and `requires` match the manifest; the other 
 | `release-gate` | team | `regression` | — | — | — |
 | `runtime` | developer | — | telemetry-clickhouse (local storage only), telemetry-clickhouse-router, runtime-ssh-tunnel, telemetry-collector-runtime, telemetry-collector-reloader | Docker host | chat model (request analysis) |
 | `business-rules` | both | — | — | — | Outline (the installer's existing `outline` choice); chat model (rule checks, test skeletons) |
-| `planning` (roadmap, ranking; planned: assignment, next task) | both | — | — | — | chat model (reasons, items from text); planned: Jira, GitLab |
-| `developer-measures` (planned; outside the bundles) | team | `planning` | — | — | — |
+| `planning` (roadmap, ranking, assignment, next task) | both | — | — | — | chat model (reasons, items from text); Jira and GitLab, set per project |
+| `developer-measures` (outside the bundles; off in each project at first) | team | `planning` | — | — | — |
 | auth (bundled Keycloak) | — | — | keycloak | no external OIDC issuer | — |
 
-Bundles: `developer` and `team` each hold every module whose audience is theirs or `both`, except `runtime`; `all` = every module, `runtime` included. Today that is:
+Bundles: `developer` and `team` each hold every module whose audience is theirs or `both`, except those with `bundled: false` (`runtime`, `developer-measures`); `all` = every module. Today that is:
 
-- `developer`: chat, frontend, schema, data-checks, check-ins, handoff, regression, test-checks, business-rules
-- `team`: check-ins, handoff, regression, release-gate, code-quality, business-rules
+- `developer`: chat, frontend, schema, data-checks, check-ins, handoff, planning, regression, test-checks, business-rules
+- `team`: check-ins, handoff, planning, regression, release-gate, code-quality, business-rules
 
 Installer question (fresh interactive installs):
 

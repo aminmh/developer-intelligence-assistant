@@ -15,7 +15,8 @@ import { installOidcAuth, authRoleFor, authIsGlobalAdmin, authCanRunRuntimeSetup
   authIssueFeedToken, authFeedTokenStatus, authRevokeFeedToken, authUserForFeedToken,
   authIsKnownCaller, authOnMembershipChange, authOnSignIn, authMemberships, authGitProject } from './src/server/oidcAuth';
 import { registerHandoffRoutes } from './src/server/handoffRoutes';
-import { registerPlanningRoutes } from './src/server/planningRoutes';
+import { registerDeveloperMeasuresRoutes } from './src/server/developerMeasuresRoutes';
+import { registerPlanningRoutes, type PlanningDependencies } from './src/server/planningRoutes';
 import { registerDataAdminRoutes } from './src/server/dataAdminRoutes';
 import { createCredentialHelper, registerCodeQualityRoutes } from './src/server/codeQualityRoutes';
 import { registerSentryRoutes } from './src/server/sentryRoutes';
@@ -421,12 +422,14 @@ async function startServer() {
     projectRole: (user, projectId) => (!user ? null : authIsGlobalAdmin(user) ? 'admin' : authRoleFor(user, projectId)),
     memberships: authMemberships,
   });
-  registerPlanningRoutes(app, {
+  const planning: PlanningDependencies = {
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,
     getUser: (res) => (res.locals as any).authUser,
     projectRole: (user, projectId) => (!user ? null : authIsGlobalAdmin(user) ? 'admin' : authRoleFor(user, projectId)),
-  });
+  };
+  registerPlanningRoutes(app, planning);
+  registerDeveloperMeasuresRoutes(app, planning);
   authOnMembershipChange((change) => void handoff.membershipChanged(change));
   authOnSignIn((user) => void handoff.signedIn(user));
   registerRegressionRoutes(app, {

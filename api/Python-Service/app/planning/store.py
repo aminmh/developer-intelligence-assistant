@@ -125,18 +125,16 @@ def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid4().hex}"
 
 
-class PlanningStore:
-    def __init__(self, path: Path | str | None = None):
-        if path is None:
-            from data_admin.paths import sqlite_files
+class ProjectStore:
+    """A SQLite file whose tables all hold ``project_id``."""
 
-            path = sqlite_files()["planning"]
+    def __init__(self, path: Path | str, schema: tuple[str, ...], added_columns: tuple[tuple[str, str, str], ...] = ()):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
-            for statement in _SCHEMA:
+            for statement in schema:
                 db.execute(statement)
-            for table, column, kind in _ADDED_COLUMNS:  # a file made by an earlier version
+            for table, column, kind in added_columns:  # a file made by an earlier version
                 if column not in {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
@@ -182,6 +180,15 @@ class PlanningStore:
         with self.connect() as db:
             if not db.execute(f"DELETE FROM {table} WHERE project_id=? AND {id_column}=?", (project_id, row_id)).rowcount:
                 raise KeyError(row_id)
+
+
+class PlanningStore(ProjectStore):
+    def __init__(self, path: Path | str | None = None):
+        if path is None:
+            from data_admin.paths import sqlite_files
+
+            path = sqlite_files()["planning"]
+        super().__init__(path, _SCHEMA, _ADDED_COLUMNS)
 
     # ---- settings ----------------------------------------------------------------------------------------------------
 

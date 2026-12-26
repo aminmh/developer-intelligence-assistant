@@ -73,6 +73,13 @@ class GitLabClient:
     def commit_emails(self, iid: int) -> set[str]:
         return {str(row.get("author_email") or "").strip().lower() for row in self._pages(f"/merge_requests/{int(iid)}/commits", {})} - {""}
 
+    def discussions(self, iid: int) -> list[dict[str, Any]]:
+        return self._pages(f"/merge_requests/{int(iid)}/discussions", {})
+
+    def changed_lines(self, iid: int) -> int:
+        """Added and removed lines. GitLab leaves the text of a very large file out, so such a file counts as nothing."""
+        return sum(line[:1] in ("+", "-") for row in self._pages(f"/merge_requests/{int(iid)}/diffs", {}) for line in str(row.get("diff") or "").splitlines())
+
 
 def _purpose(project_id: str, repository: str) -> str:
     return f"planning:gitlab:{project_id}:{repository}"
@@ -142,11 +149,11 @@ def _token(store: PlanningStore, row: dict[str, Any]) -> str:
 
 def usable(merge: dict[str, Any], since: str) -> bool:
     """A finished piece of work that was merged after the repository was linked."""
-    at = _utc(merge.get("merged_at"))
+    at = utc(merge.get("merged_at"))
     return merge.get("state") == "merged" and bool(at) and at >= since and not _LONG_LIVED.fullmatch(str(merge.get("source_branch") or ""))
 
 
-def _utc(value: Any) -> str:
+def utc(value: Any) -> str:
     try:
         return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(timezone.utc).isoformat()
     except ValueError:
@@ -160,7 +167,7 @@ def describe(merge: dict[str, Any], jira_projects: list[str]) -> dict[str, Any]:
     keys = [key for key in dict.fromkeys(JIRA_KEY.findall(named)) if key.rpartition("-")[0] in jira_projects]
     url = str(merge.get("web_url") or "")
     return {"iid": int(merge["iid"]), "title": str(merge.get("title") or "")[:300], "url": url if url.startswith("https://") else "", "author": str(author.get("name") or "")[:200],
-            "author_username": str(author.get("username") or "")[:200], "merged_at": _utc(merge.get("merged_at")), "keys": keys[:20]}
+            "author_username": str(author.get("username") or "")[:200], "merged_at": utc(merge.get("merged_at")), "keys": keys[:20]}
 
 
 def person_for(people: list[dict[str, Any]], merge: dict[str, Any], emails: set[str]) -> dict[str, Any] | None:
