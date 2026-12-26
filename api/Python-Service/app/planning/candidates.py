@@ -124,6 +124,11 @@ def local_inputs(store: PlanningStore, project_id: str) -> dict[str, Any]:
             "duplicates": sorted((row["candidate_id"], row["target_id"]) for row in confirmed if row["kind"] == "duplicate")}
 
 
+def prompt_inputs(store: PlanningStore, project_id: str) -> dict[str, Any]:
+    """The inputs with the names of the team, which are removed from every prompt."""
+    return local_inputs(store, project_id) | {"people": [name for row in store.rows("planning_people", project_id) for name in (row["display"], row["jira_name"])]}
+
+
 def inputs_hash(inputs: dict[str, Any]) -> str:
     """Changes when an input does. Times and authors are left out: they change nothing in the ranking."""
     kept = {name: [{key: value for key, value in row.items() if not key.endswith(("_at", "_by"))} if isinstance(row, dict) else row

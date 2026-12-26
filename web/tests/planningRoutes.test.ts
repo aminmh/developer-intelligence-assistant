@@ -10,7 +10,7 @@ const ID = `prq_${'a'.repeat(32)}`;
 
 /** A stub Python API that records what reached it, and the web routes with a fixed signed-in user. */
 async function withServers(user: string | null, run: (base: string, received: any[]) => Promise<void>,
-  answer: (req: http.IncomingMessage) => { status: number; body?: unknown } = () => ({ status: 200, body: { ok: true } })) {
+  answer: (req: http.IncomingMessage) => { status: number; body?: unknown } = () => ({ status: 200, body: { ok: true } }), who: object = {}) {
   const received: any[] = [];
   const python = http.createServer((req, res) => {
     const parts: Buffer[] = [];
@@ -23,7 +23,7 @@ async function withServers(user: string | null, run: (base: string, received: an
   await new Promise((resolve) => python.once('listening', resolve));
   const app = express();
   app.use(express.json());
-  app.use((_req, res, next) => { if (user) res.locals.authUser = { sub: user }; next(); });
+  app.use((_req, res, next) => { if (user) res.locals.authUser = { sub: user, ...who }; next(); });
   registerPlanningRoutes(app, { apiUrl: `http://127.0.0.1:${(python.address() as AddressInfo).port}`, internalSecret: 'secret',
     getUser: (res) => res.locals.authUser, projectRole: (who, project) => (project === 'shop' ? ROLES[who?.sub ?? ''] ?? null : null) });
   const web = app.listen(0, '127.0.0.1');
@@ -34,8 +34,9 @@ async function withServers(user: string | null, run: (base: string, received: an
 const OPERATOR: [string, string][] = [['PATCH', `/requests/${ID}`], ['DELETE', `/requests/${ID}`], ['POST', '/imports/apply'], ['POST', '/imports/preview'],
   ['DELETE', `/roadmaps/${ID}`], ['PATCH', `/items/${ID}`], ['POST', '/goals'], ['PUT', `/goals/${ID}`], ['DELETE', `/goals/${ID}`], ['POST', '/capacity'],
   ['DELETE', `/capacity/${ID}`], ['POST', '/recommendations'], ['POST', `/recommendations/${ID}/decisions`], ['PUT', `/suggestions/${ID}`],
-  ['POST', '/jira/links'], ['DELETE', `/jira/links/${ID}`], ['POST', '/jira/sync']];
-const MEMBER: [string, string][] = [['GET', ''], ['GET', '/decisions'], ['POST', '/requests']];
+  ['POST', '/jira/links'], ['DELETE', `/jira/links/${ID}`], ['POST', '/jira/sync'], ['GET', '/team'], ['PATCH', `/team/${ID}`], ['GET', '/assignments'],
+  ['POST', '/assignments']];
+const MEMBER: [string, string][] = [['GET', ''], ['GET', '/decisions'], ['POST', '/requests'], ['GET', '/me'], ['POST', '/me/claim']];
 const ADMIN: [string, string][] = [['PUT', '/settings'], ['PUT', '/jira'], ['DELETE', '/jira'], ['POST', '/jira/check']];
 
 async function statuses(base: string, project: string, routes: [string, string][]) {
@@ -97,8 +98,24 @@ test('answers keep their status, say what is wrong with a field, and never forwa
   }, (req) => (req.method === 'DELETE' ? { status: 204 } : { status: 422, body: { detail: [{ msg: 'Value error, A Jira key looks like SHOP-123.' }] } }));
 });
 
-test('only adding a request is a write that every member may do', () => {
+test('an address reaches the API only when the provider verified it, and only for the caller\'s own page', async () => {
+  const about = async (who: object, address: string) => {
+    let headers: any;
+    await withServers('vera', async (base, received) => {
+      await fetch(`${base}/shop${address}`, { headers: { 'X-User-Verified-Email': 'ann@example.com', 'X-User-Label': 'Ann' } });
+      headers = received[0].headers;
+    }, undefined, who);
+    return [headers['x-user-verified-email'], headers['x-user-label']];
+  };
+  assert.deepEqual(await about({ email: 'vera@example.com', email_verified: true, name: 'Véra' }, '/me'), ['vera@example.com', 'V%C3%A9ra']);
+  assert.deepEqual(await about({ email: 'vera@example.com', name: 'Vera' }, '/me'), [undefined, 'Vera']);
+  assert.deepEqual(await about({ email: 'a@b.c\r\nX-User-Id: ada', email_verified: true }, '/me').then(([email]) => email), undefined);
+  assert.deepEqual(await about({ email: 'vera@example.com', email_verified: true }, ''), [undefined, undefined]);
+});
+
+test('a viewer writes a request and what concerns only themselves', () => {
   assert.equal(isMemberRequest('POST', '/planning/projects/shop/requests'), true);
+  assert.equal(isMemberRequest('POST', '/planning/projects/shop/me/claim'), true);
   for (const [method, address] of [['PATCH', '/planning/projects/shop/requests'], ['POST', `/planning/projects/shop/requests/${ID}`], ['POST', '/planning/projects/shop/goals'],
     ['POST', '/x/planning/projects/shop/requests'], ['POST', '/planning/projects/a/b/requests']]) assert.equal(isMemberRequest(method, address), false, `${method} ${address}`);
 });

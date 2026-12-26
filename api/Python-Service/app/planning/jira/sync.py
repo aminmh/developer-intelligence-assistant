@@ -11,7 +11,7 @@ import logging
 from typing import Any
 
 from infra.public_https import RemoteError
-from planning import values
+from planning import team, values
 from planning.jira.client import FIELDS, JiraClient, without_order
 from planning.jira.connection import find_fields
 from planning.jira.links import LinkRefused, resolve
@@ -74,6 +74,17 @@ def row_of(issue: dict[str, Any], fields: dict[str, str | None], link_ids: list[
             "history_json": json.dumps(history_of(issue)), "link_ids_json": json.dumps(sorted(link_ids)), "seen_at": now_iso()}
 
 
+def people_of(issues: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The assignees by their Jira name. The key is what the change history uses for the same person."""
+    found = {}
+    for issue in issues:
+        person = (issue.get("fields") or {}).get("assignee") or {}
+        if person.get("name"):
+            found[str(person["name"])] = {"jira_key": person.get("key") or person["name"], "display": str(person.get("displayName") or person["name"])[:200],
+                                          "email": str(person.get("emailAddress") or "").strip().lower()[:254] or None}
+    return found
+
+
 def named_keys(store: PlanningStore, project_id: str, client: JiraClient) -> list[str]:
     keys = {row["jira_key"] for table in ("planning_items", "planning_requests") for row in store.rows(table, project_id) if row["jira_key"]}
     return sorted(key for key in keys if key.rpartition("-")[0] in client.projects)[:MAX_NAMED_KEYS]
@@ -107,13 +118,14 @@ def sync(store: PlanningStore, project_id: str, client: JiraClient, *, full: boo
                 _stop_when_down(exc)
                 failed.add(link["link_id"])
                 link["error"] = str(exc) if isinstance(exc, (RemoteError, LinkRefused)) else "Jira returned an answer DIA doesn't understand."
-        rows, secured = _issues(client, jobs, fields, failed, links, connection)
+        rows, secured, people = _issues(client, jobs, fields, failed, links, connection)
         sprints = [row | {"board_id": link["board_id"]} for link in links if link["board_id"] and link["link_id"] not in failed for row in client.sprints(link["board_id"])]
     except RemoteError as exc:
         # A refused token is not tried again by itself: repeated failures can lock the shared account.
         store.update("planning_jira", "project_id", project_id, project_id, {"last_error": str(exc), "paused": int(exc.code == "jira_credentials")})
         raise
     _store(store, project_id, rows, secured, sprints, links, failed, full)
+    team.meet(store, project_id, people)
     errors = [link["error"] for link in links if link["link_id"] in failed]
     store.update("planning_jira", "project_id", project_id, project_id, {
         "last_sync_at": started, **({"last_full_at": started, "left_out": len(secured)} if full else {}), "last_error": errors[0] if errors else None, "paused": 0,
@@ -127,7 +139,7 @@ def _stop_when_down(exc: Exception) -> None:
 
 
 def _issues(client: JiraClient, jobs: list[tuple[str, str, bool]], fields: dict[str, str | None], failed: set[str], links: list[dict[str, Any]],
-            connection: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], set[str]]:
+            connection: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], set[str], dict[str, dict[str, Any]]]:
     issues: dict[str, tuple[dict[str, Any], list[str]]] = {}
     secured: set[str] = set()
     kept = f"(statusCategory != Done OR updated >= -{KEEP_DAYS}d)"
@@ -149,7 +161,7 @@ def _issues(client: JiraClient, jobs: list[tuple[str, str, bool]], fields: dict[
             for link in links:
                 if link["link_id"] == link_id:
                     link["error"] = str(exc)
-    return {key: row_of(issue, fields, link_ids) for key, (issue, link_ids) in issues.items()}, secured
+    return {key: row_of(issue, fields, link_ids) for key, (issue, link_ids) in issues.items()}, secured, people_of([issue for issue, _links in issues.values()])
 
 
 def _store(store: PlanningStore, project_id: str, rows: dict[str, dict[str, Any]], secured: set[str], sprints: list[dict[str, Any]],

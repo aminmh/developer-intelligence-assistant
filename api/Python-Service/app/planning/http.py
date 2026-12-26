@@ -165,7 +165,8 @@ class CapacityBody(_Body):
 
 
 class SettingsBody(_Body):
-    model_consent: bool
+    model_consent: bool | None = None
+    velocity_enabled: bool | None = None
 
 
 class SuggestionBody(_Body):
@@ -215,7 +216,7 @@ def overview(project: Project) -> dict[str, Any]:
     names = {row["goal_id"]: row["title"] for row in store.rows("planning_goals", project)}
     items = [row | {"goal": names.get(row["goal_id"], "")} for row in store.rows("planning_items", project, "position")]
     return {"model": {"consent": store.model_consent(project), "configured": llm.remote_configured()},
-            "jira": jira_view(store, project),
+            "jira": jira_view(store, project), "velocity_enabled": store.velocity_enabled(project),
             "roadmaps": [{key: value for key, value in row.items() if key != "layout_json"} | {"items": [item for item in items if item["roadmap_id"] == row["roadmap_id"]]}
                          for row in store.rows("planning_roadmaps", project)],
             "goals": store.rows("planning_goals", project), "requests": store.rows("planning_requests", project, "created_at DESC"),
@@ -225,8 +226,12 @@ def overview(project: Project) -> dict[str, Any]:
 
 @router.put("/settings")
 def save_settings(project: Project, body: SettingsBody, actor: Actor) -> dict[str, Any]:
-    _store().set_model_consent(project, body.model_consent, actor=actor)
-    return {"model_consent": body.model_consent}
+    store = _store()
+    if body.model_consent is not None:
+        store.set_model_consent(project, body.model_consent, actor=actor)
+    if body.velocity_enabled is not None:
+        store.set_velocity_enabled(project, body.velocity_enabled, actor=actor)
+    return {"model_consent": store.model_consent(project), "velocity_enabled": store.velocity_enabled(project)}
 
 
 # ---- importing a roadmap ---------------------------------------------------------------------------------------------
@@ -285,7 +290,7 @@ def _preview(project: str, filename: str, data: bytes, options: dict[str, Any]) 
 
 
 def _suggested(store: PlanningStore, project: str, passages: list[dict[str, str]]) -> list[dict[str, Any]]:
-    from planning.candidates import local_inputs
+    from planning.candidates import prompt_inputs
     from planning.recommendation import ModelAnswerError, items_from_passages, known_names
     from runtime.remote_answer import failure_message
 
@@ -294,7 +299,7 @@ def _suggested(store: PlanningStore, project: str, passages: list[dict[str, str]
     if not passages:
         raise HTTPException(422, "The file has no running text to read.")
     try:
-        return items_from_passages(passages, known_names(local_inputs(store, project)), _model_call())
+        return items_from_passages(passages, known_names(prompt_inputs(store, project)), _model_call())
     except ModelAnswerError as exc:
         raise HTTPException(502, str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 — the model's error text may echo the document

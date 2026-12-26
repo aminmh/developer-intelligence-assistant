@@ -43,7 +43,7 @@ def recommend(store: PlanningStore, project_id: str, *, actor: str, model_call: 
     note = model_blocked(store, project_id)
     if note is None:
         try:
-            narrative, proposals, model = explain(with_descriptions(ranking, lambda keys: _descriptions(store, project_id, keys)), candidates.local_inputs(store, project_id), model_call)
+            narrative, proposals, model = explain(with_descriptions(ranking, lambda keys: _descriptions(store, project_id, keys)), candidates.prompt_inputs(store, project_id), model_call)
         except ModelAnswerError as exc:
             note = f"{exc} The ranking is complete without its reasons."
         except Exception as exc:  # noqa: BLE001 — the model's error text may echo the prompt; keep the type only

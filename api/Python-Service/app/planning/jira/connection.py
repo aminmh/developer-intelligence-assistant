@@ -74,7 +74,7 @@ def save(store: PlanningStore, project_id: str, *, base_url: str, username: str,
 
 
 def _forget(db: Any, project_id: str) -> None:
-    for table in ("planning_jira_links", "planning_jira_issues", "planning_jira_sprints"):
+    for table in ("planning_jira_links", "planning_jira_issues", "planning_jira_sprints", "planning_people"):
         db.execute(f"DELETE FROM {table} WHERE project_id=?", (project_id,))
 
 

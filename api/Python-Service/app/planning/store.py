@@ -16,7 +16,8 @@ from uuid import uuid4
 
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS planning_settings (
-        project_id TEXT PRIMARY KEY, model_consent INTEGER NOT NULL DEFAULT 0, updated_by TEXT, updated_at TEXT)""",
+        project_id TEXT PRIMARY KEY, model_consent INTEGER NOT NULL DEFAULT 0, updated_by TEXT, updated_at TEXT,
+        velocity_enabled INTEGER NOT NULL DEFAULT 0)""",
     """CREATE TABLE IF NOT EXISTS planning_roadmaps (
         roadmap_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, filename TEXT NOT NULL,
         version INTEGER NOT NULL, layout_json TEXT NOT NULL DEFAULT '{}', imported_by TEXT NOT NULL,
@@ -76,10 +77,23 @@ _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS planning_jira_sprints (
         project_id TEXT NOT NULL, board_id TEXT NOT NULL, sprint_id TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL,
         start_at TEXT, end_at TEXT, PRIMARY KEY (project_id, board_id, sprint_id))""",
+    # The team (planning/team.py). Jira supplies name, key and e-mail; an operator decides who belongs. ``subject`` is the
+    # DIA account an operator confirmed; ``claim_*`` is a member saying "this is me", which counts only once confirmed.
+    """CREATE TABLE IF NOT EXISTS planning_people (
+        person_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, jira_name TEXT NOT NULL, jira_key TEXT, display TEXT NOT NULL,
+        email TEXT, status TEXT NOT NULL DEFAULT 'suggested', area TEXT NOT NULL DEFAULT '', availability INTEGER NOT NULL DEFAULT 100,
+        subject TEXT, claim_subject TEXT, claim_label TEXT, updated_by TEXT, updated_at TEXT NOT NULL, UNIQUE (project_id, jira_name))""",
+    # Jira shows every change under the shared account, so this is where DIA records who confirmed one.
+    """CREATE TABLE IF NOT EXISTS planning_assignments (
+        assignment_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, issue_key TEXT NOT NULL, jira_name TEXT NOT NULL, display TEXT NOT NULL,
+        state TEXT NOT NULL, note TEXT NOT NULL, via TEXT NOT NULL, actor TEXT NOT NULL, at TEXT NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS planning_assignments_project ON planning_assignments(project_id, at)",
 )
+_ADDED_COLUMNS = (("planning_settings", "velocity_enabled", "INTEGER NOT NULL DEFAULT 0"),)
 TABLES = ("planning_settings", "planning_roadmaps", "planning_items", "planning_goals", "planning_requests",
           "planning_capacity", "planning_recommendations", "planning_suggestions", "planning_decisions",
-          "planning_jira", "planning_jira_links", "planning_jira_issues", "planning_jira_sprints")
+          "planning_jira", "planning_jira_links", "planning_jira_issues", "planning_jira_sprints",
+          "planning_people", "planning_assignments")
 KEPT_RECOMMENDATIONS = 50
 
 
@@ -106,6 +120,9 @@ class PlanningStore:
         with self.connect() as db:
             for statement in _SCHEMA:
                 db.execute(statement)
+            for table, column, kind in _ADDED_COLUMNS:  # a file made by an earlier version
+                if column not in {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -152,16 +169,27 @@ class PlanningStore:
 
     # ---- settings ----------------------------------------------------------------------------------------------------
 
-    def model_consent(self, project_id: str) -> bool:
+    def _switch(self, project_id: str, name: str) -> bool:
+        row = next(iter(self.rows("planning_settings", project_id)), None)
+        return bool(row and row[name])
+
+    def _set_switch(self, project_id: str, name: str, on: bool, actor: str) -> None:
         with self.connect() as db:
-            row = db.execute("SELECT model_consent FROM planning_settings WHERE project_id=?", (project_id,)).fetchone()
-        return bool(row and row["model_consent"])
+            db.execute(f"INSERT INTO planning_settings(project_id, {name}, updated_by, updated_at) VALUES(?, ?, ?, ?) "
+                       f"ON CONFLICT(project_id) DO UPDATE SET {name}=excluded.{name}, "
+                       "updated_by=excluded.updated_by, updated_at=excluded.updated_at", (project_id, int(on), actor, now_iso()))
+
+    def model_consent(self, project_id: str) -> bool:
+        return self._switch(project_id, "model_consent")
 
     def set_model_consent(self, project_id: str, allowed: bool, *, actor: str) -> None:
-        with self.connect() as db:
-            db.execute("INSERT INTO planning_settings(project_id, model_consent, updated_by, updated_at) VALUES(?, ?, ?, ?) "
-                       "ON CONFLICT(project_id) DO UPDATE SET model_consent=excluded.model_consent, "
-                       "updated_by=excluded.updated_by, updated_at=excluded.updated_at", (project_id, int(allowed), actor, now_iso()))
+        self._set_switch(project_id, "model_consent", allowed, actor)
+
+    def velocity_enabled(self, project_id: str) -> bool:
+        return self._switch(project_id, "velocity_enabled")
+
+    def set_velocity_enabled(self, project_id: str, on: bool, *, actor: str) -> None:
+        self._set_switch(project_id, "velocity_enabled", on, actor)
 
     # ---- recommendations and decisions -------------------------------------------------------------------------------
 

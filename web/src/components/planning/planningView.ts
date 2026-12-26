@@ -31,9 +31,18 @@ export interface Recommendation {
   rejected_rows: { id: string; title: string; reason: string; actor: string; at: string }[];
 }
 export interface Overview {
-  role: Role; jira: Jira | null; model: { consent: boolean; configured: boolean }; roadmaps: Roadmap[]; goals: Goal[]; requests: Wish[]; capacity: Capacity[];
+  role: Role; jira: Jira | null; velocity_enabled: boolean; model: { consent: boolean; configured: boolean }; roadmaps: Roadmap[]; goals: Goal[]; requests: Wish[]; capacity: Capacity[];
   recommendation: Recommendation | null; running: boolean; failed: string | null;
 }
+export interface Person { person_id: string; display: string; status: 'suggested' | 'member' | 'left_out'; area: string; availability: number; claim_label: string | null; linked: boolean; has_email: boolean }
+export interface AssignOption { person_id: string; display: string; fits: boolean; reasons: string[] }
+export interface AssignRow { issue_key: string; title: string; jira_url: string; size: string | null; due_on: string | null; person_id: string | null; options: AssignOption[]; note: string | null }
+export interface Assignments {
+  rows: AssignRow[]; total: number; people: { person_id: string; display: string }[]; velocity: boolean; commits_known: boolean; missing: string | null;
+  log: { assignment_id: string; issue_key: string; display: string; state: string; note: string; via: string; actor: string; at: string }[];
+}
+export interface Velocity { unit: 'points' | 'issues'; period: 'sprint' | 'two weeks'; periods: number; enough: boolean; low?: number; high?: number; finished?: number; cycle_days?: number | null }
+export interface Mine { person: { person_id: string; display: string } | null; enabled: boolean; velocity: Velocity | null; claimed: string | null; people: { person_id: string; display: string }[] }
 export interface Changes { added: string[]; removed: string[]; changed: { title: string; fields: Record<string, [string | null, string | null]> }[] }
 export interface Preview {
   filename: string; items: Item[]; warnings: string[]; sheets: string[]; sheet: string; columns: { index: number; name: string; field: string | null; sample: string }[];
@@ -91,6 +100,18 @@ export function remap(columns: Preview['columns'], index: number, field: string)
   if (field) mapping[field] = index;
   return mapping;
 }
+
+/** A person's own velocity in one or two sentences. */
+export function velocitySentence(found: Velocity): string {
+  const period = found.period === 'sprint' ? 'sprints' : 'two-week periods';
+  if (!found.enough) return `There is not enough data yet: ${plural(found.periods, 'period')} with finished work, and DIA needs 3.`;
+  const usual = found.low === found.high ? `${found.low}` : `${found.low} to ${found.high}`;
+  const time = found.cycle_days == null ? '' : ` Half of your issues took ${found.cycle_days === 1 ? '1 day' : `${found.cycle_days} days`} or less from start to finish.`;
+  return `You usually finish ${usual} ${found.unit} ${found.period === 'sprint' ? 'a sprint' : 'in two weeks'}. This rests on ${plural(found.finished ?? 0, 'finished issue')} in the last ${period}.${time}`;
+}
+
+/** The rows an operator is about to confirm: those with a person, in the order of the list. */
+export const confirmed = (rows: AssignRow[], picks: Record<string, string>) => rows.flatMap((row) => (picks[row.issue_key] ? [{ issue_key: row.issue_key, person_id: picks[row.issue_key] }] : []));
 
 export type Call = <T = any>(path: string, method?: string, body?: unknown, headers?: Record<string, string>) => Promise<T>;
 

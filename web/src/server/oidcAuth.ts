@@ -7,7 +7,8 @@ import { isMemberRequest } from './planningRoutes';
 import { serverMode } from './serverMode';
 
 type Role = 'viewer' | 'operator' | 'admin';
-type User = { sub: string; email?: string; name?: string };
+/** `email_verified`: the provider says the address belongs to this person. Without it, an address proves nothing. */
+type User = { sub: string; email?: string; name?: string; email_verified?: boolean };
 type Store = {
   sessions: Record<string, { user: User; expires: number }>;
   /** `provider` marks a GitLab or GitHub sign-in; without it the flow belongs to the OIDC issuer. */
@@ -208,7 +209,7 @@ async function verifyIdToken(token: string, nonce: string, jwksUri: string): Pro
       || claims.exp <= Date.now() / 1000 || claims.iat > Date.now() / 1000 + 60 || claims.nonce !== nonce || typeof claims.sub !== 'string') {
     throw new Error('ID token validation failed');
   }
-  return { sub: claims.sub, email: claims.email, name: claims.name };
+  return { sub: claims.sub, email: claims.email, name: claims.name, email_verified: claims.email_verified === true };
 }
 
 export function installOidcAuth(app: express.Express): void {

@@ -43,7 +43,7 @@ def test_context_is_cached_ten_minutes_per_revision_and_not_stored():
 
 
 def test_owners_combine_the_owner_map_and_commit_authors(monkeypatch):
-    import handoff.history as history
+    import infra.commit_history as history
     from handoff import items
 
     class CheckIns:

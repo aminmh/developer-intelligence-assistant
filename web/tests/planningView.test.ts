@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { changesSentence, coverageSentences, remap, staleSentence, type Overview, type Recommendation, type Row } from '../src/components/planning/planningView';
+import { confirmed, velocitySentence, changesSentence, coverageSentences, remap, staleSentence, type Overview, type Recommendation, type Row } from '../src/components/planning/planningView';
 import { mountView, renderView, type Request } from './viewHarness';
 
 const row = (id: string, more: Partial<Row> = {}): Row => ({ id, source: 'roadmap', origin: '2027', title: `Task ${id}`, detail: '', owner: '', score: 20,
@@ -9,7 +9,7 @@ const row = (id: string, more: Partial<Row> = {}): Row => ({ id, source: 'roadma
 const list = (more: Partial<Recommendation> = {}): Recommendation => ({ recommendation_id: `prc_${'a'.repeat(32)}`, version: 3, created_at: '2027-01-10T10:00:00Z', created_by: 'olga',
   model: null, model_note: null, summary: '', rows: [row('a'), row('b')], total: 2, capacity_days: null, coverage: { evidence: { status: 'ok' } }, inputs_changed: false,
   suggestions: [], rejected_rows: [], ...more });
-const overview = (more: Partial<Overview> = {}): Overview => ({ role: 'operator', jira: null, model: { consent: false, configured: true }, roadmaps: [], goals: [], requests: [], capacity: [],
+const overview = (more: Partial<Overview> = {}): Overview => ({ role: 'operator', jira: null, velocity_enabled: false, model: { consent: false, configured: true }, roadmaps: [], goals: [], requests: [], capacity: [],
   recommendation: list(), running: false, failed: null, ...more });
 const call = async () => ({});
 /** A plain copy: views run in their own JavaScript context, whose arrays and objects are never strictly equal to ours. */
@@ -26,6 +26,11 @@ test('the page says when a list may be out of date', () => {
 test('what the list could not see is named', () => {
   assert.deepEqual(coverageSentences({ evidence: { status: 'ok', unavailable: ['Release gate is off.'] } }), ['Not read: Release gate is off.']);
   assert.deepEqual(coverageSentences({ evidence: { status: 'unavailable', reason: 'It failed.' } }), ['Problems DIA found are not on the list. It failed.']);
+  const base = { unit: 'points' as const, period: 'sprint' as const, periods: 6 };
+  assert.equal(velocitySentence({ ...base, enough: true, low: 4, high: 9.5, finished: 12, cycle_days: 2 }), 'You usually finish 4 to 9.5 points a sprint. This rests on 12 finished issues in the last sprints. Half of your issues took 2 days or less from start to finish.');
+  assert.match(velocitySentence({ ...base, periods: 1, enough: false }), /not enough data yet: 1 period with/);
+  const row = { title: '', jira_url: '', size: null, due_on: null, person_id: null, options: [], note: null };
+  assert.deepEqual(confirmed([{ ...row, issue_key: 'S-1' }, { ...row, issue_key: 'S-2' }], { 'S-1': '', 'S-2': 'p' }), [{ issue_key: 'S-2', person_id: 'p' }], 'nobody picked means nothing is written');
   assert.match(coverageSentences({ evidence: { status: 'ok' }, jira: { status: 'unavailable', reason: 'It refused the token.' } })[0], /^Jira was not up to date: It refused the token\.$/);
   assert.equal(changesSentence({ added: [], removed: [], changed: [] }), 'Nothing differs from the stored version.');
 });

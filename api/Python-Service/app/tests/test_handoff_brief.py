@@ -50,7 +50,7 @@ class World:
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    import handoff.history as history
+    import infra.commit_history as history
 
     monkeypatch.setattr(assignments, "_close_listeners", [])
     stores, _ids = seed_items(tmp_path)

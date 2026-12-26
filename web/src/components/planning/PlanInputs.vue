@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** What people add: requests from everyone, goals, constraints and capacity from operators, and the model switch for admins. */
-import { AlertTriangle, CalendarRange, Lightbulb, Sparkles, Target, Trash2 } from 'lucide-vue-next';
+import { AlertTriangle, CalendarRange, Gauge, Lightbulb, Sparkles, Target, Trash2 } from 'lucide-vue-next';
 import { computed, reactive, ref } from 'vue';
 import ToggleCard from '../ToggleCard.vue';
 import { PRIORITIES, canOperate, day, messageOf, plural, type Call, type Overview } from './planningView';
@@ -67,6 +67,12 @@ const addCapacity = () => send('/capacity', 'POST', { ...capacity, days: Number(
         <button type="submit" class="rt-btn" :disabled="busy">Add</button></form>
       <ul class="pl-plain"><li v-for="row in overview.capacity" :key="row.capacity_id" class="pl-line"><span class="pl-grow">{{ row.label }}</span><span class="rt-hint rt-m0">{{ plural(row.days, 'day') }}, {{ row.starts_on }} to {{ row.ends_on }}</span>
         <button v-if="operator" type="button" class="rt-btn rt-btn-sm" :disabled="busy" :aria-label="`Delete the capacity of ${row.label}`" @click="send(`/capacity/${row.capacity_id}`, 'DELETE')"><Trash2 aria-hidden="true" /></button></li></ul></section>
+
+    <section class="rt-card" aria-labelledby="pl-velocity"><h2 id="pl-velocity" class="rt-sec-title"><Gauge aria-hidden="true" />Velocity</h2>
+      <p class="rt-hint">When this is on, DIA works out from Jira how much each person on the team usually finishes, as a range. Operators see it while they assign tasks, and each person sees their own under My work. It is computed when needed, never stored, and never sent to the external model.
+        Check first whether your team has to agree to this or be told about it.</p>
+      <ToggleCard v-if="overview.role === 'admin'" :model-value="overview.velocity_enabled" label="Use each person's velocity" :disabled="busy" @update:model-value="send('/settings', 'PUT', { velocity_enabled: $event })" />
+      <p v-else class="rt-note">{{ overview.velocity_enabled ? 'On' : 'Off' }}. A project admin can change this.</p></section>
 
     <section class="rt-card" aria-labelledby="pl-model"><h2 id="pl-model" class="rt-sec-title"><Sparkles aria-hidden="true" />External model</h2>
       <p class="rt-hint">When this is on, task titles and descriptions, goals, constraints and the total number of available days go to the external model, which writes the reasons. For Jira issues at the top of the list, DIA reads the description for that one request and doesn't keep it. The text of a file goes only when an operator asks for it during an import.

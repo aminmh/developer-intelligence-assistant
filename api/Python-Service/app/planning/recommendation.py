@@ -42,8 +42,8 @@ def _texts(value: Any, count: int = 4) -> list[str]:
 
 
 def known_names(inputs: dict[str, Any]) -> set[str]:
-    """People named in the owner column and in the capacity list; the parts of a full name count too."""
-    names = {row.get("owner") or "" for row in inputs["items"]} | {row["label"] for row in inputs["capacity"]}
+    """People named in the owner column, the capacity list and on the team list; the parts of a full name count too."""
+    names = {row.get("owner") or "" for row in inputs["items"]} | {row["label"] for row in inputs["capacity"]} | set(inputs.get("people", ()))
     parts = {part for name in names for full in re.split(r"[,;/&]", name) for part in [full.strip(), *full.split()]}
     return {part for part in parts if len(part) > 2}
 

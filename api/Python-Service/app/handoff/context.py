@@ -116,7 +116,7 @@ def _release_gate(project_id: str, _head: dict[str, Any] | None) -> list[dict[st
 
 def _owners(project_id: str, head: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Clause 46: CODEOWNERS, the check-in owner map and the most frequent commit authors per top folder."""
-    from handoff import history
+    from infra import commit_history as history
     from handoff.items import Stores
 
     areas: dict[str, dict[str, Any]] = {}

@@ -20,9 +20,10 @@ Exists:
 - `planning.sqlite`: every table holds `project_id`.
 - @web/src/server/planningRoutes.ts and @web/src/components/PlanningView.vue: panels Recommendation, Roadmap, Inputs, Decisions.
 - @api/Python-Service/app/planning/jira/: connection, client, links and sync. @api/Python-Service/app/infra/public_https.py makes every outbound request.
-- @web/src/server/oidcAuth.ts: adding a request is the only write that a viewer may do.
+- @web/src/server/oidcAuth.ts: a viewer may add a request and say who they are in Jira, and write nothing else.
+- @api/Python-Service/app/planning/team.py, @api/Python-Service/app/planning/velocity.py, @api/Python-Service/app/planning/assignment.py and the panels Assign and My work.
 
-Planned, no file exists yet: velocity, assignment, GitLab and next task; the panels Assign and My next task; GitLab merge request events in @web/src/server/gitWebhookRoutes.ts; a notification that links to DIA in `ide/vscode/` and `ide/jetbrains/`.
+Planned, no file exists yet: GitLab and next task; the panel My next task; GitLab merge request events in @web/src/server/gitWebhookRoutes.ts; a notification that links to DIA in `ide/vscode/` and `ide/jetbrains/`.
 
 | Role | May do |
 |---|---|
@@ -57,7 +58,7 @@ Jira
 16. WHEN an issue was finished more than 180 days ago, or left every link, Planning MUST delete its row at the next sync that finds this.
 
 Velocity and assignment
-17. WHEN Planning computes velocity, it MUST use the board's last 6 closed sprints, or the last 12 weeks without sprints.
+17. WHEN Planning computes velocity, it MUST use the last 6 closed sprints of the newest board, or the last 12 weeks when fewer than 3 sprints closed.
 18. WHEN at least 80% of finished issues have points, Planning MUST use points; otherwise finished issues and cycle time.
 19. WHEN fewer than 3 periods hold data, Planning MUST answer "not enough data".
 20. WHEN someone who is not an operator asks for another person's velocity, Planning MUST refuse.
@@ -77,6 +78,9 @@ Next task
 
 - No prompt, MCP answer or export holds a person's velocity or measure, an e-mail address, or a name from the owner and capacity fields. A name that Planning doesn't know can stay in free text, and the consent switch says so.
 - A skipped suggestion and its reason are never a measure.
+- Velocity credits the assignee at the last move to a finished status. Epics, issues that are open again, and finished statuses named like rejected, cancelled or duplicate count for nobody.
+- A person is linked to an account by an operator, or by an e-mail address that the sign-in provider verified. A member's own claim or a typed address opens nothing.
+- Only assignment suggestions and a person's own page hold a velocity, and only while a project admin has it switched on.
 - Planning works with every other optional module off, and names the source that is off.
 - Tokens never appear in an answer, a log or the browser. A token is encrypted for one project and one address, so a changed address needs the token again.
 - Every Jira query is limited to the Jira projects that an admin named. Members of the DIA project see all issues of these projects that the shared account can read and that have no security level.
@@ -101,13 +105,13 @@ Tests in `api/Python-Service/app/tests/`, run with `python -m pytest tests/<file
 - 1–4, F1: @api/Python-Service/app/tests/test_planning_imports.py
 - 5–6, 14–16, F2: @api/Python-Service/app/tests/test_planning_jira.py
 - 7–13, F4: @api/Python-Service/app/tests/test_planning_ranking.py
+- 17–22, F3: @api/Python-Service/app/tests/test_planning_assignment.py
 - Endpoints, consent, F6: @api/Python-Service/app/tests/test_planning_http.py
 - Roles: @web/tests/planningRoutes.test.ts and @web/tests/serverMode.test.ts (the sign-in guard)
 - Page: @web/tests/planningView.test.ts
 
 Planned, none exists yet:
 
-- 17–22, F3: `test_planning_assignment.py`
 - 23–29, F5: `test_planning_next_task.py`
 
 Example: Given a back-end merge that adds an endpoint and a front-end task blocked by it, When each developer merges, Then the back-end developer gets the next back-end task and the front-end developer gets the unblocked screen.

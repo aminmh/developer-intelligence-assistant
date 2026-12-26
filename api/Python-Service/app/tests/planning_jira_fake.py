@@ -24,7 +24,7 @@ def issue(key: str, title: str = "", state: str = "1", *, assignee: str | None =
         return {"type": {"inward": "is blocked by", "outward": "blocks"}, direction: {"key": key_, "fields": {"status": status(state_ or "1")}}}
     return {"key": key, "fields": {
         "summary": title or key, "status": status(state), "issuetype": {"name": "Story"}, "priority": {"name": "Medium"}, "components": [], "labels": [],
-        "assignee": {"name": assignee, "displayName": assignee.title(), "emailAddress": f"{assignee}@example.com"} if assignee else None, "created": "2026-11-01T09:00:00.000+0000",
+        "assignee": {"name": assignee, "key": f"JIRAUSER-{assignee}", "displayName": assignee.title(), "emailAddress": f"{assignee}@example.com"} if assignee else None, "created": "2026-11-01T09:00:00.000+0000",
         "updated": "2026-12-20T09:00:00.000+0000", "resolutiondate": "2026-12-20T09:00:00.000+0000" if STATUSES[state][1] == "done" else None, "duedate": None, "fixVersions": [],
         "customfield_10002": points, "customfield_10001": epic, "issuelinks": [link(other, "inwardIssue") for other in blocked_by] + [link(other, "outwardIssue") for other in blocks],
         "security": None, "description": f"About {key}", **fields},

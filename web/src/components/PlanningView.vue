@@ -1,19 +1,22 @@
 <script setup lang="ts">
 // Planning: what the project picked in the header should do next. Contract: .archcore/planning/planning.spec.md.
-import { AlertTriangle, ClipboardList, History, ListOrdered, Map as MapIcon } from 'lucide-vue-next';
+import { AlertTriangle, ClipboardList, History, ListOrdered, Map as MapIcon, UserCheck, Users } from 'lucide-vue-next';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { useProjectScope } from '../composables/useProjectScope';
 import { useUrlTab } from '../composables/useUrlTab';
+import PlanAssign from './planning/PlanAssign.vue';
 import PlanDecisions from './planning/PlanDecisions.vue';
 import PlanInputs from './planning/PlanInputs.vue';
+import PlanMine from './planning/PlanMine.vue';
 import PlanRecommendation from './planning/PlanRecommendation.vue';
 import PlanRoadmap from './planning/PlanRoadmap.vue';
 import { planningCall } from './planning/planningCall';
-import { messageOf, type Overview } from './planning/planningView';
+import { canOperate, messageOf, type Overview } from './planning/planningView';
 
-const TABS = ['recommendation', 'roadmap', 'inputs', 'decisions'] as const;
+const TABS = ['recommendation', 'mine', 'assign', 'roadmap', 'inputs', 'decisions'] as const;
 type Tab = (typeof TABS)[number];
-const tabs = [{ id: 'recommendation' as Tab, label: 'Recommendation', icon: ListOrdered }, { id: 'roadmap' as Tab, label: 'Roadmap', icon: MapIcon },
+const tabs = [{ id: 'recommendation' as Tab, label: 'Recommendation', icon: ListOrdered }, { id: 'mine' as Tab, label: 'My work', icon: UserCheck },
+  { id: 'assign' as Tab, label: 'Assign', icon: Users }, { id: 'roadmap' as Tab, label: 'Roadmap', icon: MapIcon },
   { id: 'inputs' as Tab, label: 'Inputs', icon: ClipboardList }, { id: 'decisions' as Tab, label: 'Decisions', icon: History }];
 const POLL_MS = 3_000;
 
@@ -22,6 +25,7 @@ const scope = useProjectScope();
 const projectId = computed(() => scope.projectId.value || '');
 const call = computed(() => planningCall(projectId.value));
 const overview = ref<Overview | null>(null);
+const shown = computed(() => tabs.filter((tab) => tab.id !== 'assign' || (overview.value && canOperate(overview.value.role))));
 const error = ref('');
 let timer: ReturnType<typeof setTimeout> | undefined;
 let latest = 0;
@@ -45,15 +49,18 @@ onUnmounted(() => { latest += 1; clearTimeout(timer); });
   <section class="rt-page" aria-label="Planning"><div class="rt-wrap">
     <p v-if="!projectId" class="rt-hint">Pick a project in the header to plan its next work.</p>
     <template v-else>
-      <nav class="cq-tabs pl-tabs" role="tablist" aria-label="Planning sections"><button v-for="tab in tabs" :id="`planning-${tab.id}-tab`" :key="tab.id" type="button" role="tab"
+      <nav class="cq-tabs pl-tabs" role="tablist" aria-label="Planning sections"><button v-for="tab in shown" :id="`planning-${tab.id}-tab`" :key="tab.id" type="button" role="tab"
         :aria-selected="active === tab.id" aria-controls="planning-panel" @click="active = tab.id"><component :is="tab.icon" aria-hidden="true" />{{ tab.label }}</button></nav>
       <p v-if="error" class="rt-banner" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span class="rt-banner-text">{{ error }}</span><button type="button" class="rt-btn rt-btn-sm" @click="load">Try again</button></p>
       <p v-if="!overview && !error" class="rt-hint" role="status">Loading the plan…</p>
       <div v-if="overview" id="planning-panel" :key="projectId" role="tabpanel" :aria-labelledby="`planning-${active}-tab`">
         <PlanRecommendation v-if="active === 'recommendation'" :overview="overview" :call="call" @reload="load" @open="active = $event as Tab" />
+        <PlanMine v-else-if="active === 'mine'" :overview="overview" :call="call" />
+        <PlanAssign v-else-if="active === 'assign' && canOperate(overview.role)" :overview="overview" :call="call" />
         <PlanRoadmap v-else-if="active === 'roadmap'" :overview="overview" :call="call" @reload="load" />
         <PlanInputs v-else-if="active === 'inputs'" :overview="overview" :call="call" @reload="load" />
-        <PlanDecisions v-else :call="call" />
+        <PlanDecisions v-else-if="active === 'decisions'" :call="call" />
+        <p v-else class="rt-hint">Only operators of this project can assign tasks.</p>
       </div>
     </template>
   </div></section>

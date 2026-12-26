@@ -7,7 +7,7 @@
 import express, { type Express, type Request, type Response } from 'express';
 import { moduleRoutes } from './modules';
 
-type User = { sub: string } | null | undefined;
+type User = { sub: string; email?: string; name?: string; email_verified?: boolean } | null | undefined;
 type Role = 'viewer' | 'operator' | 'admin';
 export interface PlanningDependencies {
   apiUrl: string;
@@ -17,8 +17,8 @@ export interface PlanningDependencies {
   projectRole: (user: User, projectId: string) => Role | null;
 }
 
-/** The one write a viewer may do. The sign-in guard lets it pass; the route here still checks the membership. */
-export const isMemberRequest = (method: string, path: string) => method === 'POST' && /^\/planning\/projects\/[^/]+\/requests\/?$/i.test(path);
+/** What a viewer may write: a request, and what concerns only themselves. The sign-in guard lets it pass; the route here still checks the membership. */
+export const isMemberRequest = (method: string, path: string) => method === 'POST' && /^\/planning\/projects\/[^/]+\/(requests|me\/claim)\/?$/i.test(path);
 
 const RANK: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 };
 const REFUSED: Record<Role, string> = { viewer: 'Project access denied.', operator: 'Operator access to this project is required.', admin: 'Project admin access is required.' };
@@ -32,7 +32,10 @@ export function registerPlanningRoutes(server: Express, deps: PlanningDependenci
     if (!user?.sub) { res.status(401).json({ detail: 'Sign in to use Planning.' }); return null; }
     const role = deps.projectRole(user, req.params.projectId);
     if (!role || RANK[role] < RANK[needed]) { res.status(403).json({ detail: REFUSED[role ? needed : 'viewer'] }); return null; }
-    return { sub: user.sub, role };
+    // The API links a person to an account by address only when the sign-in provider has verified that address.
+    const about: Record<string, string> = { ...(user.email && user.email_verified && /^[\x21-\x7e]+$/.test(user.email) ? { 'X-User-Verified-Email': user.email } : {}),
+      'X-User-Label': encodeURIComponent((user.name || user.email || user.sub).slice(0, 200)) };
+    return { sub: user.sub, role, about };
   };
   const forward = async (req: Request, res: Response, sub: string, path: string, init: RequestInit, more: Record<string, unknown> = {}) => {
     const fallback = 'Planning is unavailable. Try again in a moment.';
@@ -52,8 +55,9 @@ export function registerPlanningRoutes(server: Express, deps: PlanningDependenci
       const { id } = req.params as { id?: string };
       if (id !== undefined && !ID.test(id)) return res.status(404).json({ detail: 'It was not found. Reload the page.' });
       const json = ['post', 'put', 'patch'].includes(method) && !['/recommendations', '/jira/check', '/jira/sync'].includes(path);
+      const about = path.startsWith('/me') ? caller.about : {};
       return forward(req, res, caller.sub, path.replace(':id', id ?? ''), json
-        ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body ?? {}) } : {}, method === 'get' && !path ? { role: caller.role } : {});
+        ? { headers: { ...about, 'Content-Type': 'application/json' }, body: JSON.stringify(req.body ?? {}) } : { headers: about }, method === 'get' && !path ? { role: caller.role } : {});
     });
   };
 
@@ -74,6 +78,13 @@ export function registerPlanningRoutes(server: Express, deps: PlanningDependenci
   route('post', '/recommendations', 'operator');
   route('post', '/recommendations/:id/decisions', 'operator');
   route('put', '/suggestions/:id', 'operator');
+  // Suggestions hold figures about people, so members never reach them. `/me` answers for the caller only.
+  route('get', '/team', 'operator');
+  route('patch', '/team/:id', 'operator');
+  route('get', '/assignments', 'operator');
+  route('post', '/assignments', 'operator');
+  route('get', '/me', 'viewer');
+  route('post', '/me/claim', 'viewer');
   // The Jira token goes one way: into the API, which keeps it encrypted. No answer holds it.
   route('put', '/jira', 'admin');
   route('delete', '/jira', 'admin');
