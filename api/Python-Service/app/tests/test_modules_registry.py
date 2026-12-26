@@ -7,6 +7,7 @@ from __future__ import annotations
 import ast
 import asyncio
 from collections import Counter
+import io
 import json
 import os
 from pathlib import Path
@@ -15,10 +16,12 @@ import sys
 from types import SimpleNamespace
 
 from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 import pytest
 import yaml
 
-from modules import registry, startup
+from modules import http as modules_http, registry, startup
+from modules.http import modules_router
 
 APP = Path(__file__).resolve().parents[1]
 MANIFEST = APP / "config" / "modules.yml"
@@ -491,3 +494,130 @@ def test_uses_of_a_disabled_module_is_reported_off_when_it_could_not_be_loaded(m
     monkeypatch.setattr(registry, "_failed_to_load", {"runtime"})
     assert registry.why_off("chat") is None
     assert registry.why_off("runtime") == "The module Runtime could not be loaded."
+
+
+def _listed(host: startup.ModuleHost) -> dict[str, dict]:
+    client = TestClient(app := FastAPI())
+    app.include_router(modules_router(host))
+    answer = client.get("/modules")
+    assert answer.status_code == 200
+    return {item["name"]: item for item in answer.json()["modules"]}
+
+
+def test_status_reasons_and_degraded(monkeypatch, unregistered):
+    """Every module is listed with a reason unless it works; what lacks a setting is named, the rest works."""
+    modules = load_modules()
+    monkeypatch.setenv("DIA_MODULES", "runtime,code-quality,release-gate,handoff,chat")
+    monkeypatch.setitem(sys.modules, "handoff.http", None)   # importing it now fails
+    host = startup.start_modules(FastAPI())
+    checks = {"embedding-provider": None, "external-chat-model": "No external chat model is set.", "chat-model": "No model."}
+    monkeypatch.setattr(modules_http, "CORE_SETTINGS", {name: lambda reason=reason: reason for name, reason in checks.items()})
+    monkeypatch.setattr("telemetry.runtime_storage.storage_status", lambda _registry: {"mode": "local", "health": "unavailable"})
+    monkeypatch.setattr("telemetry.registry.default_registry", lambda: None)
+    monkeypatch.setenv("LIVE_EGRESS_CONTROL_TOKEN", "")
+
+    listed = _listed(host)
+    assert list(listed) == list(modules)
+    assert {name: (item["status"], item["reason"]) for name, item in listed.items() if item["status"] != "disabled"} == {
+        "core": ("enabled", None), "chat": ("degraded", "setting_missing"), "runtime": ("degraded", "unhealthy"),
+        "handoff": ("degraded", "failed_to_load"), "regression": ("enabled", None), "release-gate": ("enabled", None),
+        "code-quality": ("enabled", None)}
+    assert listed["schema"]["reason"] == "not_selected"
+    assert listed["schema"]["detail"] == "The module Database schema is switched off. DIA_MODULES does not select it."
+    assert "telemetry-clickhouse" in listed["runtime"]["detail"]
+    assert listed["chat"]["detail"] == "No model."
+    for name, item in listed.items():
+        assert (item["title"], item["audience"], item["requires"], item["views"]) == tuple(
+            modules[name][key] for key in ("title", "audience", "requires", "views")) and item["views"]
+        assert bool(item["detail"]) == (item["status"] != "enabled")
+
+    settings = {setting["name"]: setting for setting in listed["code-quality"]["settings"]}
+    assert (settings["chat-model"]["configured"], settings["chat-model"]["reason"]) == (False, "No model.")
+    assert "AI review" in settings["chat-model"]["features"]
+    assert settings["live-scanner"]["reason"] == "LIVE_EGRESS_CONTROL_TOKEN is not set."
+    assert (settings["sonarqube-worker"]["configured"], settings["sonarqube-worker"]["set_in"]) == (None, "project")
+    assert {setting["configured"] for name in ("schema", "handoff") for setting in listed[name]["settings"]} == {None}
+
+
+def test_status_reasons_and_degraded_when_a_required_module_or_a_check_fails(monkeypatch, unregistered):
+    monkeypatch.setenv("DIA_MODULES", "release-gate")
+    registry.mark_failed_to_load("regression")
+    host = startup.ModuleHost(FastAPI())
+
+    def broken():
+        raise ValueError("http://user:secret@host")
+
+    monkeypatch.setattr(modules_http, "CORE_SETTINGS", dict.fromkeys(modules_http.CORE_SETTINGS, broken))
+    listed = _listed(host)
+    assert (listed["release-gate"]["reason"], listed["release-gate"]["detail"]) == (
+        "requires_failed", "The module Regression check could not be loaded.")
+    assert listed["core"]["detail"] == "Its state could not be checked (ValueError)."
+
+
+@pytest.mark.parametrize(("storage", "collector", "expected"), [
+    ({"mode": "disabled", "health": "disabled"}, True, "switched off in the Runtime settings"),
+    ({"mode": "local", "health": "unavailable"}, True, "container telemetry-clickhouse does"),
+    ({"mode": "remote", "health": "unavailable"}, True, "container telemetry-clickhouse-router,"),
+    ({"mode": "local", "health": "verified"}, False, "container telemetry-collector-runtime does"),
+    ({"mode": "local", "health": "verified"}, True, None)])
+def test_status_reasons_and_degraded_name_the_runtime_container(monkeypatch, storage, collector, expected):
+    from telemetry import runtime_module
+
+    def connect(address, timeout):
+        assert address == ("telemetry-collector-runtime", 4318)
+        if not collector:
+            raise ConnectionRefusedError
+        return SimpleNamespace(close=lambda: None)
+
+    monkeypatch.setattr("telemetry.registry.default_registry", lambda: None)
+    monkeypatch.setattr("telemetry.runtime_storage.storage_status", lambda _registry: storage)
+    monkeypatch.setattr("socket.create_connection", connect)
+    reason = runtime_module._why_unhealthy()
+    assert reason is None if expected is None else expected in reason
+
+
+def test_status_reasons_and_degraded_name_missing_runtime_credentials(monkeypatch, tmp_path):
+    from telemetry import runtime_module
+    from telemetry.registry import SnapshotRegistry
+
+    monkeypatch.delenv("TELEMETRY_CLICKHOUSE_PASSWORD", raising=False)
+    monkeypatch.setattr("telemetry.registry.default_registry", lambda: SnapshotRegistry(tmp_path))
+    assert "TELEMETRY_CLICKHOUSE_PASSWORD" in runtime_module._why_unhealthy()
+
+
+def test_status_reasons_and_degraded_read_the_saved_settings(monkeypatch):
+    values = {"embedding_provider": "cloudflareWorkersAI", "cloudflare_account_id": "id", "cloudflare_api_token": "",
+              "local_llm_url": "http://local.test/", "ollama_base_url": ""}
+    monkeypatch.setattr(modules_http, "settings", SimpleNamespace(**values))
+    assert modules_http._embedding_provider() == "The embedding provider needs the Cloudflare API token."
+    monkeypatch.setattr(modules_http.settings, "embedding_provider", "ollama")
+    assert modules_http._embedding_provider() is None
+
+    monkeypatch.setattr(modules_http.llm, "remote_configured", lambda: False)
+    asked, answers = [], {"body": b'{"data": [{"id": "m"}]}'}
+
+    def urlopen(url, timeout):
+        asked.append(url)
+        if answers["body"] is None:
+            raise OSError
+        return io.BytesIO(answers["body"])
+
+    monkeypatch.setattr(modules_http.urllib.request, "urlopen", urlopen)
+    assert modules_http._chat_model() is None and asked == ["http://local.test/v1/models"]
+    answers["body"] = b'{"data": []}'
+    assert "has no model" in modules_http._chat_model()
+    answers["body"] = None
+    assert "does not answer" in modules_http._chat_model()
+    monkeypatch.setattr(modules_http.llm, "remote_configured", lambda: True)
+    assert modules_http._chat_model() is None and modules_http._external_chat_model() is None and len(asked) == 3
+
+
+def test_status_reasons_and_degraded_can_check_every_setting(monkeypatch, unregistered):
+    """A setting without ``set_in`` has a check, so a missing one is never shown as fine."""
+    monkeypatch.setenv("DIA_MODULES", "all")
+    host = startup.start_modules(FastAPI())
+    checked = {*modules_http.CORE_SETTINGS, *host.setting_checks}
+    for name, spec in load_modules().items():
+        for setting in spec.get("settings", ()):
+            assert setting["features"], (name, setting["name"])
+            assert setting.get("set_in") in modules_http.SET_ELSEWHERE or setting["name"] in checked, (name, setting["name"])

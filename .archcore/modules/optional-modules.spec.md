@@ -16,10 +16,11 @@ Excluded: splitting the repository or services, Kubernetes packaging, the multi-
 
 ## Surface
 
-- @api/Python-Service/app/config/modules.yml: the module manifest. It lists each module's files, entry file, audience, `requires` and `uses`. `uses` lists, for each other module, the exact files this module may read when that module is on.
-- @api/Python-Service/app/modules/registry.py: loads the manifest and resolves `DIA_MODULES`.
+- @api/Python-Service/app/config/modules.yml: the module manifest. It lists each module's files, entry file, audience, `requires`, `uses`, `views` (the web app's pages, as `tab` or `tab/panel` of the address) and `settings` (required or optional, with the features that need each). `uses` lists, for each other module, the exact files this module may read when that module is on.
+- @api/Python-Service/app/modules/registry.py: loads the manifest, resolves `DIA_MODULES`, and tells a reader why a module it `uses` does not run (`why_off`, `require_on`).
 - @api/Python-Service/app/modules/startup.py: starts each enabled module from its entry file, which adds its routes, agent tools, hooks and timed work. The part of an entry file that keeps stored data right runs for every module.
-- @api/Python-Service/app/main.py: serves the core and calls `start_modules`.
+- @api/Python-Service/app/modules/http.py: `GET /modules` (`GET /api/modules` in the web app). Each module has `name`, `title`, `audience`, `requires`, `status`, `reason` (`not_selected`, `failed_to_load`, `requires_failed`, `unhealthy`, `setting_missing`), `detail` (text for people, with the container's name), `views` and `settings`. Each setting has `name`, `title`, `required`, `set_in` (`install`, `project`, `web`), `features`, `configured` and `reason`. `configured` is null when the module does not run, or when the API cannot check the setting for the whole install. A missing required setting makes the module `degraded`; a missing optional one leaves it `enabled`, with only that setting's features unavailable.
+- @api/Python-Service/app/main.py: serves the core, calls `start_modules` and mounts `GET /modules`.
 - @web/server.ts and @web/src/server/: proxy `GET /api/modules`; answer `module_disabled` for disabled modules, IDE and CI routes included.
 - @web/src/App.vue: builds navigation from `GET /api/modules`.
 - @api/docker-compose.yml plus an overlay: Compose profiles per module.
@@ -33,7 +34,7 @@ Module catalog. Modules, audiences and `requires` match the manifest; the other 
 | `core` (projects, indexing, code graph, change impact, data management) | both | — | python-api, web, neo4j, qdrant, minio, tusd | embedding provider [assumption] | — |
 | `chat` | developer | — | — | chat model | — |
 | `frontend` (UI map, API contracts, VS Code alerts) | developer | — | — | — | chat model (AI findings) |
-| `schema` (Database schema) | developer | — | — | — | draw.io |
+| `schema` (Database schema) | developer | — | — | — | draw.io; chat model (migration review) |
 | `data-checks` (data checks and repair) | developer | — | — | — | chat model (drafts) |
 | `check-ins` (check-ins, improvement plan, Sentry import) | both | — | — | — | Sentry; chat model (root cause, improvement plan) |
 | `handoff` (project handoff) | both | — | — | — | chat model (briefs, notes) |
@@ -41,8 +42,8 @@ Module catalog. Modules, audiences and `requires` match the manifest; the other 
 | `test-checks` (test bootstrapper, checks for agent-written tests) | developer | `regression` | — | — | — |
 | `code-quality` (Assessment) | team | — | — | — | chat model; SonarQube worker; live scanner (live-scanner, live-egress) |
 | `release-gate` | team | `regression` | — | — | — |
-| `runtime` | developer | — | runtime-collector, clickhouse, docker-proxy, runtime-agent | Docker host | chat model (request analysis) |
-| `business-rules` | both | — | — | — | Outline (the installer's existing `outline` choice) |
+| `runtime` | developer | — | telemetry-clickhouse (local storage only), telemetry-clickhouse-router, runtime-ssh-tunnel, telemetry-collector-runtime, telemetry-collector-reloader | Docker host | chat model (request analysis) |
+| `business-rules` | both | — | — | — | Outline (the installer's existing `outline` choice); chat model (rule checks, test skeletons) |
 | auth (bundled Keycloak) | — | — | keycloak | no external OIDC issuer | — |
 
 Bundles: `developer` and `team` each hold every module whose audience is theirs or `both`, except `runtime`; `all` = every module, `runtime` included. Today that is:
@@ -143,4 +144,5 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 2026-12-25: the core keeps Qdrant, because a revision becomes `ready` only after its vectors are stored (@docs/architecture.md).
 - 2026-12-25: the user chose `uses` with exact files for a module that reads another only when it is on. `requires` would form cycles and switch on nearly every module; a list of whole modules would let links grow unnoticed.
 - 2026-12-26: the user chose bundles by audience, `runtime` excepted. Turned down: adding only the developer modules, and keeping the bundles at four and three modules.
+- 2026-12-26: correction: the catalog named containers that @api/docker-compose.yml does not have (`docker-proxy`, `runtime-agent`); it now names the five of the Runtime profiles.
 - 2026-12-26: clause 7 hid views by role before. DIA's roles are viewer, operator and admin, none of which means developer or team, and hiding views would change existing installs. The user chose that a role hides no view.

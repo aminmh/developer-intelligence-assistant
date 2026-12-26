@@ -10,6 +10,10 @@
 # uses:     files of other modules this one reads only when that module is on, by module. Such an import stays
 #           inside a function, so this module loads without the other one.
 # audience: developer, team or both. It decides which bundle holds the module, never who may open or do something.
+# views:    the web app's pages that show this module, as tab or tab/panel of the address. Two modules may share one.
+# settings: what the module or some of its features need. features: what is unavailable without it; required: the
+#           module does not work without it; set_in: project or web, when the API cannot check it for the install.
+#           The check of any other setting is in modules/http.py or in the module's entry file.
 # bundled:  false keeps a module out of the developer and team bundles; select it by name, or with "all".
 #
 # modules/registry.py reads this file when the API starts. DIA_MODULES selects modules and bundles, separated by
@@ -18,6 +22,9 @@ modules:
   core:
     title: Projects, indexing, code graph and shared services
     audience: both
+    views: [files, data, logs, config]
+    settings:
+      - {name: embedding-provider, title: Embedding provider, required: true, features: [Indexing, Search]}
     requires: []
     packages:
       - agent
@@ -46,6 +53,9 @@ modules:
     title: Chat
     entry: rag.module
     audience: developer
+    views: [chat]
+    settings:
+      - {name: chat-model, title: Chat model, required: true, features: [Answers]}
     requires: []
     uses:
       business-rules: [code_quality.rule_index, code_quality.rule_search]
@@ -61,6 +71,9 @@ modules:
     title: UI map and API contracts
     entry: projects.frontend.module
     audience: developer
+    views: [ui-map, files/api-contracts]
+    settings:
+      - {name: chat-model, title: Chat model, features: [AI findings about contract drift]}
     requires: []
     uses:
       check-ins: [telemetry.sentry.store]
@@ -78,6 +91,10 @@ modules:
     title: Database schema
     entry: analysis.schema_module
     audience: developer
+    views: [schema]
+    settings:
+      - {name: chat-model, title: Chat model, features: [AI review of a migration]}
+      - {name: draw.io, title: Draw.io, set_in: web, features: [Diagram editor]}
     requires: []
     packages:
       - analysis.index_baseline
@@ -96,6 +113,9 @@ modules:
     title: Data checks and repair
     entry: data_checks.module
     audience: developer
+    views: [schema]
+    settings:
+      - {name: external-chat-model, title: External chat model, features: [Drafting a check from text]}
     requires: []
     uses:
       business-rules: [code_quality.rule_index]
@@ -106,7 +126,10 @@ modules:
     title: Runtime
     entry: telemetry.runtime_module
     audience: developer
-    bundled: false         # it adds four containers
+    views: [runtime, config/runtime]
+    settings:
+      - {name: chat-model, title: Chat model, features: [AI analysis of requests and indexes]}
+    bundled: false         # it adds its own containers
     requires: []
     uses:
       schema: [analysis.index_baseline, analysis.schema_drafts]
@@ -134,6 +157,10 @@ modules:
     title: Check-ins and improvement plan
     entry: checkins.module
     audience: both
+    views: [check-ins]
+    settings:
+      - {name: external-chat-model, title: External chat model, features: [Root cause analysis, Improvement plan, Rule drafts]}
+      - {name: sentry, title: Sentry, set_in: project, features: [Issues as check-ins]}
     requires: []
     uses:
       code-quality: [code_quality.ai_suggestions, code_quality.false_positives, code_quality.service]
@@ -149,6 +176,9 @@ modules:
     title: Project handoff
     entry: handoff.module
     audience: both
+    views: [handoff]
+    settings:
+      - {name: external-chat-model, title: External chat model, features: [Brief summary, Note drafts]}
     requires: []
     uses:
       business-rules: [code_quality.rule_index]
@@ -164,6 +194,10 @@ modules:
     title: Regression check
     entry: regression.module
     audience: both
+    views: [code-quality/regression]
+    settings:
+      - {name: chat-model, title: Chat model, features: [Equivalence review, Test drafts]}
+      - {name: external-chat-model, title: External chat model, features: [Drafted rules for a project without rules]}
     requires: []
     uses:
       frontend: [api_contracts.store, projects.frontend.service]
@@ -177,6 +211,7 @@ modules:
     title: Test bootstrapper and checks for agent-written tests
     entry: testguard.module
     audience: developer
+    views: [code-quality/tests]
     requires: [regression]
     uses:
       check-ins: [telemetry.sentry.connection, telemetry.sentry.store]
@@ -190,6 +225,7 @@ modules:
     title: Release gate
     entry: release.module
     audience: team
+    views: [code-quality/release-gate]
     requires: [regression]
     packages:
       - release
@@ -198,6 +234,11 @@ modules:
     title: Assessment
     entry: code_quality.module
     audience: team
+    views: [code-quality/assessment, code-quality/compare, code-quality/performance, code-quality/rules]
+    settings:
+      - {name: chat-model, title: Chat model, features: [AI review, Fix suggestions, Rule drafts]}
+      - {name: live-scanner, title: Live scanner, features: [Level 2 live checks, Browser audits]}
+      - {name: sonarqube-worker, title: SonarQube worker, set_in: project, features: [SonarQube findings]}
     requires: []
     uses:
       business-rules: [code_quality.outline, code_quality.rule_index, code_quality.rule_search]
@@ -211,6 +252,10 @@ modules:
     title: Business rules
     entry: code_quality.business_rules_module
     audience: both
+    views: [files/business-rules]
+    settings:
+      - {name: chat-model, title: Chat model, features: [AI rule checks, Test skeletons]}
+      - {name: outline, title: Outline, set_in: project, features: [Rules from Outline documents]}
     requires: []
     uses:
       check-ins: [telemetry.sentry.store]

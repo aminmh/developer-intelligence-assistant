@@ -15,9 +15,33 @@ def start(host) -> None:
     revision_hooks.on_deployments_changed("runtime", publish_runtime_update)
     host.on_startup("Runtime Collector target configuration", initialize_runtime_storage, show_error=True)
     work = _StorageWork()
+    host.check_health("runtime", _why_unhealthy)
     host.every(30, "Runtime span schema check", work.check_schema, retry_seconds=60, show_error=True)
     host.every(60, "Runtime sampling policy refresh", work.refresh_policy, show_error=True)
     host.every(300, "Runtime aggregation cycle", work.aggregate, show_error=True)
+
+
+def _why_unhealthy() -> str | None:
+    """Without storage and the Collector Runtime shows no new trace (optional-modules spec F4)."""
+    import socket
+
+    from telemetry.registry import default_registry
+    from telemetry.runtime_storage import storage_status
+
+    try:
+        storage = storage_status(default_registry())
+    except ValueError as exc:   # the credentials are missing or malformed; the text names the variables only
+        return str(exc)
+    if storage["mode"] == "disabled":
+        return "Runtime storage is switched off in the Runtime settings."
+    if storage["health"] != "verified":
+        return ("The container telemetry-clickhouse-router, or the remote ClickHouse behind it, does not answer."
+                if storage["mode"] == "remote" else "The container telemetry-clickhouse does not answer.")
+    try:
+        socket.create_connection(("telemetry-collector-runtime", 4318), timeout=2).close()
+    except OSError:
+        return "The container telemetry-collector-runtime does not answer."
+    return None
 
 
 class _StorageWork:

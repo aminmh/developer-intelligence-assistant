@@ -10,8 +10,22 @@ def start(host) -> None:
 
     host.app.include_router(router)
     register_tools("code-quality", STATIC_RULE_TOOLS)
+    host.check_setting("live-scanner", _why_no_scanner)
     # Benchmarks run in API threads: none survive a restart, and their k6 scripts may hold secrets.
     host.on_startup("Benchmark script cleanup", cleanup_stale_scripts)
+
+
+def _why_no_scanner() -> str | None:
+    from code_quality.live_scanner import ScannerClient, ScannerUnavailable
+
+    scanner = ScannerClient()
+    if not scanner.token:
+        return "LIVE_EGRESS_CONTROL_TOKEN is not set."
+    try:
+        scanner.versions()
+    except ScannerUnavailable as exc:
+        return str(exc)
+    return None
 
 
 def keep_data() -> None:

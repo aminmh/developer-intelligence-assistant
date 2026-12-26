@@ -234,7 +234,7 @@ T40 and T41 move routes with no change to behavior. T42 to T45 add the selection
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_only_enabled_modules_start` passes
    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_only_enabled_modules_start` @ a10d9273
 
-5. [ ] T44 Report a link into a module that is off instead of reading it
+5. [x] T44 Report a link into a module that is off instead of reading it
 
    - files: @api/Python-Service/app/modules/registry.py, and the 23 files that read another module: @api/Python-Service/app/agent_tools/testing.py @api/Python-Service/app/api_contracts/service.py @api/Python-Service/app/bootstrap/service.py @api/Python-Service/app/checkins/latency.py @api/Python-Service/app/checkins/plan_evidence.py @api/Python-Service/app/code_quality/business_rules_http.py @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/code_quality/service.py @api/Python-Service/app/data_checks/draft.py @api/Python-Service/app/handoff/activity.py @api/Python-Service/app/handoff/brief.py @api/Python-Service/app/handoff/context.py @api/Python-Service/app/handoff/items.py @api/Python-Service/app/handoff/work_log.py @api/Python-Service/app/projects/frontend/request_evidence.py @api/Python-Service/app/rag/answer_service.py @api/Python-Service/app/rag/http.py (business rules in a chat answer; `main.py` hid this link until T41) @api/Python-Service/app/regression/ranking.py @api/Python-Service/app/regression/service.py @api/Python-Service/app/telemetry/runtime_http.py @api/Python-Service/app/telemetry/sentry/spans.py @api/Python-Service/app/testguard/crossapp.py @api/Python-Service/app/testguard/fixtures.py @api/Python-Service/app/tests/test_modules_registry.py
    - also: where those readers' answers are built, so the reason reaches the user: @api/Python-Service/app/checkins/http.py @api/Python-Service/app/checkins/plan_outcomes.py @api/Python-Service/app/handoff/http.py @api/Python-Service/app/handoff/notes.py @api/Python-Service/app/handoff/transfers.py @api/Python-Service/app/regression/findings.py
@@ -243,11 +243,11 @@ T40 and T41 move routes with no change to behavior. T42 to T45 add the selection
    - order: after T42
    - covers: optional-modules#27
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_uses_of_a_disabled_module_is_reported_off` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_uses_of_a_disabled_module_is_reported_off` @ 18ed1a96
 
 6. [ ] T45 Serve `GET /modules` with each module's status, reason, views and missing settings
 
-   - files: @api/Python-Service/app/modules/registry.py @api/Python-Service/app/modules/http.py (new) @api/Python-Service/app/config/modules.yml (gains `views` and `settings`) @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_modules_registry.py
+   - files: @api/Python-Service/app/modules/registry.py @api/Python-Service/app/modules/http.py (new) @api/Python-Service/app/config/modules.yml (gains `views` and `settings`) @api/Python-Service/app/modules/startup.py @api/Python-Service/app/telemetry/runtime_module.py @api/Python-Service/app/code_quality/module.py (their own checks) @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_modules_registry.py @docs/architecture.md
    - order: after T43, whose load failures it reports
    - covers: optional-modules#6, optional-modules#13, optional-modules#F4
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_status_reasons_and_degraded` passes

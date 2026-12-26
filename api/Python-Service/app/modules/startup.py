@@ -37,6 +37,8 @@ class ModuleHost:
     """What a module may add to the running API besides the core's own registration functions."""
 
     app: FastAPI
+    health_checks: dict[str, Callable[[], str | None]] = field(default_factory=dict)
+    setting_checks: dict[str, Callable[[], str | None]] = field(default_factory=dict)
     _startup: list[tuple[str, Callable[[], Any], bool]] = field(default_factory=list)
     _timed: list[_TimedWork] = field(default_factory=list)
 
@@ -52,6 +54,14 @@ class ModuleHost:
               show_error: bool = False) -> None:
         """Run in a thread every ``seconds``; ``work`` may return another wait. Work runs one at a time."""
         self._timed.append(_TimedWork(label, seconds, work, retry_seconds or seconds, show_error))
+
+    def check_health(self, module: str, check: Callable[[], str | None]) -> None:
+        """For ``GET /modules``: what keeps this module from working, with the container's name, or None."""
+        self.health_checks[module] = check
+
+    def check_setting(self, setting: str, check: Callable[[], str | None]) -> None:
+        """For ``GET /modules``: why this setting of ``config/modules.yml`` is not usable, or None."""
+        self.setting_checks[setting] = check
 
     def run_startup(self) -> None:
         for label, work, show_error in self._startup:

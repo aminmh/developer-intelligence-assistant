@@ -269,6 +269,7 @@ app = FastAPI(
 
 from data_admin.http import router as data_admin_router  # noqa: E402 — after app exists
 from inspection.http import router as inspection_router  # noqa: E402 — after app exists
+from modules.http import modules_router  # noqa: E402 — after app exists
 from modules.startup import start_modules  # noqa: E402 — after app exists
 from routers.bug_reporting import router as bug_reporting_router  # noqa: E402 — after app exists
 from routers.developer_logs import router as developer_logs_router  # noqa: E402 — after app exists
@@ -298,6 +299,7 @@ for core_router in (
 
 # Chat, Runtime, Release gate and the other optional modules: the ones DIA_MODULES selects, or all of them.
 module_host = start_modules(app)
+app.include_router(modules_router(module_host))
 
 app.add_middleware(
     CORSMiddleware,
