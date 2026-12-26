@@ -21,6 +21,8 @@ export type PublisherDependencies = {
   /** The saved Git source token, or null when none is saved or the desktop helper is unreachable. */
   gitToken: (projectId: string, credentialId: string) => Promise<string | null>;
   fetchImpl?: typeof fetch;
+  /** Whether the Release gate module runs; a round is skipped while it does not. */
+  running?: () => Promise<boolean>;
 };
 
 const GITLAB_STATE = { success: 'success', pending: 'pending', failure: 'failed' } as const;
@@ -74,6 +76,7 @@ export function createReleaseStatusPublisher(deps: PublisherDependencies) {
 
   /** One round: read the queue, post each item, acknowledge each. Returns how many posted and failed. */
   const runOnce = async (): Promise<{ posted: number; failed: number }> => {
+    if (deps.running && !await deps.running()) return { posted: 0, failed: 0 };
     const listed = await fetchImpl(`${deps.apiUrl}/release/status-queue`, { headers: internal, signal: AbortSignal.timeout(30_000) });
     if (!listed.ok) return { posted: 0, failed: 0 };
     const { items = [] } = await listed.json().catch(() => ({})) as { items?: StatusItem[] };

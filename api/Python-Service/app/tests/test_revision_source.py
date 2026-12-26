@@ -4,8 +4,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import rag.revision_source as revision_source
-from rag.revision_source import RevisionUnavailable, resolve_revision
+import index.revision_source as revision_source
+from index.revision_source import RevisionUnavailable, resolve_revision
 
 LATEST = {"project_id": "shop", "revision_id": "rev_" + "a" * 32, "state": "ready", "collection_name": "snapshot_new",
           "source_kind": "working_tree", "commit_sha": None, "base_commit_sha": "c" * 40, "commit": None,

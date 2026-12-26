@@ -27,6 +27,7 @@
 import type { Express, NextFunction, Request, Response } from 'express';
 import { visibleCandidates, visibleChanges, visibleStatus } from './liveSetupAccess';
 import { COMMIT_SHA, ENVIRONMENT, gateQuery, withBranchHeads, type GitTokenReader } from './releaseGateRoutes';
+import { needs } from './modules';
 
 type User = { sub: string; email?: string; name?: string; projects?: string[]; issued_by?: User; ci?: boolean };
 type TokenRow = { token_id: string; name: string; created_at: string; expires_at: string; last_used_at: string | null;
@@ -179,7 +180,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.json({ repository, projects });
   }));
 
-  app.get('/api/ide/projects/:projectId/contracts', guard('API contracts are unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/contracts', needs('frontend'), guard('API contracts are unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId)}`);
@@ -190,7 +191,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   // AI review is still running.
   const wantsUpdates = (req: Request) => req.query.updates === '1';
 
-  app.get('/api/ide/projects/:projectId/events', guard('Contract changes are unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/events', needs('frontend'), guard('Contract changes are unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const after = Number.parseInt(String(req.query.after ?? '0'), 10);
@@ -203,7 +204,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.status(response.status).json(data);
   }));
 
-  app.get('/api/ide/projects/:projectId/events/:eventId', guard('The contract change is unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/events/:eventId', needs('frontend'), guard('The contract change is unavailable.', async (req, res) => {
     const projectId = project(req, res);
     const eventId = projectId && event(req, res);
     if (!eventId) return;
@@ -213,7 +214,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
 
   // Release readiness of a candidate commit (.archcore/release/release-readiness-gate.spec.md, clause 17). Any
   // reader may read it; only an operator's personal token may let the gate start a missing regression check.
-  app.get('/api/ide/projects/:projectId/release-gate', guard('The release gate is unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/release-gate', needs('release-gate'), guard('The release gate is unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const text = (name: string) => (typeof req.query[name] === 'string' ? req.query[name] as string : '');
@@ -231,7 +232,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
 
   // A deploy job records the commit now running in an environment (release gate spec clause 23). Only a CI token
   // may: a person records it in the app, and a personal or teammate token never moves what the gate compares with.
-  app.put('/api/ide/projects/:projectId/release-baselines/:environment', guard('The baseline could not be recorded.', async (req, res) => {
+  app.put('/api/ide/projects/:projectId/release-baselines/:environment', needs('release-gate'), guard('The baseline could not be recorded.', async (req, res) => {
     const user = userOf(res);
     if (!user.ci) return res.status(403).json({ detail: 'Record deployed commits with a project CI token, or in the app.' });
     const projectId = project(req, res);
@@ -249,7 +250,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.status(response.status).json(data);
   }));
 
-  app.post('/api/ide/projects/:projectId/events/:eventId/ack', guard('The change could not be acknowledged.', async (req, res) => {
+  app.post('/api/ide/projects/:projectId/events/:eventId/ack', needs('frontend'), guard('The change could not be acknowledged.', async (req, res) => {
     const projectId = project(req, res);
     const eventId = projectId && event(req, res);
     if (!eventId) return;
@@ -280,7 +281,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   // All reads: any reader of the project may call them, teammate tokens included.
 
   // The UI map of a front-end project's revision: routes, components, stores, requests and models.
-  app.get('/api/ide/projects/:projectId/ui-map', guard('The UI map is unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/ui-map', needs('frontend'), guard('The UI map is unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const revision = typeof req.query.revision_id === 'string' ? req.query.revision_id : '';
@@ -295,14 +296,14 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   }));
 
   // Code quality assessments of a project, read-only: the list (newest first), the newest one, or one by id.
-  app.get('/api/ide/projects/:projectId/quality-reports', guard('Code quality reports are unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/quality-reports', needs('code-quality'), guard('Code quality reports are unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const { response, data } = await python(`/code-quality/projects/${encodeURIComponent(projectId)}/reports`);
     return res.status(response.status).json(data);
   }));
 
-  app.get('/api/ide/projects/:projectId/quality-reports/:reportId', guard('The code quality report is unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/quality-reports/:reportId', needs('code-quality'), guard('The code quality report is unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     let reportId = String(req.params.reportId || '');
@@ -319,7 +320,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   }));
 
   // Existing routes, components, stores, requests and API operations for a feature description, ranked.
-  app.get('/api/ide/projects/:projectId/existing', guard('Existing implementations are unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/existing', needs('frontend'), guard('Existing implementations are unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const description = typeof req.query.query === 'string' ? req.query.query.trim() : '';
@@ -333,7 +334,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
 
   // Live screens setup for a coding agent: the changes for the front end and the back end that relays its views (the
   // back end's part only when the token's owner can open it), and the status that says which step is missing.
-  app.get('/api/ide/projects/:projectId/live-setup', guard('The setup changes are unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/live-setup', needs('frontend'), guard('The setup changes are unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const backend = typeof req.query.backend === 'string' ? req.query.backend : '';
@@ -343,7 +344,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
       `/frontend/projects/${encodeURIComponent(projectId)}/live-setup${backend ? `?backend=${encodeURIComponent(backend)}` : ''}`, {}, 90_000);
     return res.status(response.status).json(response.ok ? visibleChanges(data, projectId, canOpen) : visibleCandidates(data, canOpen));
   }));
-  app.get('/api/ide/projects/:projectId/screens-setup', guard('The setup status is unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/screens-setup', needs('runtime'), guard('The setup status is unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const { response, data } = await python(`/telemetry/runtime/projects/${encodeURIComponent(projectId)}/screens-setup`);
@@ -351,7 +352,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   }));
 
   // What changing one front-end component reaches: screens, requests and API operations.
-  app.get('/api/ide/projects/:projectId/components/impact', guard('Component impact is unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/components/impact', needs('frontend'), guard('Component impact is unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const component = typeof req.query.component === 'string' ? req.query.component.trim() : '';
@@ -362,7 +363,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   }));
 
   // The back-end code that answers a front end's requests. Only back ends the user can read are named.
-  app.get('/api/ide/projects/:projectId/request-handlers', guard('The back-end code behind the requests is unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/request-handlers', needs('frontend'), guard('The back-end code behind the requests is unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const { response, data } = await python(`/frontend/projects/${encodeURIComponent(projectId)}/request-handlers`, {}, 90_000);
@@ -374,7 +375,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
 
   // The back-end code that answers any one address, also one the front end does not call. Source is for personal tokens
   // only (.archcore/api-alerts-and-requests/cross-team-requests.spec.md, clauses 6-11).
-  app.get('/api/ide/projects/:projectId/api-handler', guard('The back-end code behind the address is unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/api-handler', needs('frontend'), guard('The back-end code behind the address is unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const { method, path: address, source } = req.query;
@@ -393,7 +394,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   }));
 
   // What the back end did for one failed request: its queries, time and Sentry issues, in the back ends the user can read.
-  app.get('/api/ide/projects/:projectId/request-evidence', guard('What the back end did is unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/request-evidence', needs('frontend'), guard('What the back end did is unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const request = failedRequest({ ...req.query, ...Object.fromEntries(['status', 'at', 'ms'].map((key) => [key, Number(req.query[key] || 0)])) });
@@ -455,7 +456,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   const written = (value: unknown, limit: number) => (typeof value === 'string'
     ? value.replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, limit) : '');
 
-  app.put('/api/ide/projects/:projectId/selection', guard('The selection could not be saved.', async (req, res) => {
+  app.put('/api/ide/projects/:projectId/selection', needs('frontend'), guard('The selection could not be saved.', async (req, res) => {
     const projectId = project(req, res);
     const selection = projectId && selected(req, res);
     if (!projectId || !selection) return;
@@ -470,7 +471,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.json({ saved: true });
   }));
 
-  app.get('/api/ide/projects/:projectId/selection', guard('The selection is unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/selection', needs('frontend'), guard('The selection is unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const key = selectionKey(res, projectId);
@@ -482,7 +483,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
 
   // A question about the selected component to DIA's own AI, streamed as server-sent events. It only answers: nothing is changed.
   const running = new Map<string, number>();
-  app.post('/api/ide/projects/:projectId/ask', guard('Developer Assistant could not answer.', async (req, res) => {
+  app.post('/api/ide/projects/:projectId/ask', needs('chat'), guard('Developer Assistant could not answer.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const user = userOf(res);
@@ -526,7 +527,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   }));
 
   // How a project's code agrees with a contract it consumes (requests and models) or provides (routes).
-  app.get('/api/ide/projects/:projectId/contracts/attachments/:attachmentId/conformance', guard('The contract check is unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/contracts/attachments/:attachmentId/conformance', needs('frontend'), guard('The contract check is unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     if (!ATTACHMENT_ID.test(req.params.attachmentId || '')) return res.status(400).json({ detail: 'Invalid contract attachment.' });
@@ -540,7 +541,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
 
   // Where the front ends that consume this project's contracts call one operation. Consumers in projects the
   // caller cannot read are left out, so the answer never shows another team's code.
-  app.get('/api/ide/projects/:projectId/contracts/consumers', guard('Contract consumers are unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/contracts/consumers', needs('frontend'), guard('Contract consumers are unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const method = typeof req.query.method === 'string' ? req.query.method : '';
@@ -564,7 +565,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   }));
 
   // One contract version: its operations (method, path, summary) and schema names.
-  app.get('/api/ide/contracts/sources/:sourceId/versions/:versionId', guard('The contract is unavailable.', async (req, res) => {
+  app.get('/api/ide/contracts/sources/:sourceId/versions/:versionId', needs('frontend'), guard('The contract is unavailable.', async (req, res) => {
     const visible = await visibleVersion(req, res);
     if (!visible) return;
     const { response, data } = await python(`/contracts/sources/${visible.sourceId}/versions/${visible.versionId}`);
@@ -572,7 +573,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   }));
 
   // One operation of a contract version, with the schemas it reaches.
-  app.get('/api/ide/contracts/sources/:sourceId/versions/:versionId/operation', guard('The operation is unavailable.', async (req, res) => {
+  app.get('/api/ide/contracts/sources/:sourceId/versions/:versionId/operation', needs('frontend'), guard('The operation is unavailable.', async (req, res) => {
     const method = typeof req.query.method === 'string' ? req.query.method : '';
     const operationPath = typeof req.query.path === 'string' ? req.query.path : '';
     if (!HTTP_METHOD.test(method) || !OPERATION_PATH.test(operationPath) || operationPath.length > 500) {
@@ -586,7 +587,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   }));
 
   // Regenerate typed client code from a contract version the user can see through one of their projects.
-  app.post('/api/ide/contracts/sources/:sourceId/versions/:versionId/generate', guard('Code could not be generated.', async (req, res) => {
+  app.post('/api/ide/contracts/sources/:sourceId/versions/:versionId/generate', needs('frontend'), guard('Code could not be generated.', async (req, res) => {
     const visible = await visibleVersion(req, res);
     if (!visible) return;
     const { sourceId, versionId } = visible;
@@ -615,7 +616,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   };
   const short = (value: unknown) => (typeof value === 'string' && value.trim() ? value.slice(0, 200) : undefined);
 
-  app.post('/api/ide/projects/:projectId/contracts/:sourceId/drafts/preview', guard('The draft could not be checked.', async (req, res) => {
+  app.post('/api/ide/projects/:projectId/contracts/:sourceId/drafts/preview', needs('frontend'), guard('The draft could not be checked.', async (req, res) => {
     const draft = draftRequest(req, res);
     if (!draft) return;
     const { response, data } = await python(
@@ -625,7 +626,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.status(response.status).json(data);
   }));
 
-  app.post('/api/ide/projects/:projectId/contracts/:sourceId/drafts', guard('The draft could not be shared.', async (req, res) => {
+  app.post('/api/ide/projects/:projectId/contracts/:sourceId/drafts', needs('frontend'), guard('The draft could not be shared.', async (req, res) => {
     const draft = draftRequest(req, res);
     if (!draft) return;
     const { response, data } = await python(
@@ -638,7 +639,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
 
   // For a back-end developer whose code moved away from the contract: an AI-proposed OpenAPI fragment to review.
   // It sends code to the configured model, so it needs a personal token of a project operator, like drafts.
-  app.post('/api/ide/projects/:projectId/events/:eventId/contract-patch', guard('A contract update could not be proposed.', async (req, res) => {
+  app.post('/api/ide/projects/:projectId/events/:eventId/contract-patch', needs('frontend'), guard('A contract update could not be proposed.', async (req, res) => {
     const projectId = project(req, res);
     const eventId = projectId && event(req, res);
     if (!eventId) return;
@@ -655,7 +656,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   // Starting one spends model budget and reads the owner's working tree, so it needs a personal token of a
   // project operator (clause 21); reading one needs project access only.
   const intentOf = (value: unknown) => (value && typeof value === 'object' && !Array.isArray(value) ? value : undefined);
-  app.post('/api/ide/projects/:projectId/verifications', guard('The change could not be verified.', async (req, res) => {
+  app.post('/api/ide/projects/:projectId/verifications', needs('regression'), guard('The change could not be verified.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const user = userOf(res);
@@ -678,7 +679,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.status(response.status).json(body);
   }));
 
-  app.get('/api/ide/projects/:projectId/verifications/:verificationId', guard('The verification is unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/verifications/:verificationId', needs('regression'), guard('The verification is unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     if (!VERIFICATION_ID.test(req.params.verificationId || '')) return res.status(400).json({ detail: 'Invalid verification.' });
@@ -711,7 +712,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   }));
 
   // Test results the agent or CI ran: JUnit XML bound to the verification's candidate (clause 14).
-  app.post('/api/ide/projects/:projectId/verifications/:verificationId/test-results', guard('The test results could not be stored.', async (req, res) => {
+  app.post('/api/ide/projects/:projectId/verifications/:verificationId/test-results', needs('regression'), guard('The test results could not be stored.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const user = userOf(res);
@@ -731,7 +732,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
 
   // One call of a test tool, answered by the same handler as DIA's chat (agent-written-test-checks clauses 27-28).
   // The token is authenticated by the /api/ide middleware; project read access is re-checked here on every call.
-  app.post('/api/ide/projects/:projectId/test-tools/:tool', guard('The test tool is unavailable.', async (req, res) => {
+  app.post('/api/ide/projects/:projectId/test-tools/:tool', needs('test-checks'), guard('The test tool is unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const tool = req.params.tool || '';
@@ -773,7 +774,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   // It reads the graph only, so any reader of the project may ask.
   const names = (value: unknown, max: number) => (Array.isArray(value) && value.length <= max
     && value.every((item) => typeof item === 'string' && item.trim() && item.length <= 500) ? value as string[] : undefined);
-  app.post('/api/ide/projects/:projectId/impact-predictions', guard('The impact could not be predicted.', async (req, res) => {
+  app.post('/api/ide/projects/:projectId/impact-predictions', needs('regression'), guard('The impact could not be predicted.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const revision = req.body?.revision;
@@ -793,7 +794,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   }));
 
   // Live events for up to MAX_STREAM_PROJECTS projects, as server-sent events.
-  app.get('/api/ide/events/stream', async (req, res) => {
+  app.get('/api/ide/events/stream', needs('frontend'), async (req, res) => {
     const projects = [...new Set(String(req.query.projects || '').split(',').map((part) => part.trim()).filter(Boolean))];
     if (!projects.length || projects.length > MAX_STREAM_PROJECTS || projects.some((id) => !PROJECT_ID.test(id))) {
       return res.status(400).json({ detail: `Name between 1 and ${MAX_STREAM_PROJECTS} projects.` });
@@ -819,21 +820,21 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     for (const name of names) if (typeof req.query[name] === 'string') params.set(name, (req.query[name] as string).slice(0, 200));
     return params.size ? `?${params}` : '';
   };
-  app.get('/api/ide/projects/:projectId/context', guard('Project context is unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/context', needs('handoff'), guard('Project context is unavailable.', async (req, res) => {
     const projectId = project(req, res); if (!projectId) return;
     return asOwner(res, handoff(projectId, '/context'));
   }));
   // Handoff clause 50: the brief is always the token owner's; no member parameter is passed on.
-  app.get('/api/ide/projects/:projectId/reentry-brief', guard('Your brief is unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/reentry-brief', needs('handoff'), guard('Your brief is unavailable.', async (req, res) => {
     const projectId = project(req, res); if (!projectId) return;
     return asOwner(res, handoff(projectId, `/brief${query(req, ['prose'])}`));
   }));
-  app.get('/api/ide/projects/:projectId/handoff-notes', guard('Handoff notes are unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/handoff-notes', needs('handoff'), guard('Handoff notes are unavailable.', async (req, res) => {
     const projectId = project(req, res); if (!projectId) return;
     return asOwner(res, handoff(projectId, `/notes${query(req, ['since', 'limit'])}`));
   }));
   // Handoff clause 51: a personal token of a project member saves a draft as its owner's.
-  app.post('/api/ide/projects/:projectId/handoff-notes/draft', guard('The draft could not be saved.', async (req, res) => {
+  app.post('/api/ide/projects/:projectId/handoff-notes/draft', needs('handoff'), guard('The draft could not be saved.', async (req, res) => {
     const projectId = project(req, res); if (!projectId) return;
     if (userOf(res).issued_by) return res.status(403).json({ detail: 'Saving a handoff draft needs a personal IDE token.' });
     const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -844,10 +845,10 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   const refuse = (_req: Request, res: Response) =>
     res.status(403).json({ detail: 'Publish, withdraw, transfer and undo in the Developer Assistant app; IDE tokens cannot.' });
   for (const path of ['/handoff-notes/:noteId/publish', '/handoff-notes/:noteId/withdraw', '/transfers', '/transfers/:batchId/undo']) {
-    app.post(`/api/ide/projects/:projectId${path}`, refuse);
+    app.post(`/api/ide/projects/:projectId${path}`, needs('handoff'), refuse);
   }
   // Work-log clause 1: a personal token whose owner operates the project; the client is described, never trusted.
-  app.post('/api/ide/projects/:projectId/work-log', guard('The work log could not be reached; nothing was saved.', async (req, res) => {
+  app.post('/api/ide/projects/:projectId/work-log', needs('handoff'), guard('The work log could not be reached; nothing was saved.', async (req, res) => {
     const projectId = project(req, res); if (!projectId) return;
     const user = userOf(res);
     if (user.issued_by || !deps.canOperateProject(user, projectId)) {
@@ -858,7 +859,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return asOwner(res, handoff(projectId, '/work-log'), { method: 'POST',
       body: JSON.stringify(Object.fromEntries(fields.filter((key) => key in body).map((key) => [key, body[key]]))) });
   }));
-  app.get('/api/ide/projects/:projectId/work-log', guard('The work log is unavailable.', async (req, res) => {
+  app.get('/api/ide/projects/:projectId/work-log', needs('handoff'), guard('The work log is unavailable.', async (req, res) => {
     const projectId = project(req, res); if (!projectId) return;
     return asOwner(res, handoff(projectId, `/work-log${query(req, ['author', 'since', 'limit'])}`));
   }));

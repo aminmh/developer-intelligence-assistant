@@ -7,7 +7,7 @@ const CREDENTIAL = '12345678-1234-5678-1234-567812345678';
 function routeHarness(options: { canAccess?: boolean; ruleSyncIntervalMs?: number; gitReconcileIntervalMs?: number } = {}) {
   const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete', 'patch'].map((method) => [method,
-    (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`${method.toUpperCase()} ${path}`, handler)]));
+    (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`${method.toUpperCase()} ${path}`, chain.at(-1)!)]));
   registerCodeQualityRoutes(app as any, {
     apiUrl: 'http://python-api', internalSecret: 'x'.repeat(40), helperUrl: 'http://127.0.0.1:47831',
     webOrigin: 'http://localhost:3000', getUser: () => ({ sub: 'alice' }),

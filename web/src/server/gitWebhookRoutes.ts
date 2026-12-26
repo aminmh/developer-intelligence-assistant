@@ -1,5 +1,6 @@
 import type { Express } from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { moduleRunning } from './modules';
 import { deployEventFromGitLab, forwardDeployEvent } from './releaseStatusPublisher';
 
 /**
@@ -80,7 +81,7 @@ export function registerGitLabWebhook(app: Express, deps: GitWebhookDependencies
     if (req.header('x-gitlab-event') === 'Deployment Hook') {
       // A successful deploy records the environment's release baseline (release-gate-automation spec clause 6).
       const event = deployEventFromGitLab(payload);
-      if (!event) return res.status(202).json({ accepted: true, ignored: true });
+      if (!event || !await moduleRunning(app, 'release-gate')) return res.status(202).json({ accepted: true, ignored: true });
       try {
         const forwarded = await forwardDeployEvent(deps.apiUrl, deps.internalSecret, event);
         return res.status(forwarded.status).json(forwarded.status === 202 ? { accepted: true, ...(forwarded.body as object) }

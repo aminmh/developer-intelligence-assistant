@@ -32,7 +32,7 @@ def read_citation(body: dict) -> dict[str, Any]:
         raise HTTPException(400, "line must be a number") from None
     if not isinstance(path, str) or not path:
         raise HTTPException(400, "path is required")
-    from rag.revision_source import RevisionUnavailable, resolve_revision
+    from index.revision_source import RevisionUnavailable, resolve_revision
 
     try:
         body = resolve_revision(body)

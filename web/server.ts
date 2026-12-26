@@ -34,6 +34,7 @@ import { registerRegressionRoutes } from './src/server/regressionRoutes';
 import { registerReleaseGateRoutes } from './src/server/releaseGateRoutes';
 import { createReleaseStatusPublisher } from './src/server/releaseStatusPublisher';
 import { registerBugReporting } from './src/server/bugReportingRoutes';
+import { createModules, moduleRunning, needs, registerModuleList } from './src/server/modules';
 
 dotenv.config();
 
@@ -327,6 +328,8 @@ async function startServer() {
     isGlobalAdmin: (user) => authIsGlobalAdmin(user),
     getUser: (res) => (res.locals as any).authUser,
   };
+  // Routes ask it whether their module runs in this install (.archcore/modules/optional-modules.spec.md).
+  app.locals.modules = createModules({ apiUrl: PYTHON_API_URL, internalSecret: INTERNAL_SECRET });
   // The desktop helper's upload authenticates with its grant, so it is registered before sessions.
   registerWorkingTreeUpload(app, workingTree);
   // IDE extensions authenticate with a personal IDE token, not a session, so they are registered before sessions too.
@@ -380,6 +383,7 @@ async function startServer() {
     webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000', providers: loginProviders(), getUser: (res) => (res.locals as any).authUser });
   installOidcAuth(app);
   gitLogin.registerProjects();
+  registerModuleList(app);
   const bugReporter = registerBugReporting(app, PYTHON_API_URL, INTERNAL_SECRET, res => Boolean(res.locals.authUser && authIsGlobalAdmin(res.locals.authUser)));
   process.on('uncaughtExceptionMonitor', error => bugReporter.capture(error, 'process'));
   registerIdeTokenRoutes(app, ide);
@@ -449,7 +453,7 @@ async function startServer() {
     isGlobalAdmin: (user) => Boolean(user && authIsGlobalAdmin(user)),
   });
 
-  app.post('/api/runtime/setup-authorization', (req, res) => {
+  app.post('/api/runtime/setup-authorization', needs('runtime'), (req, res) => {
     const user = (res.locals as any).authUser;
     const origin = req.get('origin') || '';
     const allowedOrigin = process.env.WEB_ORIGIN || 'http://localhost:3000';
@@ -465,7 +469,7 @@ async function startServer() {
     return res.json({ token: `${header}.${claims}.${signature}`, expires_in: 300 });
   });
 
-  app.post('/api/runtime/local-container-removal-authorization', (req, res) => {
+  app.post('/api/runtime/local-container-removal-authorization', needs('runtime'), (req, res) => {
     const user = (res.locals as any).authUser;
     const origin = req.get('origin') || '';
     const allowedOrigin = process.env.WEB_ORIGIN || 'http://localhost:3000';
@@ -672,7 +676,7 @@ async function startServer() {
   });
 
   // The chat system prompt: everyone signed in can read it; only a global administrator can change it.
-  app.get('/api/chat/system-prompt', async (_req, res) => {
+  app.get('/api/chat/system-prompt', needs('chat'), async (_req, res) => {
     try {
       const user = (res.locals as any).authUser;
       const pyRes = await fetch(`${PYTHON_API_URL}/chat/system-prompt`, { headers: { 'X-Internal-Secret': INTERNAL_SECRET } });
@@ -683,7 +687,7 @@ async function startServer() {
     }
   });
 
-  app.put('/api/chat/system-prompt', async (req, res) => {
+  app.put('/api/chat/system-prompt', needs('chat'), async (req, res) => {
     const user = (res.locals as any).authUser;
     if (!user || !authIsGlobalAdmin(user)) {
       return res.status(403).json({ detail: 'Only a global administrator can change the chat instructions.' });
@@ -784,6 +788,7 @@ async function startServer() {
     internalSecret: INTERNAL_SECRET,
     webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
     gitToken: (projectId, credentialId) => codeQuality.gitToken(projectId, credentialId).catch(() => null),
+    running: () => moduleRunning(app, 'release-gate'),
   }).start(Number(process.env.RELEASE_STATUS_INTERVAL_MS ?? 60_000));
   // GitHub CI failures, stale pull requests and Dependabot alerts become check-in events
   // (.archcore/check-in-calendar/check-in-source-events.spec.md); 0 disables the 10-minute poll.
@@ -791,6 +796,7 @@ async function startServer() {
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,
     gitToken: (projectId, credentialId) => codeQuality.gitToken(projectId, credentialId).catch(() => null),
+    running: () => moduleRunning(app, 'check-ins'),
     intervalMs: Number(process.env.CHECKIN_GITHUB_POLL_MS ?? 10 * 60_000),
   });
 
@@ -838,7 +844,7 @@ async function startServer() {
   });
 
   // Revisions that send traces but are not indexed: the application's INDEXER_REVISION_ID names one that was removed or never indexed.
-  app.get('/api/runtime/unindexed-revisions', async (_req, res) => {
+  app.get('/api/runtime/unindexed-revisions', needs('runtime'), async (_req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/telemetry/runtime/unindexed-revisions`, { headers: { 'X-Internal-Secret': INTERNAL_SECRET } });
       const data = await pyRes.json().catch(() => []);
@@ -851,7 +857,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/runtime/projects/:projectId/snapshots/:commitSha', async (req, res) => {
+  app.get('/api/runtime/projects/:projectId/snapshots/:commitSha', needs('runtime'), async (req, res) => {
     try {
       const user = (res.locals as any).authUser;
       if (!authIsGlobalAdmin(user) && !authRoleFor(user, req.params.projectId)) {
@@ -866,7 +872,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/runtime/projects/:projectId/revisions/:revisionId', async (req, res) => {
+  app.get('/api/runtime/projects/:projectId/revisions/:revisionId', needs('runtime'), async (req, res) => {
     try {
       const user = (res.locals as any).authUser;
       if (!authIsGlobalAdmin(user) && !authRoleFor(user, req.params.projectId)) {
@@ -881,7 +887,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/runtime/projects/:projectId/revisions/:revisionId/requests', async (req, res) => {
+  app.get('/api/runtime/projects/:projectId/revisions/:revisionId/requests', needs('runtime'), async (req, res) => {
     try {
       const user = (res.locals as any).authUser;
       if (!authIsGlobalAdmin(user) && !authRoleFor(user, req.params.projectId)) {
@@ -904,7 +910,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/runtime/projects/:projectId/revisions/:revisionId/requests', async (req, res) => {
+  app.delete('/api/runtime/projects/:projectId/revisions/:revisionId/requests', needs('runtime'), async (req, res) => {
     try {
       const user = (res.locals as any).authUser;
       if (!authIsGlobalAdmin(user) && authRoleFor(user, req.params.projectId) !== 'admin') {
@@ -929,7 +935,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/runtime/projects/:projectId/revisions/:revisionId/requests/:traceId', async (req, res) => {
+  app.get('/api/runtime/projects/:projectId/revisions/:revisionId/requests/:traceId', needs('runtime'), async (req, res) => {
     try {
       const user = (res.locals as any).authUser;
       if (!authIsGlobalAdmin(user) && !authRoleFor(user, req.params.projectId)) {
@@ -944,7 +950,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/runtime/projects/:projectId/revisions/:revisionId/requests/:traceId/analysis', async (req, res) => {
+  app.post('/api/runtime/projects/:projectId/revisions/:revisionId/requests/:traceId/analysis', needs('runtime'), async (req, res) => {
     try {
       const user = (res.locals as any).authUser;
       if (!authIsGlobalAdmin(user) && !authRoleFor(user, req.params.projectId)) {
@@ -963,7 +969,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/runtime/projects/:projectId/revisions/:revisionId/requests/:traceId/analysis/indexes', async (req, res) => {
+  app.post('/api/runtime/projects/:projectId/revisions/:revisionId/requests/:traceId/analysis/indexes', needs('runtime'), async (req, res) => {
     try {
       const user = (res.locals as any).authUser;
       if (!authIsGlobalAdmin(user) && !authRoleFor(user, req.params.projectId)) {
@@ -982,7 +988,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/runtime/projects/:projectId/revisions/:revisionId/requests/:traceId/analysis/diff', async (req, res) => {
+  app.post('/api/runtime/projects/:projectId/revisions/:revisionId/requests/:traceId/analysis/diff', needs('runtime'), async (req, res) => {
     try {
       const user = (res.locals as any).authUser;
       if (!authIsGlobalAdmin(user) && !authRoleFor(user, req.params.projectId)) {
@@ -1001,7 +1007,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/runtime/settings', async (_req, res) => {
+  app.get('/api/runtime/settings', needs('runtime'), async (_req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/telemetry/runtime/settings`, {
         headers: { 'X-Internal-Secret': INTERNAL_SECRET },
@@ -1013,7 +1019,7 @@ async function startServer() {
     }
   });
 
-  app.put('/api/runtime/settings', async (req, res) => {
+  app.put('/api/runtime/settings', needs('runtime'), async (req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/telemetry/runtime/settings`, {
         method: 'PUT',
@@ -1027,7 +1033,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/runtime/settings/storage', async (_req, res) => {
+  app.get('/api/runtime/settings/storage', needs('runtime'), async (_req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/telemetry/runtime/settings/storage`, {
         headers: { 'X-Internal-Secret': INTERNAL_SECRET },
@@ -1039,7 +1045,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/runtime/host-metrics', async (_req, res) => {
+  app.get('/api/runtime/host-metrics', needs('runtime'), async (_req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/telemetry/runtime/host-metrics`, {
         headers: { 'X-Internal-Secret': INTERNAL_SECRET },
@@ -1052,7 +1058,7 @@ async function startServer() {
     }
   });
 
-  app.put('/api/runtime/settings/storage/mode', async (req, res) => {
+  app.put('/api/runtime/settings/storage/mode', needs('runtime'), async (req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/telemetry/runtime/settings/storage/mode`, {
         method: 'PUT',
@@ -1066,7 +1072,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/runtime/settings/storage/host-key', async (req, res) => {
+  app.post('/api/runtime/settings/storage/host-key', needs('runtime'), async (req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/telemetry/runtime/settings/storage/host-key`, {
         method: 'POST',
@@ -1080,7 +1086,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/runtime/settings/storage/connect', async (req, res) => {
+  app.post('/api/runtime/settings/storage/connect', needs('runtime'), async (req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/telemetry/runtime/settings/storage/connect`, {
         method: 'POST',
@@ -1095,7 +1101,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/runtime/settings/storage/test', async (req, res) => {
+  app.post('/api/runtime/settings/storage/test', needs('runtime'), async (req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/telemetry/runtime/settings/storage/test`, {
         method: 'POST',
@@ -1109,7 +1115,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/runtime/settings/storage/install', async (req, res) => {
+  app.post('/api/runtime/settings/storage/install', needs('runtime'), async (req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/telemetry/runtime/settings/storage/install`, {
         method: 'POST',
@@ -1124,7 +1130,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/runtime/events', async (_req, res) => {
+  app.get('/api/runtime/events', needs('runtime'), async (_req, res) => {
     const controller = new AbortController();
     res.on('close', () => controller.abort());
     try {
@@ -1324,7 +1330,7 @@ async function startServer() {
   });
 
   // Database evaluator lifecycle (native slow-log/EXPLAIN MVP).
-  app.post('/api/evaluator/runs', async (req, res) => {
+  app.post('/api/evaluator/runs', needs('schema'), async (req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/evaluator/runs`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body ?? {}),
@@ -1336,7 +1342,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/evaluator/runs/:runId', async (req, res) => {
+  app.get('/api/evaluator/runs/:runId', needs('schema'), async (req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/evaluator/runs/${encodeURIComponent(req.params.runId)}`);
       const data = await pyRes.json().catch(() => ({ detail: 'Evaluator status failed.' }));
@@ -1346,7 +1352,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/evaluator/runs/:runId/reports', async (req, res) => {
+  app.get('/api/evaluator/runs/:runId/reports', needs('schema'), async (req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/evaluator/runs/${encodeURIComponent(req.params.runId)}/reports`);
       const data = await pyRes.json().catch(() => ({ detail: 'Evaluator reports failed.' }));
@@ -1356,7 +1362,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/evaluator/runs/:runId/context', async (req, res) => {
+  app.get('/api/evaluator/runs/:runId/context', needs('schema'), async (req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/evaluator/runs/${encodeURIComponent(req.params.runId)}/context`);
       const data = await pyRes.json().catch(() => ({ detail: 'Evaluator context failed.' }));
@@ -1366,7 +1372,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/evaluator/runs/:runId/recommendation', async (req, res) => {
+  app.post('/api/evaluator/runs/:runId/recommendation', needs('schema'), async (req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/evaluator/runs/${encodeURIComponent(req.params.runId)}/recommendation`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body ?? {}),
@@ -1621,7 +1627,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/embeddings/rebuild-route-feedback', async (req, res) => {
+  app.post('/api/embeddings/rebuild-route-feedback', needs('chat'), async (req, res) => {
     const user = (res.locals as any).authUser;
     if (!authIsGlobalAdmin(user)) {
       return res.status(403).json({ detail: 'Administrator access is required.' });
@@ -1771,7 +1777,7 @@ async function startServer() {
   });
 
   // Query RAG system (Semantic retrieval + LLM prompt generation)
-  app.post('/api/query', async (req, res) => {
+  app.post('/api/query', needs('chat'), async (req, res) => {
     try {
       const { query, filename, use_remote, upload_session_id, project_id, commit_sha } = req.body;
       if (!await authorizeAttachedUpload(res, filename, upload_session_id, project_id, commit_sha,
@@ -1970,7 +1976,7 @@ async function startServer() {
   // checkpoint-on-new-stream). The response is the continued answer as SSE.
   // Only the user who started the chat may decide (enforced in Python), and on a
   // project only operators and administrators may approve side effects.
-  app.post('/api/tool-approvals/:approvalId', async (req, res) => {
+  app.post('/api/tool-approvals/:approvalId', needs('chat'), async (req, res) => {
     try {
       const user = (res.locals as any).authUser;
       const approvalId = req.params.approvalId;
@@ -2046,7 +2052,7 @@ async function startServer() {
 
   // Stream an answer directly (SSE) — no orchestration job, no polling.
   // Used for chat/knowledge routes where the project is already indexed.
-  app.post('/api/query/stream', async (req, res) => {
+  app.post('/api/query/stream', needs('chat'), async (req, res) => {
     try {
       const { query, filename, use_remote, route, upload_session_id, project_id, commit_sha, revision } = req.body;
       const revisionError = revisionModeError(req.body);
@@ -2164,7 +2170,7 @@ async function startServer() {
   });
 
   // Forget a chat conversation: the earlier questions and answers the service remembers for follow-ups.
-  app.delete('/api/conversations/:conversationId', async (req, res) => {
+  app.delete('/api/conversations/:conversationId', needs('chat'), async (req, res) => {
     try {
       const response = await fetch(`${PYTHON_API_URL}/answer/conversations/${encodeURIComponent(req.params.conversationId)}`, {
         method: 'DELETE', headers: { ...answerOwnerHeaders(res) },
@@ -2189,14 +2195,14 @@ async function startServer() {
       res.status(502).json({ success: false, error: error?.message || 'Chat history is unavailable.' });
     }
   };
-  app.get('/api/chat-history', chatThread('GET', '/answer/threads'));
-  app.get('/api/chat-history/:id', chatThread('GET', '/answer/threads/:id'));
-  app.put('/api/chat-history/:id', chatThread('PUT', '/answer/threads/:id'));
-  app.post('/api/chat-history/:id/archive', chatThread('POST', '/answer/threads/:id/archive'));
-  app.delete('/api/chat-history/:id', chatThread('DELETE', '/answer/threads/:id'));
+  app.get('/api/chat-history', needs('chat'), chatThread('GET', '/answer/threads'));
+  app.get('/api/chat-history/:id', needs('chat'), chatThread('GET', '/answer/threads/:id'));
+  app.put('/api/chat-history/:id', needs('chat'), chatThread('PUT', '/answer/threads/:id'));
+  app.post('/api/chat-history/:id/archive', needs('chat'), chatThread('POST', '/answer/threads/:id/archive'));
+  app.delete('/api/chat-history/:id', needs('chat'), chatThread('DELETE', '/answer/threads/:id'));
 
   // Attach again to an answer that is generating (or finished): the page was reloaded or left meanwhile.
-  app.get('/api/query/stream/:jobId', (req, res) => {
+  app.get('/api/query/stream/:jobId', needs('chat'), (req, res) => {
     const job = answerJobs.get(req.params.jobId);
     if (!job || job.owner !== (res.locals as any).authUser.sub) {
       return res.status(404).json({ success: false, error: 'This answer is no longer available.' });
@@ -2205,7 +2211,7 @@ async function startServer() {
   });
 
   // Poll orchestration status + get final LLM answer
-  app.post('/api/query/result', async (req, res) => {
+  app.post('/api/query/result', needs('chat'), async (req, res) => {
     try {
       const { job_id, user_query, use_remote } = req.body;
       if (!job_id) {
@@ -2384,7 +2390,7 @@ async function startServer() {
   });
 
   // Submit routing feedback (proxies to Python service)
-  app.post('/api/feedback', async (req, res) => {
+  app.post('/api/feedback', needs('chat'), async (req, res) => {
     try {
       const pyRes = await fetch(`${PYTHON_API_URL}/feedback`, {
         method: 'POST',
@@ -2404,7 +2410,7 @@ async function startServer() {
 
   // Retrieval provenance is fetched separately so the existing answer and
   // orchestration response contracts remain unchanged.
-  app.get('/api/query/:queryId/insights', async (req, res) => {
+  app.get('/api/query/:queryId/insights', needs('chat'), async (req, res) => {
     try {
       const traceId = req.params.queryId;
       if (queryToOwner.get(traceId) !== (res.locals as any).authUser.sub) {
@@ -2449,7 +2455,7 @@ async function startServer() {
   });
 
   // Evaluate a single response (reference-free RAGAS metrics)
-  app.post('/api/query/:queryId/evaluate', async (req, res) => {
+  app.post('/api/query/:queryId/evaluate', needs('chat'), async (req, res) => {
     try {
       if (queryToOwner.get(req.params.queryId) !== (res.locals as any).authUser.sub) {
         return res.status(403).json({ success: false, error: 'Query access denied.' });

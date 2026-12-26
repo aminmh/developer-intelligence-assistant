@@ -5,7 +5,7 @@ import { registerFrontendRoutes } from '../src/server/frontendRoutes';
 /** The front-end routes with handlers by path, a fake Python service, and a user who may open `allowed` projects. */
 function routes(allowed: string[], upstream: (url: string) => { status?: number; body: unknown }) {
   const handlers = new Map<string, (req: any, res: any) => Promise<any>>();
-  const app = { get: (path: string, fn: (req: any, res: any) => Promise<any>) => { handlers.set(path, fn); } };
+  const app = { get: (path: string, ...chain: Array<(req: any, res: any) => Promise<any>>) => { handlers.set(path, chain.at(-1)!); } };
   registerFrontendRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 'secret', getUser: () => ({ sub: 'alice' }),
     canAccessProject: (_user, projectId) => allowed.includes(projectId) });
   const original = globalThis.fetch;

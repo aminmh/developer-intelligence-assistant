@@ -1,4 +1,5 @@
 import type { Express, Response } from 'express';
+import { moduleRoutes } from './modules';
 
 /**
  * Check-ins of a project, forwarded to the Python service after the project access check.
@@ -40,7 +41,8 @@ const PLAN_TASK_MOVES = new Set(['proposed', 'accepted', 'in_progress', 'dropped
 const ROADMAP_CARD_ID = /^irc_[0-9a-f]{32}$/;
 const ROADMAP_COLUMNS = new Set(['todo', 'in_progress', 'done']);
 
-export function registerCheckInRoutes(app: Express, dependencies: CheckInRouteDependencies) {
+export function registerCheckInRoutes(server: Express, dependencies: CheckInRouteDependencies) {
+  const app = moduleRoutes(server, 'check-ins');
   const forward = (path: string, user: AuthUser, init: RequestInit = {}) => fetch(`${dependencies.apiUrl}${path}`, {
     ...init,
     headers: {

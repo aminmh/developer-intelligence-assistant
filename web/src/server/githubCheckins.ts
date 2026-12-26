@@ -91,6 +91,8 @@ export type GitHubCheckinPollerOptions = {
   gitToken: (projectId: string, credentialId: string) => Promise<string | null>;
   /** How often to poll every GitHub source; 0 disables the timer. Default 10 minutes. */
   intervalMs?: number;
+  /** Whether the Check-ins module runs; a round is skipped while it does not. */
+  running?: () => Promise<boolean>;
   fetchImpl?: typeof fetch;
   /** Where skipped signals and unpolled sources are reported (spec F1). Default `console.warn`. */
   log?: (message: string) => void;
@@ -155,6 +157,7 @@ export function createGitHubCheckinPoller(options: GitHubCheckinPollerOptions) {
   };
 
   const pollOnce = async (): Promise<PollReport[]> => {
+    if (options.running && !await options.running()) return [];
     const listed = await internal('/telemetry/git/sources');
     if (!listed.ok) return [];
     const { sources = [] } = await listed.json().catch(() => ({})) as { sources?: GitSource[] };

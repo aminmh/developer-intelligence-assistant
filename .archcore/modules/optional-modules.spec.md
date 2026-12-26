@@ -100,7 +100,7 @@ Installer question (fresh interactive installs):
 29. WHEN the address names no view, the web app MUST open the first enabled view in navigation order.
 30. WHEN an enabled view holds a part of a disabled module, the web app MUST show that part as off, with the module's name.
 31. WHEN a module is disabled, the web app MUST hide the buttons and links that lead from other views into it.
-32. WHEN a module is disabled, the web server MUST skip its timed work for that module.
+32. WHEN a module is disabled, the web server MUST skip its timed work for that module, and accept and ignore Git webhook events that only that module uses.
 
 ## Constraints & Invariants
 

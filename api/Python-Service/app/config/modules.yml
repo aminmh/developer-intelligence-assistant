@@ -64,7 +64,6 @@ modules:
       - agent_tools.conversations
       - rag
       - routers.chat_prompt
-      - routers.code_tools
       - routers.tool_approvals
 
   frontend:

@@ -12,7 +12,7 @@ const origin = 'https://app.example';
 function harness() {
   const routes = new Map<string, (req: any, res: any) => Promise<any>>();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map(method => [method,
-    (path: string, handler: (req: any, res: any) => Promise<any>) => routes.set(`${method.toUpperCase()} ${path}`, handler)]));
+    (path: string, ...chain: Array<(req: any, res: any) => Promise<any>>) => routes.set(`${method.toUpperCase()} ${path}`, chain.at(-1)!)]));
   let admin = true;
   let user: { sub: string } | null = { sub: 'alice' };
   const dependencies = { apiUrl: 'http://python-api', internalSecret: secret, webOrigin: origin,

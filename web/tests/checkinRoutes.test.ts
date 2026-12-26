@@ -8,7 +8,7 @@ const CHECK_IN = { id: 'ci_1', project_id: 'pizza', status: 'open', fingerprint:
 function harness(options: { user?: { sub: string } | null; canAccess?: boolean; canOperate?: boolean } = {}) {
   const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map((method) => [method,
-    (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`${method.toUpperCase()} ${path}`, handler)]));
+    (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`${method.toUpperCase()} ${path}`, chain.at(-1)!)]));
   registerCheckInRoutes(app as any, {
     apiUrl: 'http://python-api', internalSecret: 'x'.repeat(40),
     getUser: () => (options.user === undefined ? { sub: 'alice' } : options.user),
