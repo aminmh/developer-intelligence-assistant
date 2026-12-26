@@ -605,6 +605,9 @@ deploy/cloudflare/  # Example settings for a named Cloudflare tunnel
 
 ## Configuration
 
+After a change in `api/.env`, run `just api-up`. It recreates the API container and keeps its access to your SSH agent,
+which a plain `docker compose up` drops on macOS.
+
 Key environment variables / flags (with defaults):
 
 | Var | Default | Purpose |

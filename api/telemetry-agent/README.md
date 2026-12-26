@@ -179,8 +179,9 @@ published only on `127.0.0.1`; the local overlay lets the agent reach it over a
 private Docker network while preserving certificate verification:
 
 ```sh
+just api-up   # starts the API with your SSH agent
 cd api
-docker compose --profile runtime-host up -d python-api telemetry-caddy
+docker compose --profile runtime-host up -d --no-deps telemetry-caddy
 BACKEND_URL=https://telemetry-caddy:9443 \
 HOST_IDENTITY_DIR="$PWD/telemetry-dev/host/certs/agent" \
 docker compose -f telemetry-agent/docker-compose.yml \
