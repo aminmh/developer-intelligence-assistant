@@ -14,6 +14,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Iterator
 
+from projects.api_paths import path_key
 from telemetry.sentry.resolve import SymbolIndex
 
 SCHEMA_VERSION = "indexer-telemetry-v2"
@@ -46,11 +47,6 @@ def sql_summary(statement: Any) -> tuple[str, list[str]]:
 
 
 # --- route → handler (clause 24) -------------------------------------------------------------------
-
-def _path_key(path: Any) -> str:
-    text = "/" + str(path or "").strip().strip("/")
-    return re.sub(r"\{[^}/]+\}", "{}", text.lower())
-
 
 def _snake(text: str) -> str:
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", text).lower()
@@ -90,7 +86,7 @@ class HandlerIndex:
                 symbol = normalize({"kind": "controller", "controller": route.get("action")})
             except (ValueError, TypeError, AttributeError):
                 continue
-            self._by_route.setdefault((str(route.get("method") or "ANY").upper(), _path_key(route.get("path"))), symbol)
+            self._by_route.setdefault((str(route.get("method") or "ANY").upper(), path_key(route.get("path"))), symbol)
 
     def named(self, route_name: str) -> str | None:
         """The handler of a route by the name Symfony gives it when the route sets none (``app_tenant_orders_index``)."""
@@ -105,7 +101,7 @@ class HandlerIndex:
                 return normalize({"kind": "controller", "controller": transaction.strip()})
             except ValueError:
                 pass
-        key = _path_key(route)
+        key = path_key(route)
         return self._by_route.get((method.upper(), key)) or self._by_route.get(("ANY", key))
 
 
@@ -307,24 +303,3 @@ class SpanWriter:
 
 def hour_of(row: dict[str, Any]) -> str:
     return row["Timestamp"][:13] + ":00:00"
-
-
-def span_sources(client: Any, project_id: str, revision_id: str) -> dict[str, int] | None:
-    """Clause 32: how many of a revision's eligible spans came from the collector and from Sentry.
-
-    Read from the raw span table, so it covers the sampled-span retention window, not older rollups.
-    None when the table cannot be read.
-    """
-    from telemetry.clickhouse import SPAN_SCOPE
-
-    try:
-        rows = client.rows(
-            f"SELECT ResourceAttributes['indexer.source'] = 'sentry' AS sentry, count() AS spans "
-            f"FROM `{client.database}`.`{client.table}` WHERE {SPAN_SCOPE} GROUP BY sentry",
-            project_id, revision_id)
-    except Exception:  # noqa: BLE001 — the label is informational
-        return None
-    counts = {"collector": 0, "sentry": 0}
-    for row in rows:
-        counts["sentry" if int(row.get("sentry") or 0) else "collector"] += int(row.get("spans") or 0)
-    return counts

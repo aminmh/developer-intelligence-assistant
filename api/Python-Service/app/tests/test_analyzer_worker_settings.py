@@ -39,7 +39,7 @@ def test_settings_saved_by_an_earlier_version_are_read_and_kept_in_place(monkeyp
 
 def test_the_settings_share_the_assessment_store_file(monkeypatch, tmp_path):
     from analyzer_worker.settings import ExternalAnalyzerSettingsStore
-    from code_quality.service import _store_path
+    from data_admin.paths import code_quality_store
 
     monkeypatch.setenv("TELEMETRY_SNAPSHOT_ROOT", str(tmp_path / "snapshots"))
-    assert ExternalAnalyzerSettingsStore().path == _store_path()
+    assert ExternalAnalyzerSettingsStore().path == code_quality_store()

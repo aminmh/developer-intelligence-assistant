@@ -92,7 +92,7 @@ def test_no_database_summary_sends_null():
 
 def test_model_failure_is_logged_without_the_prompt(caplog):
     import pytest as _pytest
-    from telemetry.analysis import AnalysisError
+    from runtime.model_json import AnalysisError
 
     def failing(_prompt, **_kwargs):
         try:

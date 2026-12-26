@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from projects.frontend import handlers
-from telemetry import request_evidence as evidence
-from telemetry.request_evidence import as_lines, evidence_of, handler_issues, request_evidence
+from projects.frontend import request_evidence as evidence
+from projects.frontend.request_evidence import as_lines, evidence_of, handler_issues, request_evidence
 
 AT = 1_766_500_000_000
 SHOW = {"handler": "OrderController@show", "route": "GET /api/orders/{order}", "symbols": ["App\\Http\\OrderController::show"]}

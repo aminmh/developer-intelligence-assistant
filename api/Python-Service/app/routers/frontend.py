@@ -66,7 +66,7 @@ def read_request_evidence(
     x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
 ) -> dict[str, Any]:
     """Queries, time and Sentry issues, for each back end that answers the request (spec back-end-evidence-for-page-problems)."""
-    from telemetry.request_evidence import request_evidence
+    from projects.frontend.request_evidence import request_evidence
 
     if not settings.internal_secret or x_internal_secret != settings.internal_secret:
         raise HTTPException(status_code=401, detail="Unauthorized")

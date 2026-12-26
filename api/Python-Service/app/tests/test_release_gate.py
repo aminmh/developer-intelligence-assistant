@@ -10,7 +10,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from regression.model import CHANGED_EXPECTED, JUDGMENT_LABEL, NOT_COVERED, SUSPECTED_REGRESSION, new_report
-from release.gate import POLICY_VERSION, evaluate, findings_from_report
+from regression.findings import POLICY_VERSION, findings_from_report
+from release.gate import evaluate
 from release.store import ReleaseStore
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
@@ -519,7 +520,7 @@ def test_origin_labels_and_inferred_contract_never_blocks(store):
     assert contracts["status"] == "failed" and "no contract file" in contracts["reason"]
 
     # An inferred finding asked to block is capped at needs_acceptance.
-    from release.gate import new_finding
+    from regression.findings import new_finding
     capped = new_finding("chk_1", "static_rules", "k", severity="blocker", confidence="confirmed", effect="blocks",
                          summary="s", evidence=[{}], origin="inferred")
     assert capped["effect"] == "needs_acceptance"

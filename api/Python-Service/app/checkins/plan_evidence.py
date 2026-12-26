@@ -85,9 +85,9 @@ def parse_period(period_from: str | None, period_to: str | None, *, now: datetim
 
 
 def redact(text: Any, limit: int = MAX_TITLE) -> str:
-    from telemetry.analysis import _redact_source
+    from inspection.source_context import redact_source
 
-    return " ".join(_redact_source(str(text or "")).split())[:limit]
+    return " ".join(redact_source(str(text or "")).split())[:limit]
 
 
 def cq_id(rule: Any, file: Any) -> str:

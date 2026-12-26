@@ -47,7 +47,7 @@ def _method(value: Any) -> str:
 
 def validate_probe(value: Any, order: int) -> dict[str, Any]:
     """One probe, normalized; raises ProbeError."""
-    from code_quality.performance import PerformanceError, validate_route
+    from infra.live_targets import PerformanceError, validate_route
 
     if not isinstance(value, dict):
         raise ProbeError("Each probe must be an object.")
@@ -160,7 +160,7 @@ def build_from_routes(routes: list[dict[str, Any]], excerpts: list[dict[str, Any
 
     ``documentation`` is a ``framework_context`` block sent with each prompt as untrusted reference.
     """
-    from code_quality.performance import PerformanceError, fill_route, route_parameters
+    from infra.live_targets import PerformanceError, fill_route, route_parameters
     from regression.equivalence import _parse
 
     seen: dict[str, dict[str, Any]] = {}
@@ -224,7 +224,7 @@ def build_from_routes(routes: list[dict[str, Any]], excerpts: list[dict[str, Any
 
 def _origin_of(url: str) -> str | None:
     """Origin as replay targets name it: localhost and loopback read as host.docker.internal."""
-    from code_quality.performance import LOCAL_DOCKER_HOST
+    from infra.live_targets import LOCAL_DOCKER_HOST
 
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:

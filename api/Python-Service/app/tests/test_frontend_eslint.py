@@ -13,7 +13,7 @@ import pytest
 
 pytest.importorskip("tree_sitter_language_pack")
 
-from code_quality.frontend_checks import ESLINT_RULES, MIGRATED_RULES, RULES, check_sources
+from projects.ui_source.frontend_checks import ESLINT_RULES, MIGRATED_RULES, RULES, check_sources
 from infra import ts_facts
 
 needs_node = pytest.mark.skipif(not ts_facts.installed(), reason="ts-facts is not installed")
@@ -121,7 +121,7 @@ def test_disable_comments_count_as_suppressed_and_inline_configuration_is_ignore
 
 @needs_node
 def test_project_eslint_configuration_is_never_loaded(tmp_path):
-    from code_quality.frontend_checks import run_on_directory
+    from projects.ui_source.frontend_checks import run_on_directory
 
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "A.vue").write_text("<template><img src='a.png'></template>\n")

@@ -57,3 +57,16 @@ def test_requires_name_known_modules_without_a_cycle():
     while ready := [name for name, spec in modules.items() if name not in done and set(spec["requires"]) <= done]:
         done.update(ready)
     assert sorted(set(modules) - done) == [], "these modules require each other in a cycle"
+
+
+def test_uses_names_files_of_other_optional_modules():
+    """A module it requires, or the core, needs no entry; an entry is one exact file, listed under its own module."""
+    modules, files = load_modules(), app_files()
+    assert "uses" not in modules[CORE], "the core reads no module"
+    for name, spec in modules.items():
+        uses = spec.get("uses", {})
+        assert set(uses) <= set(modules) - {CORE, name, *spec["requires"]}, name
+        for other, targets in uses.items():
+            assert targets, f"{name} lists {other} without a file"
+            assert [target for target in targets if target not in files or owner(target, modules) != other] == [], (
+                f"{name} lists a file that is not in {other}")

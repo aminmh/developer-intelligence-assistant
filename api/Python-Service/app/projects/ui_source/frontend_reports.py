@@ -222,8 +222,8 @@ class ToolReportStore:
 
     def __init__(self, path: Path | None = None) -> None:
         if path is None:
-            from code_quality.service import _store_path
-            path = _store_path().with_name("frontend_tool_reports.sqlite")
+            from data_admin.paths import code_quality_store
+            path = code_quality_store().with_name("frontend_tool_reports.sqlite")
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:

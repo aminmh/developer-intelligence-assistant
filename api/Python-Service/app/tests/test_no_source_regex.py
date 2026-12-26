@@ -1,4 +1,5 @@
-"""Guard: no module under app/code_quality/ or app/agent/plugins/ reads source text with regexes.
+"""Guard: no module under app/code_quality/, app/static_rules/ or app/agent/plugins/,
+and not the front-end checks and reports of app/projects/ui_source/, reads source text with regexes.
 
 Spec: @.archcore/code-quality/language-fact-producers.spec.md, rule 1 and Constraints & Invariants.
 Every module there that imports ``re`` must be listed below with its reason. ``text-evidence``
@@ -13,7 +14,8 @@ import ast
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
-ROOTS = ("code_quality", "agent/plugins")
+ROOTS = ("code_quality", "static_rules", "agent/plugins",
+         "projects/ui_source/frontend_checks.py", "projects/ui_source/frontend_reports.py")
 STATUSES = ("text-evidence", "validation", "retiring")
 
 ALLOWED: dict[str, tuple[str, str]] = {
@@ -31,7 +33,7 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "code_quality/documentation_checks.py": ("text-evidence", "Markdown and documentation"),
     "code_quality/evidence_checks.py": ("text-evidence", "Dockerfiles, CI definitions and image tags"),
     "code_quality/process_checks.py": ("text-evidence", "CI, Dockerfiles and composer scripts"),
-    "code_quality/frontend_reports.py": ("text-evidence", "tsc output and report XML"),
+    "projects/ui_source/frontend_reports.py": ("text-evidence", "tsc output and report XML"),
     "code_quality/localization_checks.py": ("text-evidence", "translation catalogues and template markup (code removed, never read)"),
     "code_quality/rule_search.py": ("text-evidence", "rule documentation Markdown"),
     # -- validation ---------------------------------------------------------------------------
@@ -53,7 +55,8 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "code_quality/rule_assist.py": ("validation", "model output fences"),
     "code_quality/rule_code.py": ("validation", "test file paths"),
     "code_quality/rule_index.py": ("validation", "document identifiers"),
-    "code_quality/rules.py": ("validation", "rule and project identifiers"),
+    "static_rules/engine.py": ("validation", "Semgrep output and test file names"),
+    "static_rules/rules.py": ("validation", "rule and project identifiers"),
     "code_quality/scip_index.py": ("validation", "SCIP symbol strings"),
     "code_quality/service.py": ("validation", "model output fences"),
     "code_quality/taint_analysis.py": ("validation", "taint stub file names"),
@@ -70,7 +73,7 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "agent/plugins/languages/python/testing.py": ("validation", "URL strings from ast facts"),
     "agent/plugins/languages/python/web.py": ("text-evidence", "requirement specs, manifest file names and .env example keys"),
     # -- retiring: still regex over source text ------------------------------------------------
-    "code_quality/frontend_checks.py": ("retiring", "task 29: in-house rules with no bundled ESLint equivalent yet"),
+    "projects/ui_source/frontend_checks.py": ("retiring", "task 29: in-house rules with no bundled ESLint equivalent yet"),
 }
 
 
@@ -87,7 +90,7 @@ def _imports_re(path: Path) -> bool:
 def _modules_using_re() -> set[str]:
     found = set()
     for root in ROOTS:
-        for path in (APP / root).rglob("*.py"):
+        for path in [APP / root] if root.endswith(".py") else (APP / root).rglob("*.py"):
             if "__pycache__" not in path.parts and _imports_re(path):
                 found.add(path.relative_to(APP).as_posix())
     return found

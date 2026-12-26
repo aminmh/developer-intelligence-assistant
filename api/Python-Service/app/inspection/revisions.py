@@ -11,6 +11,18 @@ from typing import Any, Callable
 from telemetry.symbols import relative_path
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+# Why a search of a revision's vector index returned nothing usable.
+SEARCH_FAILURE_REASONS = {
+    "index_not_ready": "The selected revision does not have a ready semantic index.",
+    "index_identity_mismatch": "The semantic index identity does not match this source revision.",
+    "qdrant_unavailable": "The vector search service could not be reached.",
+    "collection_missing": "The selected revision's vector collection is missing; re-index this revision.",
+    "embedding_unavailable": "The query embedding provider could not create a search vector.",
+    "qdrant_search_failed": "The vector search request failed; check the Qdrant service and API logs.",
+    "revision_metadata_mismatch": "Search returned candidates, but none matched this revision's identity metadata.",
+    "source_inventory_mismatch": "Search returned candidates, but none matched the assessment's business-source inventory.",
+    "retrieval_internal_error": "Semantic retrieval failed unexpectedly; check the API logs for its diagnostic event.",
+}
 
 
 def snapshot_definitions(project_id: str, commit_sha: str) -> list[dict]:

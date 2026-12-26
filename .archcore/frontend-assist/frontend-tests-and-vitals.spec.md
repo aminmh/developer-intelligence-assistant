@@ -15,7 +15,7 @@ Not covered: running tests or collecting coverage (CI does), and the browser sni
 ## Surface
 
 - UI map `components[].tests`: test files that import the component's file, from @api/Python-Service/app/projects/ui_source/ui_map.py.
-- Tool report kind `coverage` in @api/Python-Service/app/code_quality/frontend_reports.py and the upload route in @web/src/server/ideRoutes.ts: lcov text, Istanbul `coverage-summary.json`, or Cobertura XML; rows `{file, lines_total, lines_covered}`.
+- Tool report kind `coverage` in @api/Python-Service/app/projects/ui_source/frontend_reports.py and the upload route in @web/src/server/ideRoutes.ts: lcov text, Istanbul `coverage-summary.json`, or Cobertura XML; rows `{file, lines_total, lines_covered}`.
 - `components[].coverage`: `{measured, lines_total, lines_covered, percent}`, added when the map is served by @api/Python-Service/app/projects/frontend/service.py; shown by `get_component` in @ide/mcp/dia_mcp.py.
 - Screen views from @api/Python-Service/app/telemetry/browser.py: per view `fcp_ms`, `ttfb_ms` (span attributes `browser.vital.fcp_ms`, `browser.vital.ttfb_ms`); per screen `fcp_p75_ms`, `ttfb_p75_ms`.
 - UI map view @web/src/components/UiMapView.vue with tones from @web/src/utils/uiMap.ts: FCP good up to 1800 ms, poor above 3000 ms; TTFB good up to 800 ms, poor above 1800 ms.

@@ -3,7 +3,7 @@
 A coding agent asks DIA to judge its change: a candidate revision (a commit or a working tree)
 compared with its base, against the agent's declared intent. A verification stores only its inputs.
 Its verdict is computed on every read from the regression check report, with the release gate's
-finding rules (``release.gate.findings_from_report`` and ``checks_for``), so DIA judges an agent's
+finding rules (``regression.findings.findings_from_report`` and ``checks_for``), so DIA judges an agent's
 change exactly as it judges a release, and the same inputs always give the same verdict.
 """
 
@@ -81,7 +81,7 @@ def outside_intent(report: dict[str, Any], intent: dict[str, Any]) -> list[dict[
 
 def intent_findings(report: dict[str, Any], intent: dict[str, Any], outside: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Clauses 10-11, plus an advisory note for clause 9: where the change departs from its intent."""
-    from release.gate import ADVISORY, BLOCKS, new_finding
+    from regression.findings import ADVISORY, BLOCKS, new_finding
 
     check_id = str(report.get("check_id") or "")
     found = []
@@ -137,7 +137,7 @@ def _tests(report: dict[str, Any], uploaded: dict[str, Any] | None) -> dict[str,
 
 def evidence_findings(check_id: str, tests: dict[str, Any], untouched: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Clause 15 and clause 12: failing uploaded tests, and predicted dependents nobody checked."""
-    from release.gate import ADVISORY, BLOCKS, NEEDS_ACCEPTANCE, new_finding
+    from regression.findings import ADVISORY, BLOCKS, NEEDS_ACCEPTANCE, new_finding
 
     found = []
     for case in (tests.get("results") or {}).get("failing") or []:
@@ -160,7 +160,9 @@ def evidence_findings(check_id: str, tests: dict[str, Any], untouched: list[dict
 def view(verification: dict[str, Any], check: dict[str, Any], registry: Any = None, *,
          uploaded: dict[str, Any] | None = None, prediction: dict[str, Any] | None = None) -> dict[str, Any]:
     """What a client reads: the verdict, its reasons and the evidence behind it."""
-    from release.gate import BLOCKS, EFFECTS, NEEDS_ACCEPTANCE, SEVERITIES, UNAVAILABLE, checks_for, findings_from_report
+    from regression.findings import (
+        BLOCKS, EFFECTS, NEEDS_ACCEPTANCE, SEVERITIES, UNAVAILABLE, checks_for, findings_from_report,
+    )
 
     project_id = verification["project_id"]
     intent = verification.get("intent") or {}

@@ -160,7 +160,7 @@ def test_a_failed_request_comes_with_what_the_back_end_recorded(tmp_path):
 def test_what_the_back_end_recorded_needs_its_consent_too(monkeypatch):
     from projects.frontend.component_context import _evidence
     monkeypatch.setattr("infra.remote_consent.remote_source_allowed", lambda project: project != "shop-api")
-    monkeypatch.setattr("telemetry.request_evidence.request_evidence", lambda *args, **kwargs: {"back_ends": [{"issues": [{"type": "E", "same_error": False, "count": 1, "last_seen": "now", "message": "m"}]}]})
+    monkeypatch.setattr("projects.frontend.request_evidence.request_evidence", lambda *args, **kwargs: {"back_ends": [{"issues": [{"type": "E", "same_error": False, "count": 1, "last_seen": "now", "message": "m"}]}]})
     assert _evidence("web", "shop-api", REQUEST, "") == [] and len(_evidence("web", "open-api", REQUEST, "")) == 1
 
 

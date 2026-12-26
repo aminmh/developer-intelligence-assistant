@@ -739,7 +739,7 @@ class ContractService:
 
         Usage events go to the contract's providers; every other kind to its following consumers.
         """
-        from api_contracts.breaking import max_severity, summarize
+        from projects.contract_breaks import max_severity, summarize
         from api_contracts.events import publish_change
 
         if not items:
@@ -763,7 +763,7 @@ class ContractService:
 
     def _emit_contract_change(self, source: dict[str, Any], previous: dict[str, Any], version: dict[str, Any],
                               model: dict[str, Any], *, lane: str = "") -> None:
-        from api_contracts.breaking import classify
+        from projects.contract_breaks import classify
 
         try:
             self._emit(source, "contract", classify(previous["model"], model), lane=lane,
@@ -799,7 +799,7 @@ class ContractService:
                         ai_review: Any, routes: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         """Add graph-found, AI-reviewed items; they replace the coarser handler-changed signal per operation."""
         from api_contracts.ai_drift import inferred_items
-        from api_contracts.breaking import MAX_ITEMS
+        from projects.contract_breaks import MAX_ITEMS
 
         try:
             if ai_review is None:
@@ -1062,7 +1062,7 @@ class ContractService:
     def preview_draft(self, source_id: str, data: bytes, *, ui_map_loader: Any = None) -> dict[str, Any]:
         """Classify an uncommitted contract document against the newest version, and find the consumer calls it
         would break. Nothing is stored."""
-        from api_contracts.breaking import classify, max_severity, summarize
+        from projects.contract_breaks import classify, max_severity, summarize
 
         source = self.store.get_source(source_id)
         if len(data) > MAX_DRAFT_BYTES:

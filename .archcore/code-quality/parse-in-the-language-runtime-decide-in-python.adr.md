@@ -15,7 +15,7 @@ tags:
 - **Python reads source code with regular expressions:**
   - @api/Python-Service/app/code_quality/flow_tracing.py finds sources and sinks with Laravel- and Symfony-specific PHP regexes.
   - @api/Python-Service/app/agent/plugins/frameworks/laravel/routes.py still parses the route DSL with regexes, next to the facts-based @api/Python-Service/app/agent/plugins/frameworks/laravel/routes_from_facts.py. Its `models.py`, `schema.py` and `wiring.py` do the same.
-- **Python reimplements another language's analysis:** @api/Python-Service/app/code_quality/frontend_checks.py checks Angular, React and Vue in-process. Its docstring says it is not a replacement for ESLint or the TypeScript compiler.
+- **Python reimplements another language's analysis:** @api/Python-Service/app/projects/ui_source/frontend_checks.py checks Angular, React and Vue in-process. Its docstring says it is not a replacement for ESLint or the TypeScript compiler.
 - **Single-language indexing:** @api/Python-Service/app/index/indexing_service.py indexes only the primary language, and any PHP wins. A Laravel and Vue revision indexes no TypeScript.
 - **Language vocabulary in a neutral file:** @api/Python-Service/app/code_quality/rubrics/clean-code-rubric-2.yml holds PHP namespaces (`illuminate\database\`, `doctrine\dbal\`) and PHP exception names.
 - **PHP only:** design metrics come from the PHP CLI alone, so every other language's Architecture and design score falls back to `model-evaluator-legacy`.

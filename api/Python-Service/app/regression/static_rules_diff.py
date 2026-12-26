@@ -18,8 +18,8 @@ BLOCKING_SEVERITIES = {"ERROR", "HIGH", "CRITICAL"}
 
 
 def _scan(archive: bytes, packs: list[dict[str, Any]], exclusions: list[str]) -> dict[str, Any]:
-    from code_quality.analyzers import installed_versions, run_semgrep
-    from code_quality.service import inventory_archive
+    from static_rules.analyzers import installed_versions, run_semgrep
+    from inspection.source_inventory import inventory_archive
 
     _, _, files, _, _ = inventory_archive(archive, exclusions)
     return run_semgrep(archive, files, packs, autofix=True, installed=installed_versions(archive))
@@ -80,12 +80,12 @@ def diff_findings(base: list[dict[str, Any]], candidate: list[dict[str, Any]]) -
 
 
 def rule_changes(project_id: str, base: Any, candidate: Any, created_by: str | None) -> dict[str, Any]:
-    from code_quality.analyzers import BUILTIN_RULESET_VERSION, AnalyzerUnavailable
-    from code_quality.rules import CustomRuleStore
-    from code_quality.service import ReportStore
+    from infra.exclusions import saved_exclusions
+    from static_rules.analyzers import BUILTIN_RULESET_VERSION, AnalyzerUnavailable
+    from static_rules.rules import CustomRuleStore
 
     packs = CustomRuleStore().enabled(created_by or "", project_id)
-    exclusions = ReportStore().exclusions(project_id)
+    exclusions = saved_exclusions(project_id)
     try:
         before = _scan(base.archive_loader(), packs, exclusions)
         after = _scan(candidate.archive_loader(), packs, exclusions)

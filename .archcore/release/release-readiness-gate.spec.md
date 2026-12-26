@@ -18,7 +18,7 @@ Not covered: the regression check's own evidence (@.archcore/regression/regressi
 
 ## Surface
 
-- Package @api/Python-Service/app/release/ [assumption: new]: `baseline.py`, `gate.py`, `store.py`, `http.py`.
+- Package @api/Python-Service/app/release/ [assumption: new]: `baseline.py`, `gate.py`, `store.py`, `http.py`. Finding rules and check statuses: @api/Python-Service/app/regression/findings.py.
 - Python routes [assumption]: `GET /projects/{p}/release-gate` (query `candidate`, `environment`, optional `baseline`), `PUT /projects/{p}/release-baselines/{environment}`, `POST /projects/{p}/release-gate/acceptances`.
 - Web: `GET /api/ide/projects/:projectId/release-gate` in @web/src/server/ideRoutes.ts; session routes for baselines and acceptances in @web/src/server/releaseGateRoutes.ts [assumption: new].
 - Evidence read: regression check reports (@api/Python-Service/app/regression/model.py `new_report`; `rule_changes` in @api/Python-Service/app/regression/static_rules_diff.py), Sentry fields on impacted symbols (@.archcore/runtime-telemetry/sentry-runtime-evidence.spec.md clause 31).
@@ -104,7 +104,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 
 ## Clarifications
 
-- 2026-12-05: review of PR #48 (`feature/agent-verification`). The code adds a `boundaries` check and lets boundary rules of severity `error` block, with `POLICY_VERSION = "2"` in @api/Python-Service/app/release/gate.py. The user confirmed that the spec follows the code. Agent verification reuses these finding rules (`findings_from_report`, `checks_for`).
+- 2026-12-05: review of PR #48 (`feature/agent-verification`). The code adds a `boundaries` check and lets boundary rules of severity `error` block, with `POLICY_VERSION = "2"` in @api/Python-Service/app/regression/findings.py. The user confirmed that the spec follows the code. Agent verification reuses these finding rules (`findings_from_report`, `checks_for`).
 
 - 2026-11-30: the user asked to re-scope @prompts/dia-release-intelligence-plan.md to one project between two commits, built on the regression check, change impact, contract changes, introduced static findings and Sentry evidence, with a CI-readable gate and agent read access through IDE tokens.
 - 2026-11-30: whether a gate read may start a missing static check (clause 6) was not asked; recorded as `[assumption]`. The alternative is that CI starts the regression check first and the gate only reads.

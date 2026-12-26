@@ -11,7 +11,7 @@ import zipfile
 
 import pytest
 
-from code_quality.analyzers import run_semgrep
+from static_rules.analyzers import run_semgrep
 
 pytestmark = pytest.mark.skipif(shutil.which("semgrep") is None, reason="Semgrep is not installed here")
 

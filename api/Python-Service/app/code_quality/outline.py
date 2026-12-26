@@ -14,6 +14,8 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
 
+from data_admin.paths import code_quality_store
+
 MAX_DOCUMENTS = 50
 MAX_RULES_PER_ASSESSMENT = 20
 MAX_DOCUMENT_CHARS = 12_000
@@ -49,14 +51,9 @@ def normalize_instance_url(value: Any) -> str:
     return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 
 
-def _store_path():
-    from code_quality.service import _store_path as assessment_store_path
-    return assessment_store_path()
-
-
 class OutlineConnectionStore:
     def __init__(self, path=None):
-        self.path = path or _store_path()
+        self.path = path or code_quality_store()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS code_quality_outline_connections (

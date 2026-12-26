@@ -34,9 +34,9 @@ def _now() -> str:
 
 class SuggestionStore:
     def __init__(self, path=None):
-        from code_quality.service import _store_path
+        from data_admin.paths import code_quality_store
 
-        self.path = path or _store_path()
+        self.path = path or code_quality_store()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS assessment_ai_outputs (

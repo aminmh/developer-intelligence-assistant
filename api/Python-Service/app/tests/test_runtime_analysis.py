@@ -6,7 +6,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from telemetry.analysis import AnalysisError, analyze_request, preview_diff
+from runtime.model_json import AnalysisError
+from telemetry.analysis import analyze_request, preview_diff
 
 
 @pytest.fixture(autouse=True)
@@ -168,7 +169,7 @@ def test_database_calls_are_grouped_by_query_shape_with_counts_and_durations():
 
 
 def test_source_windows_are_tight_skip_blank_lines_and_do_not_repeat_shared_lines():
-    from telemetry.analysis import _source_context
+    from inspection.source_context import source_context
 
     code = "\n".join(["<?php"] + [f"// filler {number}" for number in range(2, 41)]
                      + ["    public function one()", "    {", "", "        return 1;", "    }", "",
@@ -180,7 +181,7 @@ def test_source_windows_are_tight_skip_blank_lines_and_do_not_repeat_shared_line
         "A::one": {"symbol_id": "A::one", "file": "a.php", "line": first, "end_line": first + 4},
         "A::two": {"symbol_id": "A::two", "file": "a.php", "line": second, "end_line": second + 3},
     }
-    out = _source_context(_archive("a.php", code), definitions, ["A::one", "A::two"])
+    out = source_context(_archive("a.php", code), definitions, ["A::one", "A::two"])
 
     one_numbers = [int(row.split(":", 1)[0]) for row in out["A::one"]["source"].split("\n")]
     assert one_numbers[0] == first - 4, "four lines above"
@@ -210,9 +211,9 @@ def test_analysis_prompt_is_compact_json_and_states_its_layout():
 
 
 def test_parse_model_json_takes_the_last_object_when_the_model_thinks_aloud():
-    from telemetry.analysis import AnalysisError, _parse_model_json
+    from runtime.model_json import AnalysisError, parse_model_json
 
     reply = '```json\n{"a": 1}\n```\n\nWait, revising {not json}.\n\n```json\n{"a": 2, "b": "x{y}"}\n```\nDone.'
-    assert _parse_model_json(reply) == {"a": 2, "b": "x{y}"}
+    assert parse_model_json(reply) == {"a": 2, "b": "x{y}"}
     with pytest.raises(AnalysisError):
-        _parse_model_json("no json here")
+        parse_model_json("no json here")

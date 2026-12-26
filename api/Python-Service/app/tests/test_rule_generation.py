@@ -4,8 +4,8 @@ import shutil
 
 import pytest
 
-from code_quality.rule_generation import MAX_ATTEMPTS, RuleGenerationError, generate_rule
-from code_quality.service import AssessmentError
+from static_rules.rule_generation import MAX_ATTEMPTS, RuleGenerationError, generate_rule
+from inspection.source_inventory import AssessmentError
 
 pytestmark = pytest.mark.skipif(shutil.which("semgrep") is None, reason="Semgrep is not installed here")
 

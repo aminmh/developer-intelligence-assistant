@@ -30,7 +30,7 @@ This document amends:
 - Node/TypeScript producer and ESLint runner: `@api/Python-Service/node/ts-facts/` (new); images @api/Python-Service/Dockerfile and @api/analyzer-worker/Dockerfile.
 - Python and Tree-sitter producers: @api/Python-Service/app/projects/lang_index.py, @api/Python-Service/app/projects/ts_index.py, @api/Python-Service/app/projects/js_ts_index.py; Go metrics (profile `go-1`) and call facts (`go-facts-1`): @api/Python-Service/app/projects/go_facts.py.
 - Indexing: @api/Python-Service/app/index/indexing_service.py, @api/Python-Service/app/index/llamaindex_layer.py.
-- Consumers: @api/Python-Service/app/code_quality/design_metrics.py, @api/Python-Service/app/code_quality/flow_tracing.py, @api/Python-Service/app/code_quality/frontend_checks.py, @api/Python-Service/app/code_quality/service.py, @api/Python-Service/app/code_quality/remote_worker.py, @api/analyzer-worker/worker.py, @web/src/components/CodeQualityView.vue.
+- Consumers: @api/Python-Service/app/code_quality/design_metrics.py, @api/Python-Service/app/code_quality/flow_tracing.py, @api/Python-Service/app/projects/ui_source/frontend_checks.py, @api/Python-Service/app/code_quality/service.py, @api/Python-Service/app/code_quality/remote_worker.py, @api/analyzer-worker/worker.py, @web/src/components/CodeQualityView.vue.
 
 ## Definitions
 

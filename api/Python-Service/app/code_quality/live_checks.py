@@ -141,7 +141,7 @@ def _content_type(response: dict[str, Any]) -> str:
 
 
 def _fill(template: str, values: dict[str, Any] | None) -> str | None:
-    from code_quality.performance import PerformanceError, validate_route
+    from infra.live_targets import PerformanceError, validate_route
 
     def substitute(match: re.Match) -> str:
         value = (values or {}).get(match.group(1))

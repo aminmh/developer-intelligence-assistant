@@ -375,6 +375,7 @@ from routers.system import router as system_router  # noqa: E402 — after app e
 from routers.evaluator import router as evaluator_router  # noqa: E402 — after app exists
 from routers.embedding_jobs import router as embedding_jobs_router  # noqa: E402 — after app exists
 from code_quality.http import router as code_quality_router  # noqa: E402 — after app exists
+from code_quality.business_rules_http import router as business_rules_router  # noqa: E402 — after app exists
 from analysis.schema_draft_routes import router as schema_draft_router  # noqa: E402 — after app exists
 
 app.include_router(inspection_router)
@@ -386,6 +387,7 @@ app.include_router(embedding_jobs_router)
 from rag.feedback_http import router as route_feedback_router  # noqa: E402 — after app exists
 app.include_router(route_feedback_router)
 app.include_router(code_quality_router)
+app.include_router(business_rules_router)
 app.include_router(schema_draft_router)
 from routers.code_tools import router as code_tools_router  # noqa: E402 — after app exists
 from routers.remote_consent import router as remote_consent_router  # noqa: E402 — after app exists

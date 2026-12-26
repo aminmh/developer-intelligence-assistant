@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from code_quality.analyzers import _rule_document
-from code_quality.rules import framework_gate_matches, validate_rule_yaml
-from code_quality.service import AssessmentError
+from static_rules.analyzers import _rule_document
+from static_rules.rules import framework_gate_matches, validate_rule_yaml
+from inspection.source_inventory import AssessmentError
 from regression.static_rules_diff import diff_findings
 
 
@@ -60,12 +60,11 @@ def test_invalid_version_range_is_rejected():
 
 @pytest.mark.skipif(shutil.which("semgrep") is None, reason="Semgrep is not installed here")
 def test_rule_changes_scans_both_revisions(monkeypatch, tmp_path):
-    import code_quality.rules as rules_module
-    import code_quality.service as service
+    import static_rules.rules as rules_module
     from regression.static_rules_diff import rule_changes
 
-    monkeypatch.setattr(rules_module, "_store_path", lambda: tmp_path / "rules.db")
-    monkeypatch.setattr(service.ReportStore, "exclusions", lambda self, project_id: [])
+    monkeypatch.setattr(rules_module, "code_quality_store", lambda: tmp_path / "rules.db")
+    monkeypatch.setattr("infra.exclusions.saved_exclusions", lambda _project_id: [])
     rules_module.CustomRuleStore().save("dev", "Shell", """rules:
   - id: input-to-shell
     mode: taint

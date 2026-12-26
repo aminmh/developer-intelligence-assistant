@@ -1,38 +1,28 @@
 """Authenticated API surface for saved code quality assessments."""
 from __future__ import annotations
 
-import hmac
 import json
 import logging
-import os
 import re
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
 
 from code_quality.service import (
-    AssessmentCancelled,
-    AssessmentError,
-    AssessmentModelUnavailable,
-    AssessmentReportStoreUnavailable,
-    ReportStore,
-    assess_revision,
-    model_failure_diagnostic,
+    AssessmentCancelled, AssessmentModelUnavailable, AssessmentReportStoreUnavailable, ReportStore,
+    assess_revision, model_failure_diagnostic,
 )
+from infra.internal_auth import authorize_user, require_project_id
+from infra.request_body import read_outline_payload
+from inspection.source_inventory import AssessmentError
 from code_quality.performance import (
-    PerformanceBusy,
-    PerformanceError,
-    PerformanceStore,
-    benchmark_traces,
-    cancel_job,
-    compare_runs,
-    export_script,
-    live_progress,
-    start_run,
+    PerformanceBusy, PerformanceStore, benchmark_traces, cancel_job, compare_runs, export_script,
+    live_progress, start_run,
 )
+from infra.live_targets import PerformanceError
 from uuid import UUID
-from code_quality.rules import CustomRuleStore, MAX_RULE_BYTES
-from code_quality.analyzers import validate_semgrep_yaml
+from static_rules.rules import CustomRuleStore, MAX_RULE_BYTES
+from static_rules.analyzers import validate_semgrep_yaml
 from code_quality.service import preview_custom_rule
 from code_quality.source_view import (
     SourceViewError,
@@ -41,9 +31,7 @@ from code_quality.source_view import (
     MAX_DIRECTORY_ARCHIVE_BYTES,
     read_source_window,
 )
-from code_quality.business_rules import BusinessRuleStore
-from code_quality.frontend_reports import ToolReportStore, parse_report
-from code_quality.outline import OutlineConnectionStore, OutlineError, discover_collections, fetch_business_rule_documents
+from projects.ui_source.frontend_reports import ToolReportStore, parse_report
 from analyzer_worker.client import RemoteWorkerError, check_worker, get_worker_fingerprint
 from analyzer_worker.settings import (
     ExternalAnalyzerError,
@@ -64,91 +52,12 @@ MAX_PERFORMANCE_REQUEST_BYTES = 100_000
 MAX_EXCLUSION_REQUEST_BYTES = 32_000
 logger = logging.getLogger(__name__)
 MAX_RULE_REQUEST_BYTES = MAX_RULE_BYTES + 10 * 64_000 + 8_000  # rule document plus test fixtures
-MAX_BUSINESS_RULE_REQUEST_BYTES = 4_000
-MAX_OUTLINE_REQUEST_BYTES = 12_000
 MAX_EXTERNAL_ANALYZER_REQUEST_BYTES = 8_000
-
-
-def _authorize(request: Request) -> str:
-    expected = os.environ.get("RAG_CALLBACK_SECRET", "")
-    supplied = request.headers.get("x-internal-secret", "")
-    if (not expected or len(expected) < 32
-            or not hmac.compare_digest(supplied.encode(), expected.encode())):
-        raise HTTPException(401, "Internal service credentials required")
-    user_id = request.headers.get("x-user-id", "")
-    if not user_id or len(user_id) > 512:
-        raise HTTPException(401, "Authenticated user identity required")
-    return user_id
-
-
-async def _read_business_rule_payload(request: Request) -> dict:
-    raw = await request.body()
-    if len(raw) > MAX_BUSINESS_RULE_REQUEST_BYTES:
-        raise HTTPException(413, "Business rule request exceeds the size limit.")
-    try:
-        payload = json.loads(raw)
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(422, "Business rule request must be valid JSON.") from exc
-    if not isinstance(payload, dict):
-        raise HTTPException(422, "Business rule settings are invalid.")
-    return payload
-
-
-async def _read_outline_payload(request: Request) -> dict:
-    raw = await request.body()
-    if not raw:
-        return {}
-    if len(raw) > MAX_OUTLINE_REQUEST_BYTES:
-        raise HTTPException(413, "Outline request exceeds the size limit.")
-    try:
-        payload = json.loads(raw)
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(422, "Outline request must be valid JSON.") from exc
-    if not isinstance(payload, dict):
-        raise HTTPException(422, "Outline settings are invalid.")
-    return payload
-
-
-@router.get("/projects/{project_id}/outline")
-def get_outline_connection(project_id: str, request: Request) -> dict:
-    _authorize(request)
-    try:
-        validate_project_id(project_id)
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project identity.") from exc
-    connection = OutlineConnectionStore().get(project_id)
-    return {"connection": connection}
-
-
-@router.put("/projects/{project_id}/outline")
-async def put_outline_connection(project_id: str, request: Request) -> dict:
-    _authorize(request)
-    try:
-        validate_project_id(project_id)
-        payload = await _read_outline_payload(request)
-        connection = OutlineConnectionStore().save(project_id, payload)
-        return {"connection": connection}
-    except HTTPException:
-        raise
-    except OutlineError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project identity.") from exc
-
-
-@router.delete("/projects/{project_id}/outline")
-def delete_outline_connection(project_id: str, request: Request) -> dict:
-    _authorize(request)
-    try:
-        validate_project_id(project_id)
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project identity.") from exc
-    return {"connection": OutlineConnectionStore().delete(project_id)}
 
 
 @router.get("/projects/{project_id}/external-analyzers")
 def get_external_analyzer_settings(project_id: str, request: Request) -> dict:
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
     except ValueError as exc:
@@ -159,7 +68,7 @@ def get_external_analyzer_settings(project_id: str, request: Request) -> dict:
 
 @router.post("/projects/{project_id}/external-analyzers/worker/check")
 async def check_external_analyzer_worker(project_id: str, request: Request) -> dict:
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
         raw = await request.body()
@@ -195,7 +104,7 @@ async def check_external_analyzer_worker(project_id: str, request: Request) -> d
 
 @router.post("/projects/{project_id}/external-analyzers/worker/fingerprint")
 async def get_external_analyzer_worker_fingerprint(project_id: str, request: Request) -> dict:
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
         raw = await request.body()
@@ -222,7 +131,7 @@ async def get_external_analyzer_worker_fingerprint(project_id: str, request: Req
 
 @router.post("/projects/{project_id}/external-analyzers/sonarqube/check")
 async def check_external_sonarqube_access(project_id: str, request: Request) -> dict:
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
         raw = await request.body()
@@ -273,7 +182,7 @@ async def check_external_sonarqube_access(project_id: str, request: Request) -> 
 @router.post("/projects/{project_id}/external-analyzers/sonarqube/issues")
 async def list_external_sonarqube_issues(project_id: str, request: Request) -> dict:
     """Open SonarQube issues of the saved project settings, for the Check-ins view; reads results only."""
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
         raw = await request.body()
@@ -306,7 +215,7 @@ async def list_external_sonarqube_issues(project_id: str, request: Request) -> d
 
 @router.put("/projects/{project_id}/external-analyzers")
 async def put_external_analyzer_settings(project_id: str, request: Request) -> dict:
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
         raw = await request.body()
@@ -331,359 +240,9 @@ async def put_external_analyzer_settings(project_id: str, request: Request) -> d
         raise HTTPException(422, "External analyzer settings are invalid.") from exc
 
 
-@router.post("/projects/{project_id}/outline/collections")
-async def get_outline_collections(project_id: str, request: Request) -> dict:
-    _authorize(request)
-    try:
-        validate_project_id(project_id)
-        payload = await _read_outline_payload(request)
-        collections = await run_in_threadpool(
-            discover_collections, payload.get("instance_url"), payload.get("token"),
-        )
-        return {"collections": collections}
-    except HTTPException:
-        raise
-    except OutlineError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project identity.") from exc
-    except Exception as exc:
-        logger.warning("code_quality_outline_collection_list_failed project=%s error_type=%s",
-                       project_id, type(exc).__name__)
-        raise HTTPException(503, "Outline collections could not be loaded. Check the connection and retry.") from exc
-
-
-@router.post("/projects/{project_id}/outline/documents")
-async def get_outline_documents(project_id: str, request: Request) -> dict:
-    _authorize(request)
-    try:
-        validate_project_id(project_id)
-        payload = await _read_outline_payload(request)
-        connection = OutlineConnectionStore().get(project_id)
-        if not connection:
-            raise HTTPException(404, "Connect an Outline collection before loading business rules.")
-        documents = await run_in_threadpool(
-            fetch_business_rule_documents, connection, payload.get("token"),
-        )
-        return {"documents": documents}
-    except HTTPException:
-        raise
-    except OutlineError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project identity.") from exc
-    except Exception as exc:
-        logger.warning("code_quality_outline_document_list_failed project=%s error_type=%s",
-                       project_id, type(exc).__name__)
-        raise HTTPException(503, "Outline documents could not be loaded. Check the connection and retry.") from exc
-
-
-@router.get("/projects/{project_id}/business-rules")
-def list_business_rules(project_id: str, request: Request) -> dict:
-    _authorize(request)
-    try:
-        validate_project_id(project_id)
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project identity.") from exc
-    return {"rules": BusinessRuleStore().list(project_id)}
-
-
-@router.post("/projects/{project_id}/business-rules")
-async def create_business_rule(project_id: str, request: Request) -> dict:
-    _authorize(request)
-    try:
-        validate_project_id(project_id)
-        payload = await _read_business_rule_payload(request)
-        return {"rule": BusinessRuleStore().save(project_id, payload)}
-    except HTTPException:
-        raise
-    except AssessmentError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project identity.") from exc
-
-
-@router.put("/projects/{project_id}/business-rules/{rule_id}")
-async def update_business_rule(project_id: str, rule_id: str, request: Request) -> dict:
-    _authorize(request)
-    try:
-        validate_project_id(project_id)
-        payload = await _read_business_rule_payload(request)
-        rule = BusinessRuleStore().save(project_id, payload, rule_id)
-    except HTTPException:
-        raise
-    except AssessmentError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project identity.") from exc
-    if rule is None:
-        raise HTTPException(404, "Business rule was not found.")
-    return {"rule": rule}
-
-
-@router.delete("/projects/{project_id}/business-rules/{rule_id}")
-def delete_business_rule(project_id: str, rule_id: str, request: Request) -> dict:
-    _authorize(request)
-    try:
-        validate_project_id(project_id)
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project identity.") from exc
-    if not BusinessRuleStore().delete(project_id, rule_id):
-        raise HTTPException(404, "Business rule was not found.")
-    return {"deleted": True}
-
-
-# ----- Business rule knowledge: synced Outline index, rule <-> code links and developer aids -----
-
-MAX_RULE_KNOWLEDGE_REQUEST_BYTES = 8_000
-MAX_RULE_IMPACT_REQUEST_BYTES = 220_000
-
-
-async def _read_json(request: Request, limit: int) -> dict:
-    raw = await request.body()
-    if not raw:
-        return {}
-    if len(raw) > limit:
-        raise HTTPException(413, "The request exceeds the size limit.")
-    try:
-        payload = json.loads(raw)
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(422, "The request must be valid JSON.") from exc
-    if not isinstance(payload, dict):
-        raise HTTPException(422, "The request body must be an object.")
-    return payload
-
-
-def _rule_revision(project_id: str, revision_id) -> "object":
-    from inspection.revisions import load_revision
-    validate_revision_id(revision_id)
-    return load_revision(project_id, revision_id)
-
-
-def _rule_error(exc: Exception, action: str, project_id: str) -> HTTPException:
-    from inspection.revisions import RevisionUnavailable
-    from code_quality.rule_index import RuleIndexError
-    if isinstance(exc, HTTPException):
-        return exc
-    from code_quality.rule_assist import RuleModelUnavailable
-    if isinstance(exc, RevisionUnavailable):
-        return HTTPException(409, str(exc))
-    if isinstance(exc, RuleModelUnavailable):
-        return HTTPException(503, str(exc))
-    if isinstance(exc, (RuleIndexError, OutlineError)):
-        return HTTPException(422, str(exc))
-    if isinstance(exc, ValueError):
-        return HTTPException(422, "Invalid project or revision identity.")
-    logger.warning("business_rule_%s_failed project=%s error_type=%s", action, project_id, type(exc).__name__)
-    return HTTPException(503, f"Business rule {action.replace('_', ' ')} failed. Check the API logs and retry.")
-
-
-@router.get("/outline/connections")
-def list_outline_connections(request: Request) -> dict:
-    """Projects with an Outline collection, for the Node scheduler that keeps the rule index fresh."""
-    _authorize(request)
-    return {"connections": [{"project_id": item["project_id"], "credential_id": item["credential_id"]}
-                            for item in OutlineConnectionStore().list()]}
-
-
-@router.post("/projects/{project_id}/outline/sync")
-async def sync_outline_rules(project_id: str, request: Request) -> dict:
-    _authorize(request)
-    from code_quality.outline import fetch_business_rules
-    from code_quality.rule_index import RuleIndex
-    try:
-        validate_project_id(project_id)
-        payload = await _read_outline_payload(request)
-        connection = OutlineConnectionStore().get(project_id)
-        if not connection:
-            raise HTTPException(404, "Connect an Outline collection before syncing business rules.")
-        index = RuleIndex()
-        try:
-            rules, summary = await run_in_threadpool(fetch_business_rules, connection, payload.get("token"))
-        except OutlineError as exc:
-            index.record_failure(project_id, str(exc))
-            raise
-        result = await run_in_threadpool(index.sync, project_id, rules, summary, connection.get("instance_url"))
-        changed = [event["doc_id"] for event in result["events"]]
-        if changed:
-            from code_quality.rule_search import refresh_rule_vectors
-            await run_in_threadpool(refresh_rule_vectors, project_id, changed)
-        return {"sync": index.status(project_id), "events": result["events"]}
-    except Exception as exc:
-        raise _rule_error(exc, "sync", project_id) from exc
-
-
-@router.get("/projects/{project_id}/rule-knowledge")
-def get_rule_knowledge(project_id: str, request: Request) -> dict:
-    _authorize(request)
-    from code_quality.rule_index import RuleIndex
-    try:
-        validate_project_id(project_id)
-        index = RuleIndex()
-        return {"sync": index.status(project_id), "documents": index.documents(project_id),
-                "instance_url": index.instance_url(project_id),
-                "settings": {"allow_remote": index.allow_remote(project_id)}}
-    except Exception as exc:
-        raise _rule_error(exc, "index", project_id) from exc
-
-
-@router.put("/projects/{project_id}/rule-knowledge/settings")
-async def put_rule_knowledge_settings(project_id: str, request: Request) -> dict:
-    _authorize(request)
-    from code_quality.rule_index import RuleIndex
-    try:
-        validate_project_id(project_id)
-        payload = await _read_json(request, MAX_RULE_KNOWLEDGE_REQUEST_BYTES)
-        return {"settings": {"allow_remote": RuleIndex().set_allow_remote(project_id, payload.get("allow_remote"))}}
-    except Exception as exc:
-        raise _rule_error(exc, "settings", project_id) from exc
-
-
-@router.get("/projects/{project_id}/rule-knowledge/links")
-def get_rule_links(project_id: str, request: Request, doc_id: list[str] | None = Query(None),
-                   symbol_id: list[str] | None = Query(None), file: str | None = Query(None, max_length=300)) -> dict:
-    _authorize(request)
-    from code_quality.rule_index import RuleIndex, validate_doc_id, validate_symbol_id
-    try:
-        validate_project_id(project_id)
-        doc_ids = [validate_doc_id(value) for value in doc_id[:100]] if doc_id else None
-        symbol_ids = [validate_symbol_id(value) for value in symbol_id[:200]] if symbol_id else None
-        index = RuleIndex()
-        links = index.links(project_id, doc_ids=doc_ids, symbol_ids=symbol_ids, files=[file] if file else None)
-        documents = {item["doc_id"]: item for item in index.documents(project_id)}
-        return {"links": [{**link, "title": documents[link["doc_id"]]["title"], "url": documents[link["doc_id"]]["url"],
-                           "synced_at": documents[link["doc_id"]]["synced_at"]} for link in links
-                          if link["doc_id"] in documents],
-                "instance_url": index.instance_url(project_id)}
-    except Exception as exc:
-        raise _rule_error(exc, "links", project_id) from exc
-
-
-@router.post("/projects/{project_id}/rule-knowledge/links/suggest")
-async def suggest_rule_links(project_id: str, request: Request) -> dict:
-    _authorize(request)
-    from code_quality.rule_code import suggest_links
-    from code_quality.rule_index import validate_doc_id
-    try:
-        validate_project_id(project_id)
-        payload = await _read_json(request, MAX_RULE_KNOWLEDGE_REQUEST_BYTES)
-        doc_ids = payload.get("doc_ids")
-        if doc_ids is not None:
-            if not isinstance(doc_ids, list):
-                raise HTTPException(422, "doc_ids must be a list.")
-            doc_ids = [validate_doc_id(value) for value in doc_ids[:50]]
-        revision = await run_in_threadpool(_rule_revision, project_id, payload.get("revision_id"))
-        return await run_in_threadpool(suggest_links, project_id, revision, doc_ids)
-    except Exception as exc:
-        raise _rule_error(exc, "link_suggestion", project_id) from exc
-
-
-@router.put("/projects/{project_id}/rule-knowledge/links")
-async def put_rule_link(project_id: str, request: Request) -> dict:
-    user_id = _authorize(request)
-    from inspection.revisions import symbol_hashes
-    from code_quality.rule_index import RuleIndex
-    try:
-        validate_project_id(project_id)
-        payload = await _read_json(request, MAX_RULE_KNOWLEDGE_REQUEST_BYTES)
-        code_hash = file = line = revision_id = None
-        if payload.get("revision_id") is not None and payload.get("state") in {"confirmed", "manual"}:
-            revision = await run_in_threadpool(_rule_revision, project_id, payload["revision_id"])
-            definition = revision.definitions.get(payload.get("symbol_id"))
-            if definition:
-                hashes = await run_in_threadpool(symbol_hashes, revision.archive_loader(), revision.definitions,
-                                                 [payload["symbol_id"]])
-                code_hash, file, line = hashes.get(payload["symbol_id"]), definition["file"], definition["line"]
-            revision_id = revision.revision_id
-        link = RuleIndex().set_link_state(project_id, payload.get("doc_id"), payload.get("symbol_id"),
-                                          payload.get("state"), user_id, code_hash=code_hash, file=file,
-                                          line=line, revision_id=revision_id)
-        return {"link": link}
-    except Exception as exc:
-        raise _rule_error(exc, "link_update", project_id) from exc
-
-
-@router.get("/projects/{project_id}/rule-knowledge/coverage")
-async def get_rule_coverage(project_id: str, request: Request, revision_id: str = Query(...)) -> dict:
-    """Refresh code-drift hashes for reviewed links and report which rules have tagged tests."""
-    _authorize(request)
-    from code_quality.rule_assist import has_rule_tests
-    from code_quality.rule_code import refresh_code_hashes
-    from code_quality.rule_index import RuleIndex
-    try:
-        validate_project_id(project_id)
-        index = RuleIndex()
-        revision = await run_in_threadpool(_rule_revision, project_id, revision_id)
-        refreshed = await run_in_threadpool(refresh_code_hashes, project_id, revision, index)
-        archive = await run_in_threadpool(revision.archive_loader)
-        tested = await run_in_threadpool(has_rule_tests, archive, [item["doc_id"] for item in index.documents(project_id)])
-        return {"revision_id": revision_id, "tested": tested, "links_refreshed": refreshed}
-    except Exception as exc:
-        raise _rule_error(exc, "coverage", project_id) from exc
-
-
-@router.post("/projects/{project_id}/rule-knowledge/impact")
-async def check_rule_impact(project_id: str, request: Request) -> dict:
-    _authorize(request)
-    from code_quality.rule_assist import check_impact
-    try:
-        validate_project_id(project_id)
-        payload = await _read_json(request, MAX_RULE_IMPACT_REQUEST_BYTES)
-        revision = await run_in_threadpool(_rule_revision, project_id, payload.get("revision_id"))
-        return await run_in_threadpool(check_impact, project_id, revision, payload.get("diff"))
-    except Exception as exc:
-        raise _rule_error(exc, "impact_check", project_id) from exc
-
-
-def _sentry_errors(project_id: str) -> dict[str, dict]:
-    """Recent Sentry issues per symbol; rule health stands without them (spec clause 33)."""
-    try:
-        from telemetry.sentry.store import SentryIssueStore
-
-        return SentryIssueStore().errors_by_symbol(project_id)
-    except Exception:  # noqa: BLE001 — informational
-        logger.warning("Sentry errors could not be read for rule health", exc_info=True)
-        return {}
-
-
-@router.get("/projects/{project_id}/rule-knowledge/runtime")
-async def get_rule_runtime(project_id: str, request: Request, revision_id: str = Query(...)) -> dict:
-    _authorize(request)
-    from code_quality.rule_assist import runtime_health
-    try:
-        validate_project_id(project_id)
-        validate_revision_id(revision_id)
-        from telemetry.registry import default_registry
-        from telemetry.runtime import project_runtime_by_revision
-        try:
-            runtime = await run_in_threadpool(project_runtime_by_revision, project_id, revision_id, default_registry())
-        except KeyError as exc:
-            raise HTTPException(404, "The selected revision is not indexed.") from exc
-        sentry_errors = await run_in_threadpool(_sentry_errors, project_id)
-        return {"revision_id": revision_id, **runtime_health(project_id, runtime.get("telemetry") or runtime,
-                                                             sentry_errors=sentry_errors)}
-    except Exception as exc:
-        raise _rule_error(exc, "runtime", project_id) from exc
-
-
-@router.post("/projects/{project_id}/rule-knowledge/{doc_id}/tests")
-async def generate_rule_tests(project_id: str, doc_id: str, request: Request) -> dict:
-    _authorize(request)
-    from code_quality.rule_assist import generate_tests
-    from code_quality.rule_index import validate_doc_id
-    try:
-        validate_project_id(project_id)
-        validate_doc_id(doc_id)
-        payload = await _read_json(request, MAX_RULE_KNOWLEDGE_REQUEST_BYTES)
-        revision = await run_in_threadpool(_rule_revision, project_id, payload.get("revision_id"))
-        return await run_in_threadpool(generate_tests, project_id, revision, doc_id)
-    except Exception as exc:
-        raise _rule_error(exc, "test_generation", project_id) from exc
-
-
 @router.get("/rules")
 def list_custom_rules(request: Request, project_id: str | None = Query(None)) -> dict:
-    user_id = _authorize(request)
+    user_id = authorize_user(request)
     if project_id:
         validate_project_id(project_id)
     return {"rules": CustomRuleStore().list(user_id, project_id)}
@@ -703,7 +262,7 @@ async def _read_rule_payload(request: Request) -> dict:
 
 
 def _run_rule_tests(document: str, tests: dict) -> dict:
-    from code_quality.rules import validate_rule_yaml, validate_test_files
+    from static_rules.rules import validate_rule_yaml, validate_test_files
     from static_rules.engine import EngineUnavailable, RuleRejected, default_engine
 
     validate_rule_yaml(document)
@@ -718,7 +277,7 @@ def _run_rule_tests(document: str, tests: dict) -> dict:
 
 @router.post("/rules")
 async def create_custom_rule(request: Request) -> dict:
-    user_id = _authorize(request)
+    user_id = authorize_user(request)
     payload = await _read_rule_payload(request)
     try:
         await run_in_threadpool(validate_semgrep_yaml, payload.get("yaml"))
@@ -731,7 +290,7 @@ async def create_custom_rule(request: Request) -> dict:
 
 @router.put("/rules/{rule_id}")
 async def update_custom_rule(rule_id: str, request: Request) -> dict:
-    user_id = _authorize(request)
+    user_id = authorize_user(request)
     payload = await _read_rule_payload(request)
     try:
         await run_in_threadpool(validate_semgrep_yaml, payload.get("yaml"))
@@ -748,7 +307,7 @@ async def update_custom_rule(rule_id: str, request: Request) -> dict:
 @router.post("/rules/test")
 async def test_unsaved_rule(request: Request) -> dict:
     """Run ``semgrep --test`` for a rule document and its annotated fixtures without saving."""
-    _authorize(request)
+    authorize_user(request)
     payload = await _read_rule_payload(request)
     try:
         return {"result": await run_in_threadpool(_run_rule_tests, payload.get("yaml"), payload.get("tests") or {})}
@@ -759,9 +318,9 @@ async def test_unsaved_rule(request: Request) -> dict:
 @router.post("/rules/generate")
 async def generate_rule_draft(request: Request) -> dict:
     """Draft a rule set and tests from a plain-language request; the draft is tested, not saved."""
-    _authorize(request)
+    authorize_user(request)
     payload = await _read_rule_payload(request)
-    from code_quality.rule_generation import RuleGenerationError, generate_rule
+    from static_rules.rule_generation import RuleGenerationError, generate_rule
     from static_rules.engine import EngineUnavailable
 
     try:
@@ -779,7 +338,7 @@ async def generate_rule_draft(request: Request) -> dict:
 
 @router.post("/rules/{rule_id}/test")
 async def test_saved_rule(rule_id: str, request: Request) -> dict:
-    user_id = _authorize(request)
+    user_id = authorize_user(request)
     store = CustomRuleStore()
     rule = store.get(user_id, rule_id)
     if rule is None:
@@ -794,7 +353,7 @@ async def test_saved_rule(rule_id: str, request: Request) -> dict:
 
 @router.patch("/rules/{rule_id}/enabled")
 async def set_custom_rule_enabled(rule_id: str, request: Request) -> dict:
-    user_id = _authorize(request)
+    user_id = authorize_user(request)
     payload = await _read_rule_payload(request)
     if type(payload.get("enabled")) is not bool:
         raise HTTPException(422, "Enabled must be true or false.")
@@ -806,7 +365,7 @@ async def set_custom_rule_enabled(rule_id: str, request: Request) -> dict:
 
 @router.delete("/rules/{rule_id}")
 def delete_custom_rule(rule_id: str, request: Request) -> dict:
-    user_id = _authorize(request)
+    user_id = authorize_user(request)
     if not CustomRuleStore().delete(user_id, rule_id):
         raise HTTPException(404, "Custom rule set was not found.")
     return {"deleted": True}
@@ -814,7 +373,7 @@ def delete_custom_rule(rule_id: str, request: Request) -> dict:
 
 @router.post("/projects/{project_id}/revisions/{revision_id}/rules/preview")
 async def preview_rule(project_id: str, revision_id: str, request: Request) -> dict:
-    user_id = _authorize(request)
+    user_id = authorize_user(request)
     try:
         validate_project_id(project_id)
         validate_revision_id(revision_id)
@@ -851,13 +410,13 @@ async def preview_rule(project_id: str, revision_id: str, request: Request) -> d
 
 @router.get("/preferences")
 def get_preferences(request: Request) -> dict:
-    user_id = _authorize(request)
+    user_id = authorize_user(request)
     return {"weights": ReportStore().weights(user_id)}
 
 
 @router.put("/preferences")
 async def put_preferences(request: Request) -> dict:
-    user_id = _authorize(request)
+    user_id = authorize_user(request)
     try:
         payload = await request.json()
         weights = ReportStore().save_weights(user_id, payload.get("weights") if isinstance(payload, dict) else None)
@@ -870,7 +429,7 @@ async def put_preferences(request: Request) -> dict:
 
 @router.get("/projects/{project_id}/exclusions")
 def get_project_exclusions(project_id: str, request: Request) -> dict:
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
     except ValueError as exc:
@@ -880,7 +439,7 @@ def get_project_exclusions(project_id: str, request: Request) -> dict:
 
 @router.put("/projects/{project_id}/exclusions")
 async def put_project_exclusions(project_id: str, request: Request) -> dict:
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
         raw = await request.body()
@@ -904,7 +463,7 @@ _COMMIT_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 @router.post("/projects/{project_id}/tool-reports")
 async def post_tool_report(project_id: str, request: Request) -> dict:
     """Store a front-end tool report the project's CI produced for a commit (spec frontend-tool-reports)."""
-    uploader = _authorize(request)
+    uploader = authorize_user(request)
     try:
         validate_project_id(project_id)
     except ValueError as exc:
@@ -929,7 +488,7 @@ async def post_tool_report(project_id: str, request: Request) -> dict:
 
 @router.get("/projects/{project_id}/reports")
 def list_reports(project_id: str, request: Request) -> dict:
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
     except ValueError as exc:
@@ -939,7 +498,7 @@ def list_reports(project_id: str, request: Request) -> dict:
 
 @router.get("/projects/{project_id}/reports/{report_id}")
 def get_report(project_id: str, report_id: str, request: Request) -> dict:
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
     except ValueError as exc:
@@ -990,7 +549,7 @@ async def list_suggestions(project_id: str, report_id: str, request: Request) ->
     from runs.model import AI_SUGGESTION
     from runs.store import default_store
 
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
     except ValueError as exc:
@@ -1023,7 +582,7 @@ async def start_suggestion(project_id: str, report_id: str, request: Request) ->
     from runs.model import AI_SUGGESTION
     from runs.store import RunBusy, default_store
 
-    user_id = _authorize(request)
+    user_id = authorize_user(request)
     try:
         validate_project_id(project_id)
         if not _REPORT_ID.fullmatch(report_id):
@@ -1087,7 +646,7 @@ def _source_window_for(project_id: str, report: dict, finding: dict) -> dict | N
 
 @router.delete("/projects/{project_id}/reports/{report_id}")
 def delete_report(project_id: str, report_id: str, request: Request) -> dict:
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
     except ValueError as exc:
@@ -1119,24 +678,17 @@ async def _performance_payload(request: Request) -> dict:
     return payload
 
 
-def _performance_project(project_id: str) -> None:
-    try:
-        validate_project_id(project_id)
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project identity.") from exc
-
-
 @router.get("/projects/{project_id}/performance/targets")
 def list_performance_targets(project_id: str, request: Request) -> dict:
-    user_id = _authorize(request)
-    _performance_project(project_id)
+    user_id = authorize_user(request)
+    require_project_id(project_id)
     return {"targets": PerformanceStore().targets(user_id, project_id)}
 
 
 @router.post("/projects/{project_id}/performance/targets")
 async def save_performance_target(project_id: str, request: Request) -> dict:
-    user_id = _authorize(request)
-    _performance_project(project_id)
+    user_id = authorize_user(request)
+    require_project_id(project_id)
     payload = await _performance_payload(request)
     if payload.get("target_id") is not None:
         payload["target_id"] = _performance_uuid(payload["target_id"], "target")
@@ -1148,8 +700,8 @@ async def save_performance_target(project_id: str, request: Request) -> dict:
 
 @router.get("/projects/{project_id}/performance/targets/{target_id}")
 def get_performance_target(project_id: str, target_id: str, request: Request) -> dict:
-    user_id = _authorize(request)
-    _performance_project(project_id)
+    user_id = authorize_user(request)
+    require_project_id(project_id)
     target = PerformanceStore().get_target(user_id, project_id, _performance_uuid(target_id, "target"))
     if target is None:
         raise HTTPException(404, "Performance target was not found.")
@@ -1158,8 +710,8 @@ def get_performance_target(project_id: str, target_id: str, request: Request) ->
 
 @router.delete("/projects/{project_id}/performance/targets/{target_id}")
 def delete_performance_target(project_id: str, target_id: str, request: Request) -> dict:
-    user_id = _authorize(request)
-    _performance_project(project_id)
+    user_id = authorize_user(request)
+    require_project_id(project_id)
     if not PerformanceStore().delete_target(user_id, project_id, _performance_uuid(target_id, "target")):
         raise HTTPException(404, "Performance target was not found.")
     return {"deleted": True}
@@ -1168,14 +720,14 @@ def delete_performance_target(project_id: str, target_id: str, request: Request)
 @router.get("/projects/{project_id}/revisions/{revision_id}/performance/routes")
 def performance_routes(project_id: str, revision_id: str, request: Request) -> dict:
     """GET routes seen for this revision in the Runtime window, with production volume and latency."""
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
         validate_revision_id(revision_id)
         from telemetry.registry import default_registry
         if default_registry().get_by_revision_id(project_id, revision_id) is None:
             raise HTTPException(404, "Indexed revision was not found.")
-        from code_quality.performance import route_parameters
+        from infra.live_targets import route_parameters
         from telemetry.runtime import ClickHouseRuntime
         summary = ClickHouseRuntime().summary(project_id, revision_id, set())
         routes = []
@@ -1209,8 +761,8 @@ def performance_routes(project_id: str, revision_id: str, request: Request) -> d
 @router.post("/projects/{project_id}/performance/runs", status_code=202)
 async def create_performance_run(project_id: str, request: Request):
     """Start a background benchmark; poll GET .../runs/{run_id} for progress and the result."""
-    user_id = _authorize(request)
-    _performance_project(project_id)
+    user_id = authorize_user(request)
+    require_project_id(project_id)
     payload = await _performance_payload(request)
     store = PerformanceStore()
     target = store.get_target(user_id, project_id, _performance_uuid(payload.get("target_id"), "target"))
@@ -1241,8 +793,8 @@ async def create_performance_run(project_id: str, request: Request):
 
 @router.get("/projects/{project_id}/performance/runs")
 def list_performance_runs(project_id: str, request: Request) -> dict:
-    user_id = _authorize(request)
-    _performance_project(project_id)
+    user_id = authorize_user(request)
+    require_project_id(project_id)
     store = PerformanceStore()
     jobs = store.jobs(user_id, project_id)
     return {"runs": store.history(user_id, project_id),
@@ -1252,8 +804,8 @@ def list_performance_runs(project_id: str, request: Request) -> dict:
 
 @router.get("/projects/{project_id}/performance/runs/{run_id}")
 def get_performance_run(project_id: str, run_id: str, request: Request) -> dict:
-    user_id = _authorize(request)
-    _performance_project(project_id)
+    user_id = authorize_user(request)
+    require_project_id(project_id)
     run_id = _performance_uuid(run_id, "run")
     store = PerformanceStore()
     result = store.get_run(user_id, project_id, run_id)
@@ -1268,8 +820,8 @@ def get_performance_run(project_id: str, run_id: str, request: Request) -> dict:
 @router.delete("/projects/{project_id}/performance/runs/{run_id}")
 def delete_or_cancel_performance_run(project_id: str, run_id: str, request: Request) -> dict:
     """Cancel a running benchmark (its partial result is saved) or delete a saved run."""
-    user_id = _authorize(request)
-    _performance_project(project_id)
+    user_id = authorize_user(request)
+    require_project_id(project_id)
     run_id = _performance_uuid(run_id, "run")
     store = PerformanceStore()
     job = store.job(user_id, project_id, run_id)
@@ -1282,8 +834,8 @@ def delete_or_cancel_performance_run(project_id: str, run_id: str, request: Requ
 
 @router.get("/projects/{project_id}/performance/runs/{run_id}/script")
 def export_performance_script(project_id: str, run_id: str, request: Request):
-    user_id = _authorize(request)
-    _performance_project(project_id)
+    user_id = authorize_user(request)
+    require_project_id(project_id)
     result = PerformanceStore().get_run(user_id, project_id, _performance_uuid(run_id, "run"))
     if result is None:
         raise HTTPException(404, "Performance run was not found.")
@@ -1293,8 +845,8 @@ def export_performance_script(project_id: str, run_id: str, request: Request):
 
 @router.get("/projects/{project_id}/performance/runs/{run_id}/traces")
 async def performance_run_traces(project_id: str, run_id: str, request: Request) -> dict:
-    user_id = _authorize(request)
-    _performance_project(project_id)
+    user_id = authorize_user(request)
+    require_project_id(project_id)
     result = PerformanceStore().get_run(user_id, project_id, _performance_uuid(run_id, "run"))
     if result is None:
         raise HTTPException(404, "Performance run was not found.")
@@ -1304,8 +856,8 @@ async def performance_run_traces(project_id: str, run_id: str, request: Request)
 
 @router.post("/projects/{project_id}/performance/compare")
 async def compare_performance_runs(project_id: str, request: Request) -> dict:
-    user_id = _authorize(request)
-    _performance_project(project_id)
+    user_id = authorize_user(request)
+    require_project_id(project_id)
     payload = await _performance_payload(request)
     store = PerformanceStore()
     left = store.get_run(user_id, project_id, _performance_uuid(payload.get("left_run_id"), "run"))
@@ -1317,7 +869,7 @@ async def compare_performance_runs(project_id: str, request: Request) -> dict:
 
 @router.get("/projects/{project_id}/revisions/{revision_id}/precheck")
 async def assessment_precheck(project_id: str, revision_id: str, request: Request) -> dict:
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
         validate_revision_id(revision_id)
@@ -1330,7 +882,7 @@ async def assessment_precheck(project_id: str, revision_id: str, request: Reques
 
 @router.delete("/projects/{project_id}/revisions/{revision_id}")
 async def delete_revision(project_id: str, revision_id: str, request: Request) -> dict:
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
         validate_revision_id(revision_id)
@@ -1356,7 +908,7 @@ async def reindex_revision(project_id: str, revision_id: str, request: Request) 
     """Rebuild a Git revision's vectors and graph from its stored source archive."""
     from telemetry.registry import default_registry
 
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
         validate_revision_id(revision_id)
@@ -1381,7 +933,7 @@ async def cancel_revision_index(project_id: str, revision_id: str, request: Requ
     from telemetry.snapshot import Snapshot
     from index.job_status import cancel_for_collection
 
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
         validate_revision_id(revision_id)
@@ -1405,7 +957,7 @@ async def revision_index_progress(project_id: str, revision_id: str, request: Re
     """Stage and overall percent of a revision's running index job, for the progress bar."""
     from telemetry.registry import default_registry
 
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
         validate_revision_id(revision_id)
@@ -1528,7 +1080,8 @@ def _start_background_assessment(project_id: str, revision_id: str, user_id: str
                                  live_plan: dict | None = None) -> dict:
     import threading
     from uuid import uuid4
-    from code_quality.performance import LIVE_K6_API_PORTS, MAX_ACTIVE_RUNS, replay_user_key, user_run_limit
+    from code_quality.performance import LIVE_K6_API_PORTS, MAX_ACTIVE_RUNS, user_run_limit
+    from infra.live_targets import replay_user_key
     from runs.model import ASSESSMENT
     from runs.store import RunBusy, default_store
 
@@ -1571,7 +1124,7 @@ async def cancel_assessment_run(project_id: str, revision_id: str, run_id: str, 
     from runs.model import ACTIVE, ASSESSMENT
     from runs.store import RunNotFound, default_store
 
-    user_id = _authorize(request)
+    user_id = authorize_user(request)
     try:
         validate_project_id(project_id)
         validate_revision_id(revision_id)
@@ -1602,7 +1155,7 @@ async def authenticate_assessment_run(project_id: str, revision_id: str, run_id:
     from runs.model import ASSESSMENT
     from runs.store import RunNotFound, default_store
 
-    user_id = _authorize(request)
+    user_id = authorize_user(request)
     try:
         validate_project_id(project_id)
         validate_revision_id(revision_id)
@@ -1638,7 +1191,7 @@ async def list_false_positives(project_id: str, request: Request) -> dict:
     """This project's false-positive marks plus the ones marked for all projects."""
     from code_quality.false_positives import FalsePositiveStore
 
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
     except ValueError as exc:
@@ -1651,7 +1204,7 @@ async def add_false_positive(project_id: str, request: Request) -> dict:
     """Mark a finding's rule as a false positive, with a short reason, for this project or all projects."""
     from code_quality.false_positives import FalsePositiveError, FalsePositiveStore
 
-    user_id = _authorize(request)
+    user_id = authorize_user(request)
     try:
         validate_project_id(project_id)
         raw = await request.body()
@@ -1673,7 +1226,7 @@ async def add_false_positive(project_id: str, request: Request) -> dict:
 async def revoke_false_positive(project_id: str, mark_id: str, request: Request) -> dict:
     from code_quality.false_positives import FalsePositiveStore
 
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
     except ValueError as exc:
@@ -1691,7 +1244,7 @@ async def latest_assessment_run(project_id: str, revision_id: str, request: Requ
     from runs.model import ASSESSMENT
     from runs.store import default_store
 
-    user_id = _authorize(request)
+    user_id = authorize_user(request)
     try:
         validate_project_id(project_id)
         validate_revision_id(revision_id)
@@ -1717,11 +1270,11 @@ async def latest_assessment_run(project_id: str, revision_id: str, request: Requ
 @router.post("/projects/{project_id}/revisions/{revision_id}/assess")
 async def assess(project_id: str, revision_id: str, request: Request, background: bool = False) -> dict:
     """Assess a revision. With ``background=true`` it starts a run and returns its id at once."""
-    user_id = _authorize(request)
+    user_id = authorize_user(request)
     try:
         validate_project_id(project_id)
         validate_revision_id(revision_id)
-        assessment_payload = await _read_outline_payload(request)
+        assessment_payload = await read_outline_payload(request)
         outline_token = assessment_payload.get("outline_token")
         if outline_token is not None and (not isinstance(outline_token, str) or len(outline_token) > 8192):
             raise HTTPException(422, "Outline credential is invalid.")
@@ -1818,7 +1371,7 @@ async def source_window(
     start_line: int | None = Query(None, ge=1),
 ) -> dict:
     """Read a bounded source window from one authorized immutable revision."""
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
         validate_revision_id(revision_id)
@@ -1852,7 +1405,7 @@ async def source_window(
 @router.get("/projects/{project_id}/revisions/{revision_id}/directories")
 async def source_directories(project_id: str, revision_id: str, request: Request) -> dict:
     """Return directory paths, without file names, for the selected immutable revision."""
-    _authorize(request)
+    authorize_user(request)
     try:
         validate_project_id(project_id)
         validate_revision_id(revision_id)

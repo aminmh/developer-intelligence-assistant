@@ -75,7 +75,7 @@ class Reviewer:
         import time
 
         from runtime import llm
-        from telemetry.analysis import _parse_model_json
+        from runtime.model_json import parse_model_json
 
         provider = "remote" if llm.remote_configured() else "local"
         if provider == "remote":
@@ -89,7 +89,7 @@ class Reviewer:
                                              fallback_to_local=False)
                 if provider == "remote" and used != "remote":
                     raise RuntimeError("The remote model did not answer.")
-                return _parse_model_json(content)
+                return parse_model_json(content)
             except Exception as exc:  # noqa: BLE001 — retried, then reported by the caller
                 if delay is None:
                     raise

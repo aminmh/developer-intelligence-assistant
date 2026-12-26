@@ -173,7 +173,7 @@ def _rev(project, rev, at, state="ready", kind="git"):
 
 def test_pairing_by_contract_and_by_operator_link(tmp_path):
     from api_contracts.store import ContractStore
-    from testguard.crossapp import CONTRACT, MATCHED_BY_PATH, partners
+    from projects.api_paths import CONTRACT, MATCHED_BY_PATH, partners
 
     store = ContractStore(tmp_path)
     source = store.create_source("api", "upload", "Orders API", {})
@@ -193,7 +193,8 @@ def test_pairing_by_contract_and_by_operator_link(tmp_path):
 
 
 def test_addresses_match_routes_by_method_and_path():
-    from testguard.crossapp import match_operation, path_matches
+    from projects.api_paths import path_matches
+    from testguard.crossapp import match_operation
 
     operations = [{"method": "GET", "path": "/orders"}, {"method": "GET", "path": "/orders/{order}"},
                   {"method": "POST", "path": "/orders"}, {"method": "GET", "path": "/orders/export"}]
@@ -379,7 +380,7 @@ def test_escalation_confirms_when_the_front_end_still_reads_the_old_field():
 
 
 def test_escalation_confirms_on_a_mock_of_the_old_shape_and_gate_names_it():
-    from release.gate import findings_from_report
+    from regression.findings import findings_from_report
     from testguard.crossapp import escalate
 
     report = _provider_report()
@@ -395,7 +396,7 @@ def test_escalation_confirms_on_a_mock_of_the_old_shape_and_gate_names_it():
 
 
 def test_escalation_marks_a_coordinated_change_as_behavior_changed():
-    from testguard.compare import link_behavior
+    from regression.behavior_links import link_behavior
     from testguard.crossapp import escalate
 
     report = _provider_report()
@@ -529,7 +530,7 @@ def test_targets_tool_carries_consumers():
 
 
 def test_pairing_prefix_needs_shared_fixed_text():
-    from testguard.crossapp import path_matches
+    from projects.api_paths import path_matches
 
     assert path_matches("/api/orders/{id}", "/orders/{order}")
     assert path_matches("/api/v1/orders", "/orders")

@@ -1,7 +1,7 @@
-"""Code quality's use of the shared static-rule engine (pinned, offline Semgrep CE).
+"""Scans of an indexed archive with the shared static-rule engine (pinned, offline Semgrep CE).
 
 Execution, sandboxing and normalization live in :mod:`static_rules.engine`; this module adds
-the assessment's built-in ruleset, the per-run rule merge and the scored-category filter.
+the built-in ruleset, the per-run rule merge and the scored-category filter.
 """
 from __future__ import annotations
 
@@ -12,11 +12,11 @@ from typing import Any
 
 import yaml
 
-from code_quality.rules import framework_gate_matches, validate_rule_yaml
-from code_quality.service import AssessmentError, MAX_FINDINGS
+from inspection.source_inventory import AssessmentError, MAX_FINDINGS
 from static_rules.engine import (
     MAX_OUTPUT_BYTES, SEMGREP_VERSION, TIMEOUT_SECONDS, EngineUnavailable, RuleRejected, default_engine,
 )
+from static_rules.rules import framework_gate_matches, validate_rule_yaml
 
 BUILTIN_RULESET_VERSION = "code-quality-builtins-6"
 MAX_RESULT_COUNT = MAX_FINDINGS // 2

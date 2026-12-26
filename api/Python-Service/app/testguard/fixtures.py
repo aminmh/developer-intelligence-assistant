@@ -11,7 +11,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from testguard.crossapp import _fit, partners, path_matches, recorded_responses
+from projects.api_paths import partners, path_matches, route_fit
+from testguard.crossapp import recorded_responses
 
 MAX_OPERATIONS = 100
 MAX_FIXTURE_BYTES = 256 * 1024
@@ -62,7 +63,7 @@ def _pick(method: str, address: str, recorded: list[dict[str, Any]]) -> dict[str
     if not matches:
         return None
     # The most specific route; a success over an error; a recording with its body over one kept as a digest.
-    return max(matches, key=lambda r: (_fit(address, r["path"]), 200 <= int(r["status"] or 0) < 300, r["body"] is not None))
+    return max(matches, key=lambda r: (route_fit(address, r["path"]), 200 <= int(r["status"] or 0) < 300, r["body"] is not None))
 
 
 def build(ui_map: dict[str, Any], recorded: list[dict[str, Any]]) -> dict[str, Any]:

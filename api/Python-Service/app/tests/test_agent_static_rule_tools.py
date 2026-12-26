@@ -3,7 +3,7 @@ import shutil
 
 import pytest
 
-import code_quality.rules as rules_module
+import static_rules.rules as rules_module
 import main  # noqa: F401 — registers the features' tools, as the running app does
 from agent_tools.builtins import builtin_tools
 from agent_tools.static_rules import STATIC_RULE_TOOLS
@@ -83,7 +83,7 @@ def test_explain_pattern_and_test_rule(context):
 
 
 def test_save_requires_passing_tests_and_stores_a_project_pack(context, tmp_path, monkeypatch):
-    monkeypatch.setattr(rules_module, "_store_path", lambda: tmp_path / "rules.db")
+    monkeypatch.setattr(rules_module, "code_quality_store", lambda: tmp_path / "rules.db")
     failing = {"cases.py": TESTS["cases.py"].replace("# ok:", "# ruleid:")}
     with pytest.raises(ToolCallRejected, match="tests fail"):
         TOOLS["semgrep_save_rule"].handler({"title": "None checks", "rule_yaml": RULE, "tests": failing}, context)

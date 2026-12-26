@@ -38,7 +38,7 @@ def gather_sources(project_id: str, issue: dict[str, Any], *, registry: Any,
     Any failure leaves the analysis to the summary alone (spec F4).
     """
     from inspection.revisions import definition_map
-    from telemetry.analysis import _source_context
+    from inspection.source_context import source_context
     from telemetry.snapshot import runtime_reference
 
     symbol_ids = list(dict.fromkeys(f["symbol_id"] for f in _frames(issue) if isinstance(f.get("symbol_id"), str)))
@@ -57,7 +57,7 @@ def gather_sources(project_id: str, issue: dict[str, Any], *, registry: Any,
         # pages through the whole graph and takes seconds.
         found = symbol_loader(project_id, reference, symbol_ids) if symbol_loader else None
         definitions = definition_map(found if found else definitions_loader(project_id, reference))
-        sources = _source_context(archive_loader(archive_key), definitions, symbol_ids)
+        sources = source_context(archive_loader(archive_key), definitions, symbol_ids)
     except Exception:  # noqa: BLE001 — F4: the summary alone still supports a hypothesis
         logger.warning("checkin_root_cause_source_unavailable project=%s revision=%s", project_id, revision_id, exc_info=True)
         return {}, False
@@ -119,13 +119,13 @@ def _remote_model_call(prompt: str, **kwargs: Any) -> tuple[str, str, str]:
 def analyze(issue: dict[str, Any], sources: dict[str, dict[str, Any]], *,
             model_call: Callable[..., tuple[str, str, str]] = _remote_model_call) -> tuple[dict[str, Any], str, str]:
     """Ask the remote model for a hypothesis; raises RootCauseError when the answer is unusable."""
-    from telemetry.analysis import AnalysisError, _parse_model_json
+    from runtime.model_json import AnalysisError, parse_model_json
 
     prompt, system, refs = build_prompt(issue, sources)
     content, model, provider = model_call(prompt, system=system, temperature=0.2, top_p=1.0, max_tokens=1_500,
                                           provider="remote", timeout=180, fallback_to_local=False)
     try:
-        result = normalize_analysis(_parse_model_json(content), refs)
+        result = normalize_analysis(parse_model_json(content), refs)
     except AnalysisError as exc:
         raise RootCauseError("The model did not return a usable analysis. Try again.") from exc
     if not result["root_cause"]:

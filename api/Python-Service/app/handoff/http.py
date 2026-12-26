@@ -29,7 +29,7 @@ def _store() -> HandoffStore:
 
 
 def _authorize(request: Request) -> str:
-    from code_quality.http import _authorize as authorize_internal
+    from infra.internal_auth import authorize_user as authorize_internal
 
     return authorize_internal(request)
 
@@ -40,9 +40,9 @@ def _system(request: Request) -> None:
 
 
 def _project(project_id: str) -> None:
-    from code_quality.http import _performance_project
+    from infra.internal_auth import require_project_id
 
-    _performance_project(project_id)
+    require_project_id(project_id)
 
 
 async def _json(request: Request) -> dict[str, Any]:
