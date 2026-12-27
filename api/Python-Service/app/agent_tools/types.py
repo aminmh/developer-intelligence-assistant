@@ -34,6 +34,16 @@ class ToolDefinitionError(ValueError):
 
 
 @dataclass(frozen=True)
+class LinkedProject:
+    """Another project this answer may read, at one revision."""
+
+    project_id: str
+    roles: tuple[str, ...]           # what it is to the chat's project: "provider" and/or "consumer"
+    revision_id: str
+    version: str = "newest"          # or "live"
+
+
+@dataclass(frozen=True)
 class ToolContext:
     """What a tool may act on for one agent run."""
 
@@ -43,6 +53,8 @@ class ToolContext:
     workspace_path: str | None = None
     filename: str = ""
     commit_sha: str | None = None
+    linked_projects: tuple[LinkedProject, ...] = ()
+    linked_left_out: tuple[str, ...] = ()          # linked, readable by the user, but not allowed to reach the model
 
 
 Handler = Callable[[dict[str, Any], ToolContext], Any]
@@ -67,6 +79,7 @@ class ToolDefinition:
     tool_id: str | None = None
     timeout_seconds: float | None = None
     max_output_bytes: int | None = None
+    needs_links: bool = False         # offered only when the chat may read a linked project
     # Recorded in the answer trace; built-in tools report their backing binary instead.
     version: str | None = None
 

@@ -31,7 +31,7 @@ import { registerContractRoutes } from './src/server/contractRoutes';
 import { registerIdeApi, registerIdeTokenRoutes, type IdeDependencies } from './src/server/ideRoutes';
 import { registerGitLabWebhook, type GitTarget } from './src/server/gitWebhookRoutes';
 import { registerFrontendRoutes } from './src/server/frontendRoutes';
-import { registerLinkedProjectRoutes } from './src/server/linkedProjectRoutes';
+import { readableLinkedProjects, registerLinkedProjectRoutes } from './src/server/linkedProjectRoutes';
 import { codeImpactBodyParser, registerCodeImpactRoutes } from './src/server/codeImpactRoutes';
 import { registerRegressionRoutes } from './src/server/regressionRoutes';
 import { registerBugReporting } from './src/server/bugReportingRoutes';
@@ -174,6 +174,12 @@ async function findStoredUpload(filename: string, uploadSessionId: string): Prom
 function businessRulesAllowed(res: express.Response, projectId: unknown): boolean {
   const user = (res.locals as any).authUser;
   return typeof projectId === 'string' && !!projectId && Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId)));
+}
+
+// The linked projects this user can read, for one chat answer. It overwrites what the browser says about them.
+function linkedProjectsFor(res: express.Response, projectId: unknown): Promise<string[]> {
+  return readableLinkedProjects({ apiUrl: PYTHON_API_URL, internalSecret: INTERNAL_SECRET,
+    canAccessProject: (user, id) => Boolean(user && (authIsGlobalAdmin(user as any) || authRoleFor(user as any, id))) }, (res.locals as any).authUser, projectId);
 }
 
 // Python trusts X-User-Id only with the internal secret; it makes the signed-in
@@ -1866,6 +1872,7 @@ async function startServer() {
             use_remote: !!use_remote,
             route: classification.route,
             business_rules: businessRulesAllowed(res, project_id),
+            linked_projects: await linkedProjectsFor(res, project_id),
             selected_component: undefined,                               // may name a second project: only the IDE route checks access to it
           }),
         });
@@ -2114,6 +2121,7 @@ async function startServer() {
           query,
           use_remote: !!use_remote,
           business_rules: businessRulesAllowed(res, project_id),
+          linked_projects: await linkedProjectsFor(res, project_id),
           selected_component: undefined,                                 // may name a second project: only the IDE route checks access to it
           route: routeName,
         }),
@@ -2314,7 +2322,7 @@ async function startServer() {
             // Project identity from the job record lets code tools read the
             // indexed revision instead of a retained upload workspace.
             ...((status as any).project_id
-              ? { project_id: (status as any).project_id, commit_sha: (status as any).commit_sha || undefined }
+              ? { project_id: (status as any).project_id, commit_sha: (status as any).commit_sha || undefined, linked_projects: await linkedProjectsFor(res, (status as any).project_id) }
               : {}),
             ...(previewRequested ? { preview: true } : {}),
             ...(previewModeParam ? { preview_mode: previewModeParam } : {}),

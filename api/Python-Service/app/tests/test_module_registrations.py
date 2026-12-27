@@ -13,10 +13,10 @@ from runs import store as runs_store
 
 
 def test_every_feature_tool_is_offered_once_and_the_core_keeps_its_own(monkeypatch):
-    from agent_tools import contracts, frontend, knowledge, navigation, regression, static_rules, testing
+    from agent_tools import contracts, frontend, knowledge, linked_api, navigation, regression, static_rules, testing
 
     core = {"project_structure", *(tool.name for tool in [*navigation.NAVIGATION_TOOLS, *knowledge.KNOWLEDGE_TOOLS])}
-    features = {tool.name for tool in [*contracts.CONTRACT_TOOLS, *frontend.FRONTEND_TOOLS, *testing.TESTING_TOOLS,
+    features = {tool.name for tool in [*contracts.CONTRACT_TOOLS, *frontend.FRONTEND_TOOLS, *linked_api.LINKED_API_TOOLS, *testing.TESTING_TOOLS,
                                        *regression.REGRESSION_TOOLS, *static_rules.STATIC_RULE_TOOLS]}
     names = [tool.name for tool in builtins.builtin_tools()]
     assert set(names) == core | features and len(names) == len(set(names))

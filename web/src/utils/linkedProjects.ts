@@ -1,6 +1,11 @@
 /** Shapes and wording for linked repositories: a front end and the back end it calls, in two projects. */
 
 /** The other project's role: `provider` is called by this project, `consumer` calls it. */
+import { ref } from 'vue';
+
+/** The version of the linked repositories a chat reads, until the page is reloaded. */
+export const linkedVersion = ref<'newest' | 'live'>('newest');
+
 export type LinkRole = 'provider' | 'consumer';
 
 export interface LinkedProject { project_id: string; role: LinkRole; matched_by: string; removable: boolean }

@@ -62,7 +62,7 @@ modules:
     requires: []
     uses:
       business-rules: [code_quality.rule_index, code_quality.rule_search]
-      frontend: [projects.frontend.component_context, projects.frontend.service]
+      frontend: [projects.frontend.component_context, projects.frontend.linked, projects.frontend.service]
     packages:
       - agent_tools.conversations
       - rag
@@ -85,6 +85,7 @@ modules:
     packages:
       - agent_tools.contracts
       - agent_tools.frontend
+      - agent_tools.linked_api
       - api_contracts
       - projects.frontend
       - routers.api_contracts

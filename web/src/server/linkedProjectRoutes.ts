@@ -21,6 +21,20 @@ export interface LinkedProjectDependencies {
 
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 
+/** The linked projects this user can read, for one chat answer. A chat never fails because of them. */
+export async function readableLinkedProjects(deps: Pick<LinkedProjectDependencies, 'apiUrl' | 'internalSecret' | 'canAccessProject'>, user: User, projectId: unknown): Promise<string[]> {
+  if (!user?.sub || typeof projectId !== 'string' || !PROJECT_ID.test(projectId) || !deps.canAccessProject(user, projectId)) return [];
+  try {
+    const upstream = await fetch(`${deps.apiUrl}/frontend/projects/${encodeURIComponent(projectId)}/linked-projects`, {
+      headers: { 'X-Internal-Secret': deps.internalSecret }, signal: AbortSignal.timeout(10_000) });
+    const body: any = upstream.ok ? await upstream.json() : {};
+    const names: string[] = (Array.isArray(body.projects) ? body.projects : []).map((row: any) => String(row.project_id));
+    return [...new Set(names)].filter((id) => deps.canAccessProject(user, id));
+  } catch {
+    return [];
+  }
+}
+
 export function registerLinkedProjectRoutes(app: Express, deps: LinkedProjectDependencies): void {
   // The projects this one calls and those that call it.
   app.get('/api/projects/:projectId/linked-projects', needs('frontend'), async (req, res) => {

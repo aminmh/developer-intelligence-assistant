@@ -12,6 +12,7 @@ from agent_tools.types import EFFECT_READ_ONLY, SOURCE_BUILTIN, USER_WORKFLOWS, 
 _MAX_ROUTES = 80
 _MAX_COMPONENTS = 60
 _MAX_REQUESTS = 12
+_MAX_APPS = 12
 
 
 def _requests(ui_map: dict[str, Any], component: dict[str, Any]) -> list[str]:
@@ -21,23 +22,43 @@ def _requests(ui_map: dict[str, Any], component: dict[str, Any]) -> list[str]:
 
 
 def _ui_map(arguments: dict[str, Any], context: ToolContext) -> str:
+    from projects.frontend.linked_code import from_repository_root
     from projects.frontend.service import UiMapUnavailable, ui_map_for_revision
 
     if not context.project_id:
         raise ToolCallRejected("no_project", "The UI map is available only for a selected project.")
     try:
-        ui_map = ui_map_for_revision(context.project_id, context.revision_id)
+        first = ui_map_for_revision(context.project_id, context.revision_id)
+        if not first.get("framework"):
+            return "This project has no Angular, React, or Vue application."
+        # A repository may hold several applications; the first one alone would hide most of it.
+        workspaces = {app["workspace"] for app in first["apps"] if "workspace" in app}
+        roots = [app["root"] for app in first["apps"] if app["root"] not in workspaces]   # its members show all of a workspace
+        maps = [first] if len(roots) < 2 else [ui_map_for_revision(context.project_id, context.revision_id, root) for root in roots[:_MAX_APPS]]
     except (UiMapUnavailable, ValueError) as exc:
         raise ToolCallRejected("no_ui_map", str(exc)) from exc
-    if not ui_map.get("framework"):
-        return "This project has no Angular, React, or Vue application."
-    needle = str(arguments.get("search") or "").casefold()
+    needle, seen, parts = str(arguments.get("search") or "").casefold(), set(), []
+    for ui_map in maps:
+        text, found = _one_map(from_repository_root(ui_map), needle, seen, _MAX_ROUTES // len(maps) if not needle else _MAX_ROUTES)
+        if found or not needle or len(maps) == 1:
+            parts.append((f"== Application {ui_map['app'] or '(repository root)'}\n" if len(maps) > 1 else "") + text)
+    if len(roots) > _MAX_APPS:
+        parts.append(f"(only the first {_MAX_APPS} of {len(roots)} applications were read)")
+    return "\n\n".join(parts) or f"Nothing in the {len(maps)} applications matches '{arguments['search']}': {', '.join(ui_map['app'] or '.' for ui_map in maps)}."
+
+
+def _one_map(ui_map: dict[str, Any], needle: str, seen: set[tuple[str, str]], max_routes: int) -> tuple[str, bool]:
+    """The text for one application, and whether anything matched. ``seen``: components already described, because
+    applications of one workspace share libraries."""
     components = {component["id"]: component for component in ui_map["components"]}
     label = ui_map.get("meta_framework") or ui_map["framework"]
     lines = [f"{label} application ({ui_map.get('version') or 'version unknown'}): {len(ui_map['routes'])} routes, "
              f"{len(components)} components, {len(ui_map['stores'])} stores, {len(ui_map['http_calls'])} HTTP calls."]
 
     def describe(component: dict[str, Any]) -> list[str]:
+        if (component["name"], component["file"]) in seen:
+            return ["    (described above)"]
+        seen.add((component["name"], component["file"]))
         details = [f"    file: {component['file']}:{component['line']}"]
         if component["uses"]:
             details.append("    uses: " + ", ".join(item.split("#")[-1] for item in component["uses"][:12]))
@@ -54,8 +75,8 @@ def _ui_map(arguments: dict[str, Any], context: ToolContext) -> str:
         text = f"{route['path']} {route['component'] or ''} {route['file'] or ''}"
         if needle and needle not in text.casefold():
             continue
-        if shown >= _MAX_ROUTES:
-            lines.append(f"  (more than {_MAX_ROUTES} routes; narrow with 'search')")
+        if shown >= max_routes:
+            lines.append(f"  (more than {max_routes} routes; narrow with 'search')")
             break
         shown += 1
         target = f"redirect to {route['redirect']}" if route["redirect"] is not None and not route["component"] \
@@ -64,6 +85,7 @@ def _ui_map(arguments: dict[str, Any], context: ToolContext) -> str:
         component = components.get(route["component_id"] or "")
         if component and needle:
             lines.extend(describe(component))
+    matches: list[dict[str, Any]] = []
     if needle:
         matches = [c for c in ui_map["components"] if needle in f"{c['name']} {c['file']}".casefold()][:_MAX_COMPONENTS]
         if matches:
@@ -72,14 +94,14 @@ def _ui_map(arguments: dict[str, Any], context: ToolContext) -> str:
                 lines.append(f"  {component['name']}")
                 lines.extend(describe(component))
     lines.extend(f"Note: {note}" for note in ui_map.get("notes", []))
-    return "\n".join(lines)
+    return "\n".join(lines), bool(shown or matches)
 
 
 FRONTEND_TOOLS = [
     ToolDefinition(
         name="frontend_ui_map",
         description=(
-            "For an Angular, React, or Vue project: list its routes and the component each one renders. With "
+            "For an Angular, React, or Vue project: list the routes of each of its applications and the component each one renders. With "
             "'search' (a route path, component name, or file), also show what each matching component uses: child "
             "components, stores or services, and the HTTP requests it makes directly or through imported modules. "
             "Use it to find where a screen is built before reading files."

@@ -44,6 +44,7 @@ import { APP_TABS, type AppTab } from './utils/modules';
 import ModuleOff from './components/ModuleOff.vue';
 
 import RAGChat from './components/RAGChat.vue';
+import { linkedVersion } from './utils/linkedProjects';
 import CodeCitationModal from './components/CodeCitationModal.vue';
 import type { PipelineStep } from './components/PipelineProgress.vue';
 
@@ -607,7 +608,7 @@ const streamAnswer = async (text: string) => {
     const res = await makeRequest('/api/query/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: text, use_remote: useRemote.value, conversation_id: ensureConversationId(), ...activeSourceFields() }),
+      body: JSON.stringify({ query: text, use_remote: useRemote.value, conversation_id: ensureConversationId(), linked_version: linkedVersion.value, ...activeSourceFields() }),
     });
     if (!res.ok || !res.body) {
       throw new Error(`Stream unavailable (${res.status})`);
@@ -692,10 +693,17 @@ const pushJobAnswer = (rData: any, queryId: string | undefined, text: string) =>
 // `path:line` citation preview: the chat asks for the lines around a cited
 // location of the attached project.
 const citationPreview = ref<CitationPreview | null>(null);
-const openCitation = async (path: string, line: number, messageId?: string) => {
+const openCitation = async (path: string, line: number, messageId?: string, project?: string) => {
   // A revision-mode answer cites its own revision, which may differ from the current selection.
-  const answered = messages.value.find((message) => message.id === messageId)?.revision;
+  const message = messages.value.find((item) => item.id === messageId);
+  // `project:` names a linked repository, or the chat's own. Only what this answer read is opened.
+  const linked = message?.tools?.linked_projects?.find((item) => item.project_id === project);
+  const answered = linked ?? message?.revision;
   citationPreview.value = { path, line, loading: true };
+  if (project && project !== answered?.project_id) {
+    citationPreview.value = { path, line, loading: false, error: `This answer did not read ${project}.` };
+    return;
+  }
   try {
     const res = await makeRequest('/api/code/read', {
       method: 'POST',

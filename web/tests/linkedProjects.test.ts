@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { registerLinkedProjectRoutes } from '../src/server/linkedProjectRoutes';
+import { readableLinkedProjects, registerLinkedProjectRoutes } from '../src/server/linkedProjectRoutes';
 import { applicationSentence, liveSentence, matchSentence } from '../src/utils/linkedProjects';
 import { mountView } from './viewHarness';
 
@@ -133,4 +133,16 @@ test('the live version is never shown as known when it is not', () => {
   const base = { project_id: 'web', choice: { branch: 'main', environment: null }, branches: [], environments: [], newest: { revision_id: 'r2', commit_sha: 'bbbbbbbbbb', branch: 'develop', chosen_by: '' } };
   assert.equal(liveSentence({ ...base, live: null, live_unknown: 'No commit of main is indexed.' }), 'Live version unknown. No commit of main is indexed.');
   assert.equal(liveSentence({ ...base, live_unknown: null, live: { revision_id: 'r1', commit_sha: 'aaaaaaaaaa', branch: 'main', chosen_by: 'newest indexed commit on main' } }), 'Live = newest indexed commit on main (aaaaaaaa).');
+});
+
+test('a chat is told only of the linked projects its user can read', async () => {
+  const deps = { apiUrl: 'http://python-api', internalSecret: 'secret', canAccessProject: (_user: unknown, id: string) => id !== 'payroll' };
+  await withPython({ projects: [{ project_id: 'web' }, { project_id: 'web' }, { project_id: 'payroll' }] }, async (calls) => {
+    assert.deepEqual(await readableLinkedProjects(deps, { sub: 'alice' }, 'api'), ['web']);
+    for (const [user, id] of [[null, 'api'], [{ sub: 'alice' }, 'payroll'], [{ sub: 'alice' }, undefined], [{ sub: 'alice' }, '../x']] as const) {
+      assert.deepEqual(await readableLinkedProjects(deps, user, id), []);
+    }
+    assert.equal(calls.length, 1);
+  });
+  await withPython(null, async () => assert.deepEqual(await readableLinkedProjects(deps, { sub: 'alice' }, 'api'), []));
 });
