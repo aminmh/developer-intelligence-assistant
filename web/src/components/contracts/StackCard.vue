@@ -5,6 +5,7 @@
  */
 import { computed, ref, watch } from 'vue';
 import { CircleAlert, LoaderCircle, Pencil, Plus, RotateCcw, Save, Sparkles, Trash2, UserCheck, X } from 'lucide-vue-next';
+import LiveVersion from './LiveVersion.vue';
 import { makeRequest } from '../../ui/makeRequest';
 import { toastMessage } from '../../composables/useToasts';
 import { applicationSentence, roleLabel, type ProjectStack, type StackApplication, type StackRole } from '../../utils/linkedProjects';
@@ -101,6 +102,7 @@ const save = async (applications: StackApplication[] | null) => {
         <button type="button" class="kb-btn" :disabled="busy" @click="draft = null"><X aria-hidden="true" />Cancel</button>
       </div>
     </form>
+    <LiveVersion :project-id="projectId" />
   </li>
 </template>
 

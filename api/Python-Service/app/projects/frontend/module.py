@@ -21,6 +21,18 @@ def start(host) -> None:
     host.every(300, "Contract URL refresh", _refresh_contracts)
 
 
+def keep_data() -> None:
+    from telemetry.retention import keep_revisions
+
+    keep_revisions("linked-repositories", "The live version, chosen under Linked repositories.", _live_revisions)
+
+
+def _live_revisions(project_id: str) -> set[str]:
+    from projects.linked_versions import kept_revisions
+
+    return kept_revisions(project_id)
+
+
 def _refresh_contracts() -> None:
     from api_contracts.service import contract_service
 

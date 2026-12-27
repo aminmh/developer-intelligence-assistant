@@ -95,4 +95,39 @@ export function registerLinkedProjectRoutes(app: Express, deps: LinkedProjectDep
       return res.status(502).json({ detail: 'The stack could not be saved. Retry the request.' });
     }
   });
+
+  // Which version of a project is live: a branch, a monitored environment, or both, chosen by an operator.
+  app.get('/api/projects/:projectId/live-version', needs('frontend'), async (req, res) => {
+    const user = deps.getUser(res);
+    if (!user?.sub) return res.status(401).json({ detail: 'Sign in to view the live version.' });
+    const projectId = req.params.projectId;
+    if (!PROJECT_ID.test(projectId)) return res.status(400).json({ detail: 'Invalid project identity.' });
+    if (!deps.canAccessProject(user, projectId)) return res.status(403).json({ detail: 'Project access denied.' });
+    try {
+      const upstream = await fetch(`${deps.apiUrl}/frontend/projects/${encodeURIComponent(projectId)}/live-version`, {
+        headers: { 'X-Internal-Secret': deps.internalSecret }, signal: AbortSignal.timeout(20_000) });
+      const body: any = await upstream.json().catch(() => ({ detail: 'The project service returned an invalid response.' }));
+      return res.status(upstream.status).json(upstream.ok ? { ...body, can_change: deps.canOperateProject(user, projectId) } : body);
+    } catch {
+      return res.status(502).json({ detail: 'The live version is unavailable. Retry the request.' });
+    }
+  });
+
+  app.put('/api/projects/:projectId/live-version', needs('frontend'), async (req, res) => {
+    const user = deps.getUser(res);
+    if (!user?.sub) return res.status(401).json({ detail: 'Sign in to choose the live version.' });
+    const projectId = req.params.projectId;
+    if (!PROJECT_ID.test(projectId)) return res.status(400).json({ detail: 'Invalid project identity.' });
+    if (req.get('origin') !== deps.webOrigin) return res.status(403).json({ detail: 'Changes must come from the application origin.' });
+    if (!deps.canOperateProject(user, projectId)) return res.status(403).json({ detail: 'Operator or administrator access is required to choose the live version.' });
+    try {
+      const upstream = await fetch(`${deps.apiUrl}/frontend/projects/${encodeURIComponent(projectId)}/live-version`, {
+        method: 'PUT', headers: { 'X-Internal-Secret': deps.internalSecret, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ branch: req.body?.branch ?? null, environment: req.body?.environment ?? null, user_id: user.sub }), signal: AbortSignal.timeout(20_000) });
+      const body: any = await upstream.json().catch(() => ({ detail: 'The project service returned an invalid response.' }));
+      return res.status(upstream.status).json(upstream.ok ? { ...body, can_change: true } : body);
+    } catch {
+      return res.status(502).json({ detail: 'The live version could not be saved. Retry the request.' });
+    }
+  });
 }

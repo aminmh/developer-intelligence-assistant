@@ -152,6 +152,40 @@ def choose_project_stack(
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.get("/projects/{project_id}/live-version", summary="What is live in a project, and what an operator can choose")
+def read_live_version(
+    project_id: str,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+) -> dict[str, Any]:
+    from projects.linked_versions import live_options
+
+    if not settings.internal_secret or x_internal_secret != settings.internal_secret:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        validate_project_id(project_id)
+        return live_options(project_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.put("/projects/{project_id}/live-version", summary="Choose the live branch or environment of a project")
+def choose_live_version(
+    project_id: str,
+    body: dict[str, Any],
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+) -> dict[str, Any]:
+    from projects.linked_versions import choose_live, live_options
+
+    if not settings.internal_secret or x_internal_secret != settings.internal_secret:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        validate_project_id(project_id)
+        choose_live(project_id, body.get("branch"), body.get("environment"), user=body.get("user_id") if isinstance(body.get("user_id"), str) else None)
+        return live_options(project_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/projects/{project_id}/api-handler", summary="The back-end code that answers one address")
 def read_api_handler(
     project_id: str,

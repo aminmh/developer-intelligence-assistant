@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { registerLinkedProjectRoutes } from '../src/server/linkedProjectRoutes';
-import { applicationSentence, matchSentence } from '../src/utils/linkedProjects';
+import { applicationSentence, liveSentence, matchSentence } from '../src/utils/linkedProjects';
 import { mountView } from './viewHarness';
 
 const LIST = 'GET /api/projects/:projectId/linked-projects';
@@ -113,4 +113,24 @@ test('a correction sends only the parser its role uses', async () => {
   const [saved] = JSON.parse(String(requests.find((item) => item.init?.method === 'PUT')!.init!.body)).applications;
   assert.deepEqual([saved.role, saved.routes_reader, saved.requests_reader, 'confidence' in saved], ['frontend', null, 'vue', false]);
   assert.deepEqual(emitted.map(([event]) => event), ['changed']);
+});
+
+test('the live version is chosen by an operator from the application only', async () => {
+  const PUT = 'PUT /api/projects/:projectId/live-version';
+  await withPython({ live: null }, async (calls) => {
+    const call = api(['web', 'api'], ['web']);
+    assert.equal((await call(PUT, { projectId: 'api' }, {}, { branch: 'main' })).statusCode, 403);
+    assert.equal((await call(PUT, { projectId: 'web' }, {}, { branch: 'main' }, 'http://evil')).statusCode, 403);
+    assert.equal(calls.length, 0);
+    assert.equal((await call(PUT, { projectId: 'web' }, {}, { branch: 'main', user_id: 'mallory' })).body.can_change, true);
+    assert.deepEqual(JSON.parse(calls[0].split(' ').slice(1).join(' ')), { branch: 'main', environment: null, user_id: 'alice' });
+    assert.equal((await call('GET /api/projects/:projectId/live-version', { projectId: 'api' })).body.can_change, false);
+    assert.equal((await call('GET /api/projects/:projectId/live-version', { projectId: 'payroll' })).statusCode, 403);
+  });
+});
+
+test('the live version is never shown as known when it is not', () => {
+  const base = { project_id: 'web', choice: { branch: 'main', environment: null }, branches: [], environments: [], newest: { revision_id: 'r2', commit_sha: 'bbbbbbbbbb', branch: 'develop', chosen_by: '' } };
+  assert.equal(liveSentence({ ...base, live: null, live_unknown: 'No commit of main is indexed.' }), 'Live version unknown. No commit of main is indexed.');
+  assert.equal(liveSentence({ ...base, live_unknown: null, live: { revision_id: 'r1', commit_sha: 'aaaaaaaaaa', branch: 'main', chosen_by: 'newest indexed commit on main' } }), 'Live = newest indexed commit on main (aaaaaaaa).');
 });

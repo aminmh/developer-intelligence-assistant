@@ -77,3 +77,23 @@ export function applicationSentence(item: StackApplication): string {
   return `${roleLabel(item.role)}${item.framework ? ` in ${item.framework}` : ''} · ${item.root ? `folder ${item.root}` : 'whole repository'} · ${
     readers.length ? `read by the ${readers.join(' and ')} parser` : 'no parser, so AI finds its addresses'}${sure}`;
 }
+
+interface LiveVersionRow { revision_id: string; commit_sha: string | null; branch: string | null; chosen_by: string }
+
+/** What an operator can name as live, what was named, and what it means now. */
+export interface LiveOptions {
+  project_id: string;
+  choice: { branch: string | null; environment: string | null };
+  branches: string[];
+  environments: string[];
+  live: LiveVersionRow | null;
+  live_unknown: string | null;
+  newest: LiveVersionRow | null;
+  can_change?: boolean;
+}
+
+export function liveSentence(options: LiveOptions): string {
+  if (!options.live) return `Live version unknown. ${options.live_unknown || ''}`.trim();
+  const same = options.live.revision_id === options.newest?.revision_id;
+  return `Live = ${options.live.chosen_by} (${(options.live.commit_sha || '').slice(0, 8)})${same ? ', which is also the newest' : ''}.`;
+}

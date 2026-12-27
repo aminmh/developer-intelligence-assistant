@@ -132,7 +132,7 @@ const remove = (row: LinkedProject) => {
     <p v-else class="kb-note">Nothing linked yet.</p>
     <template v-if="repositories.length && !loading">
       <h3 class="lp-heading">How DIA reads these repositories</h3>
-      <p class="kb-note">AI looks at the folders and manifests of a repository and decides what it holds. Correct it here if it is wrong.</p>
+      <p class="kb-note">AI looks at the folders and manifests of a repository and decides what it holds. Correct it here if it is wrong. Name the live branch too, so an impact check can tell what breaks users now from what breaks at the next release.</p>
       <ul class="lp-list" aria-label="Detected stacks">
         <StackCard v-for="id in repositories" :key="id" :project-id="id" @changed="load" />
       </ul>
