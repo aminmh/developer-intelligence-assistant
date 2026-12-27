@@ -14,7 +14,7 @@ One AI-written improvement plan per project, inside the Check-in Calendar. It re
 - Python: `checkins/plan_evidence.py` (`parse_period`, `collect_pack`, `Sources`), `plan_priority.py`, `improvement_plan.py` (`build_prompt`, `normalize_plan`, `generate`), `plan_store.py` (`PlanStore`), `plan_progress.py` (`resolve_states`, `refresh`, `view`), `plan_outcomes.py`, `plan_service.py` (`create_plan`, `refresh_due_plans`), `plan_http.py`.
 - Internal routes under `/checkins/projects/{project_id}/plan`: `GET`, `POST` (202, body `{period_from, period_to}`), `POST /refresh`, `PUT /tasks/{task_id}` (`{status?, assign?, owner_sub?}`), `GET /history`, `GET`/`PUT /settings`.
 - Web proxy: the same paths under `/api/runtime/projects/:projectId/checkins/plan`; view `web/src/components/checkins/CheckInPlan.vue` (the Plan view of the calendar).
-- Evidence ids: `checkin:<id>`, `gate:<acceptance_key>`, `cq:<sha16(rule|file)>`, `route:<route_id>`, `sentry:<issue_id>`, `contract:<event_id>`.
+- Evidence ids: `checkin:<id>`, `gate:<acceptance_key>`, `cq:<sha16(rule|file)>`, `route:<route_id>`, `sentry:<issue_id>`, `contract:<event_id>`. `gate` means the project's newest finished regression check; the name is kept from the removed release gate so stored plans still open (@.archcore/release/release-gate-is-removed.adr.md).
 - SQLite tables in `checkins.sqlite`: `improvement_plans`, `improvement_plan_tasks`, `improvement_plan_evidence`, `improvement_plan_snapshots`, `improvement_plan_activity`, `improvement_plan_settings`, `improvement_plan_links`.
 
 ## Normative Behavior
@@ -23,7 +23,7 @@ One AI-written improvement plan per project, inside the Check-in Calendar. It re
 2. The collector MUST keep only evidence observed inside the chosen period, per source.
 3. The collector MUST skip a check-in that is not active (open, in progress, awaiting verification, snoozed).
 4. The collector MUST identify a code-quality finding by rule and file, never by line.
-5. The collector MUST identify a gate finding by its acceptance key.
+5. The collector MUST identify a regression finding by its `acceptance_key`.
 6. The collector MUST leave out a slow route or Sentry issue that an active check-in already tracks.
 7. The collector MUST cap each source and the pack at 150 items, highest score first.
 8. The service MUST compute every item's score and band in code, as `plan_priority.py` defines.
@@ -36,7 +36,7 @@ One AI-written improvement plan per project, inside the Check-in Calendar. It re
 15. WHEN a plan is stored, the store MUST make it the project's only current version.
 16. WHEN a new task's evidence overlaps an accepted or in-progress task's by Jaccard ≥ 0.5, the store MUST carry that task's status, owner and lineage.
 17. The store MUST refuse any person's move to `done`.
-18. WHEN every item a task cites is resolved, accepted or dismissed, the resolver MUST close the task as done.
+18. WHEN every item a task cites is resolved or dismissed, the resolver MUST close the task as done.
 19. WHEN an item of a done task is present again, the resolver MUST reopen the task to in progress.
 20. The resolver MUST NOT treat an `unknown` item as resolved.
 21. WHEN a task closes, the service MUST record its metric and open a 7-to-14-day observation window.
@@ -48,14 +48,14 @@ One AI-written improvement plan per project, inside the Check-in Calendar. It re
 27. The weekly round MUST call the model only where auto-regenerate is on, consent is given and a remote model is configured.
 28. The web server MUST let project members read, refresh and move tasks, and only operators generate, assign or change settings.
 29. The web server MUST refuse a task id outside `ipt_` + 32 hex, and the status `done`.
-30. WHEN a gate finding of the pack cites a contract source, the collector MUST leave out that source's contract item and count it as `covered_by_gate`.
+30. WHEN a regression finding of the pack cites a contract source, the collector MUST leave out that source's contract item and count it as `covered_by_gate`.
 31. IF a source cannot be read during a recheck, THEN the resolver MUST keep its items' last states.
 32. IF a scorecard metric is unknown on either side, THEN the scorecard MUST show no delta for it.
 33. WHEN an untracked Sentry issue was first seen before the project's backlog cutoff, the collector MUST mark its item `backlog`.
 
 ## Constraints & Invariants
 
-- The plan never changes a check-in, a severity or a gate finding.
+- The plan never changes a check-in, a severity or a regression finding.
 - Metrics are project- or task-level only, never per person.
 - The evidence pack carries summaries only: no source code, titles redacted and capped at 200 characters, prompt under 24,000 characters.
 - Generation uses the remote model only (`fallback_to_local=False`) under the project's remote-source consent.

@@ -21,13 +21,11 @@
  *   test report needs a personal token of a project operator
  *   (.archcore/agent-test-checks/coding-agents-reach-dia-through-an-mcp-adapter-over-the-ide-api.adr.md).
  * - A personal token lists the next tasks that Planning suggests to its owner (.archcore/planning/planning.spec.md clause 29).
- * - A project CI token reads only the release gate and project matching, and records the deployed commit
- *   (.archcore/release/projects-have-ci-tokens-that-never-accept.adr.md). It never accepts findings.
+ * - A project CI token only finds its project and uploads tool reports for a commit.
  * - `/api/ide-tokens` lets a signed-in user create, list, and revoke their own tokens.
  */
 import type { Express, NextFunction, Request, Response } from 'express';
 import { visibleCandidates, visibleChanges, visibleStatus } from './liveSetupAccess';
-import { COMMIT_SHA, ENVIRONMENT, gateQuery, withBranchHeads, type GitTokenReader } from './releaseGateRoutes';
 import { needs } from './modules';
 
 type User = { sub: string; email?: string; name?: string; projects?: string[]; issued_by?: User; ci?: boolean };
@@ -37,8 +35,6 @@ type TokenRow = { token_id: string; name: string; created_at: string; expires_at
 export interface IdeDependencies {
   apiUrl: string;
   internalSecret: string;
-  /** The project's Git token for one gate read by branch (release-gate-branch-input clause 4). */
-  gitToken?: GitTokenReader;
   webOrigin: string;
   userForToken: (authorization: string | undefined) => User | null;
   canAccessProject: (user: User, projectId: string) => boolean;
@@ -57,6 +53,7 @@ export interface IdeDependencies {
 }
 
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const EVENT_ID = /^ce_[0-9a-f]{32}$/;
 const SOURCE_ID = /^cs_[0-9a-f]{32}$/;
 const VERSION_ID = /^cv_[0-9a-f]{32}$/;
@@ -77,8 +74,6 @@ const CANDIDATE = /^(?:rev_[0-9a-f]{32}|working_tree|[0-9a-f]{40}|[0-9a-f]{64})$
 /** The only /api/ide routes a CI token may call (paths relative to /api/ide). */
 const CI_ROUTES: Array<[string, RegExp]> = [
   ['GET', /^\/projects\/match$/],
-  ['GET', /^\/projects\/[^/]+\/release-gate$/],
-  ['PUT', /^\/projects\/[^/]+\/release-baselines\/[^/]+$/],
   ['POST', /^\/projects\/[^/]+\/tool-reports$/],
 ];
 /** The pressed element as an agent may read it: a tag and class names only, never the page's text or attributes. */
@@ -153,7 +148,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const user = deps.userForToken(req.get('authorization'));
     if (!user) return res.status(401).json({ detail: 'A valid IDE token is required. Create one in Developer Assistant settings.' });
     if (user.ci && !CI_ROUTES.some(([method, path]) => method === req.method && path.test(req.path || ''))) {
-      return res.status(403).json({ detail: 'A CI token reads the release gate and records deployed commits only.' });
+      return res.status(403).json({ detail: 'A CI token uploads tool reports only.' });
     }
     (res.locals as any).ideUser = user;
     return next();
@@ -220,44 +215,6 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const eventId = projectId && event(req, res);
     if (!eventId) return;
     const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId!)}/events/${eventId}`, {}, 90_000);
-    return res.status(response.status).json(data);
-  }));
-
-  // Release readiness of a candidate commit (.archcore/release/release-readiness-gate.spec.md, clause 17). Any
-  // reader may read it; only an operator's personal token may let the gate start a missing regression check.
-  app.get('/api/ide/projects/:projectId/release-gate', needs('release-gate'), guard('The release gate is unavailable.', async (req, res) => {
-    const projectId = project(req, res);
-    if (!projectId) return;
-    const text = (name: string) => (typeof req.query[name] === 'string' ? req.query[name] as string : '');
-    const parsed = gateQuery(text);
-    if (typeof parsed === 'string') return res.status(400).json({ detail: parsed });
-    const query = await withBranchHeads(deps, projectId, parsed);
-    const user = userOf(res);
-    const headers: Record<string, string> = { 'X-User-Id': user.sub };
-    // An operator's personal token, or a CI token while its issuer still operates the project.
-    const starter = user.ci ? user.issued_by : user.issued_by ? undefined : user;
-    if (starter && deps.canOperateProject(starter, projectId)) headers['X-Release-Can-Start'] = 'true';
-    const { response, data } = await python(`/projects/${encodeURIComponent(projectId)}/release-gate?${query}`, { headers }, 60_000);
-    return res.status(response.status).json(data);
-  }));
-
-  // A deploy job records the commit now running in an environment (release gate spec clause 23). Only a CI token
-  // may: a person records it in the app, and a personal or teammate token never moves what the gate compares with.
-  app.put('/api/ide/projects/:projectId/release-baselines/:environment', needs('release-gate'), guard('The baseline could not be recorded.', async (req, res) => {
-    const user = userOf(res);
-    if (!user.ci) return res.status(403).json({ detail: 'Record deployed commits with a project CI token, or in the app.' });
-    const projectId = project(req, res);
-    if (!projectId) return;
-    const environment = req.params.environment || '';
-    const commit = typeof req.body?.commit_sha === 'string' ? req.body.commit_sha : '';
-    if (!ENVIRONMENT.test(environment) || !COMMIT_SHA.test(commit)) {
-      return res.status(400).json({ detail: 'Name an environment and the full deployed commit SHA.' });
-    }
-    const { response, data } = await python(
-      `/projects/${encodeURIComponent(projectId)}/release-baselines/${encodeURIComponent(environment)}`, {
-        method: 'PUT', body: JSON.stringify({ commit_sha: commit }),
-        headers: { 'Content-Type': 'application/json', 'X-User-Id': `${user.sub} via ${user.issued_by?.sub}` },
-      });
     return res.status(response.status).json(data);
   }));
 

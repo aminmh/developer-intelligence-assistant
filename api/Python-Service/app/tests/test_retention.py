@@ -226,32 +226,6 @@ class LiveRegistry(Registry):
         return next((row for row in self.rows if row["commit_sha"] == commit_sha), {"state": "awaiting_source"})
 
 
-def test_a_recorded_release_baseline_is_kept_until_another_commit_replaces_it(tmp_path, monkeypatch):
-    import main  # noqa: F401 — registers what the release gate needs kept, as the running app does
-    import release.baseline
-    from release.store import ReleaseStore
-
-    registry, store = LiveRegistry([rev(n, "git") for n in range(6, 0, -1)]), ReleaseStore(tmp_path / "release.sqlite")
-    monkeypatch.setattr(release.baseline, "default_store", lambda: store)
-    monkeypatch.setattr(release.baseline, "_registry", lambda: registry)
-    monkeypatch.setattr(retention, "_keepers", {"release-gate": retention._keepers["release-gate"]})
-    monkeypatch.setattr(retention, "get_policy", lambda project_id, store=None: POLICY)
-
-    def removed():
-        return ids(retention.plan_cleanup(registry=registry, store=Store()).get("shop", []))
-
-    store.record_baseline("shop", "staging", f"{1:040x}", user="ada")
-    store.record_baseline("other", "staging", f"{3:040x}", user="ada")  # another project's baseline keeps nothing here
-    assert removed() == [4, 3, 2]
-    usage = retention.project_revision_usage("shop", registry.rows, registry=registry)
-    assert usage[rev(1)["revision_id"]] == {"status": "kept", "reasons": ["Recorded release baseline of an environment."]}
-
-    store.record_baseline("shop", "staging", f"{2:040x}", user="ada")
-    assert removed() == [4, 3, 1]
-    store.record_baseline("shop", "production", "f" * 40, user="ada")  # never indexed: nothing to keep
-    assert removed() == [4, 3, 1]
-
-
 def test_cleanup_chooses_nothing_for_a_project_whose_kept_revisions_cannot_be_read(monkeypatch, caplog):
     def kept(project_id):
         if project_id == "shop":
@@ -259,7 +233,7 @@ def test_cleanup_chooses_nothing_for_a_project_whose_kept_revisions_cannot_be_re
         return set()
 
     monkeypatch.setattr(retention, "_keepers", {})
-    retention.keep_revisions("release-gate", "Recorded release baseline of an environment.", kept)
+    retention.keep_revisions("handoff", "Held for a handoff.", kept)
     monkeypatch.setattr(retention, "get_policy", lambda project_id, store=None: POLICY)
     rows = [rev(4), rev(3), rev(2), rev(1, state="deleting")]
     plan = retention.plan_cleanup(registry=LiveRegistry(rows, ("other", "shop")), store=Store())

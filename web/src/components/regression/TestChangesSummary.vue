@@ -1,13 +1,13 @@
 <script setup lang="ts">
 /** One line about weakened tests on the Regression check tab; the Tests tab shows them. */
 import { computed } from 'vue';
-import { needsAcceptance, testChangesSentence } from './testChanges';
+import { isWeakened, testChangesSentence } from './testChanges';
 import { useTestChanges } from './useTestChanges';
 
 const props = defineProps<{ projectId: string; checkId: string }>();
 defineEmits<{ open: [] }>();
 const { data, error } = useTestChanges(props);
-const held = computed(() => data.value?.state === 'done' && data.value.findings.some(needsAcceptance));
+const held = computed(() => data.value?.state === 'done' && data.value.findings.some(isWeakened));
 </script>
 
 <template>

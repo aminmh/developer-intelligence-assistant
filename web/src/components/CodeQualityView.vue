@@ -4,7 +4,7 @@ import {
   AlertCircle, Copy, Flag, ArrowDownRight, ArrowRight, ArrowUpRight, Boxes, Bug, Calendar, ChevronDown, ChevronsUpDown, CircleCheck, Code, Cpu,
   Download, Eye, Files, FileSearch, FlaskConical, Gauge, GitBranch, GitCommitHorizontal, GitCompareArrows, Library, LifeBuoy, ListChecks,
   LoaderCircle, Play, Radar, RefreshCw, Save, SearchCode, ShieldAlert, SlidersHorizontal, Sparkles, Trash2, TriangleAlert,
-  Waypoints, Wrench, X, Zap, Workflow, BookOpen, Languages, Accessibility, ShieldCheck, Rocket, Activity, CircleStop,
+  Waypoints, Wrench, X, Zap, Workflow, BookOpen, Languages, Accessibility, ShieldCheck, Activity, CircleStop,
 } from 'lucide-vue-next';
 import ConfirmModal from './ConfirmModal.vue';
 import { toastMessage } from '../composables/useToasts';
@@ -12,7 +12,6 @@ import { makeRequest } from '../ui/makeRequest';
 import PerformanceSetup from './code-quality/PerformanceSetup.vue';
 import RegressionCheck from './regression/RegressionCheck.vue';
 import TestsView from './regression/TestsView.vue';
-import ReleaseGate from './release/ReleaseGate.vue';
 import RuleManager from './code-quality/RuleManager.vue';
 import SourcePreview from './code-quality/SourcePreview.vue';
 import DirectoryExclusionTree from './code-quality/DirectoryExclusionTree.vue';
@@ -26,14 +25,13 @@ import { QUALITY_PANELS } from '../utils/modules';
 import ModuleOff from './ModuleOff.vue';
 import { useProjectScope } from '../composables/useProjectScope';
 import type { UploadedFile } from '../types';
-import { mayOperate, openLegacyGateLink } from '../utils/releaseGate';
 import { captureHtml, documentHtml, downloadHtml } from '../utils/exportRenderedHtml';
 import { commitSubject } from '../utils/chatRevisions';
 import { assessmentRevisions, isWorkingTreeRevision, revisionKey, type ProjectRevision } from '../code-quality/projectRevisions';
 import { liveDifferences, producerDifferences, withoutRunLocation, type ProducerRow } from '../code-quality/reportEquivalence';
 import { confirmationLabel, confirmationTone, type Confirmation, type LiveReport } from '../code-quality/liveReport';
 
-const props = defineProps<{ files: UploadedFile[]; roles: { project_id: string; role: string }[] }>();
+const props = defineProps<{ files: UploadedFile[] }>();
 const emit = defineEmits<{ openKnowledgeBase: []; revisionRemoved: []; askAgent: [prompt: string] }>();
 
 const categories = [
@@ -100,11 +98,9 @@ const modules = useModules();
 type ReportSection = 'diagnostics' | 'plan' | 'findings' | 'live';
 // The sections of one report, as tabs under the scores; kept in the URL (?section=) so a reload or a shared link opens the same one.
 const reportSection = useUrlTab<ReportSection>({ values: ['diagnostics', 'plan', 'findings', 'live'], fallback: 'findings', queryKey: 'section' });
-// Gate links posted before the release gate had its own tab named `panel=regression`; open them on the gate tab.
-openLegacyGateLink();
 const activeTab = useUrlTab<QualityTab>({ values: QUALITY_PANELS, fallback: () => modules.first(QUALITY_PANELS, 'code-quality') });
 const visibleTabs = computed(() => qualityTabs.filter((tab) => modules.shown(`code-quality/${tab.id}`)));
-// This page also holds the regression check, the tests and the release gate, which run without the assessment.
+// This page also holds the regression check and the tests, which run without the assessment.
 const assessmentOn = computed(() => modules.on('code-quality'));
 const panelOff = computed(() => modules.stopped(`code-quality/${activeTab.value}`).length > 0);
 // The check a link on the Regression check tab opens on the Tests tab; opening Tests any other way shows the newest one.
@@ -945,7 +941,6 @@ const qualityTabs = [
   { id: 'compare' as const, label: 'Compare', icon: GitCompareArrows, domId: 'quality-compare-tab', panel: 'quality-compare-panel' },
   { id: 'regression' as const, label: 'Regression check', icon: ShieldCheck, domId: 'quality-regression-tab', panel: 'quality-regression-panel' },
   { id: 'tests' as const, label: 'Tests', icon: FlaskConical, domId: 'quality-tests-tab', panel: 'quality-tests-panel' },
-  { id: 'release-gate' as const, label: 'Release gate', icon: Rocket, domId: 'quality-release-gate-tab', panel: 'quality-release-gate-panel' },
   { id: 'performance' as const, label: 'Performance', icon: Zap, domId: 'quality-performance-tab', panel: 'quality-performance-panel' },
   { id: 'rules' as const, label: 'Checks', icon: ListChecks, domId: 'quality-rules-tab', panel: 'quality-rules-panel' },
 ];
@@ -1673,10 +1668,6 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
       <div v-else-if="activeTab === 'tests'" id="quality-tests-panel" role="tabpanel" aria-labelledby="quality-tests-tab" class="cq-legacy">
         <TestsView @ask-agent="(prompt: string) => emit('askAgent', prompt)" :project-id="selectedProject?.project_id || ''" :candidate-revision-id="selectedProject?.revision_id || ''"
                    :revisions="projects.filter((item) => item.project_id === selectedProject?.project_id)" :preferred-check-id="testsCheckId" />
-      </div>
-      <div v-else-if="activeTab === 'release-gate'" id="quality-release-gate-panel" role="tabpanel" aria-labelledby="quality-release-gate-tab" class="cq-legacy">
-        <ReleaseGate :project-id="selectedProject?.project_id || ''" :candidate-commit="selectedProject?.commit_sha || ''"
-                     :can-operate="mayOperate(roles, selectedProject?.project_id || '')" />
       </div>
       <div v-else-if="activeTab === 'performance'" id="quality-performance-panel" role="tabpanel" aria-labelledby="quality-performance-tab" class="cq-legacy">
         <PerformanceSetup :project-id="selectedProject?.project_id || ''" :revision-id="selectedProject?.revision_id || ''" />

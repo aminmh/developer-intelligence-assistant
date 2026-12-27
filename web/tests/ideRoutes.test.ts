@@ -275,48 +275,6 @@ test('drafts need a personal token of a project operator, a contract id, and at 
   });
 });
 
-test('ide token reads gate but cannot start for a teammate', async () => {
-  const route = 'GET /api/ide/projects/:projectId/release-gate';
-  const sha = 'b'.repeat(40);
-  const gate = async (setupOptions: Parameters<typeof setup>[1],
-    query: Record<string, string> = { candidate: sha, environment: 'production' }, projectId = 'shop') => {
-    const seen: Array<{ url: string; headers: Record<string, string> }> = [];
-    let res: any;
-    await withPython((url, init) => {
-      seen.push({ url, headers: init?.headers as Record<string, string> });
-      return { outcome: 'incomplete', reason: 'check_running' };
-    }, async () => { res = await setup(['shop'], setupOptions).call(route, { params: { projectId }, query }); });
-    return { res, seen };
-  };
-
-  // An operator's personal token reads the gate and may start a check; the user is the token's owner.
-  const own = await gate({ operate: ['shop'] });
-  assert.equal(own.res.statusCode, 200);
-  assert.equal(own.res.body.outcome, 'incomplete');
-  assert.equal(own.seen.length, 1);
-  assert.match(own.seen[0].url, /\/projects\/shop\/release-gate\?candidate=b{40}&environment=production$/);
-  assert.equal(own.seen[0].headers['X-User-Id'], 'alice');
-  assert.equal(own.seen[0].headers['X-Release-Can-Start'], 'true');
-
-  // A teammate token, or a reader without operator access, reads only: it never starts a check.
-  const teammate = await gate({ operate: ['shop'], tokenUser: { sub: 'bob', issued_by: { sub: 'alice' }, projects: ['shop'] } });
-  assert.equal(teammate.res.statusCode, 200);
-  assert.equal(teammate.seen[0].headers['X-Release-Can-Start'], undefined);
-  const reader = await gate({});
-  assert.equal(reader.seen[0].headers['X-Release-Can-Start'], undefined);
-
-  // Clause 17: project access is re-checked, and exact commits and an environment are required.
-  assert.equal((await gate({}, undefined, 'other')).res.statusCode, 403);
-  for (const query of [{ candidate: 'main', environment: 'production' }, { candidate: sha, environment: 'prod env' },
-    { candidate: sha, environment: 'production', baseline: 'HEAD' }, { environment: 'production' }]) {
-    const bad = await gate({}, query as Record<string, string>);
-    assert.equal(bad.res.statusCode, 400);
-    assert.equal(bad.seen.length, 0);
-  }
-  const withBaseline = await gate({}, { candidate: sha, environment: 'production', baseline: 'a'.repeat(40) });
-  assert.match(withBaseline.seen[0].url, /&baseline=a{40}$/);
-});
-
 test('contract update proposals need a personal token of a project operator', async () => {
   const route = 'POST /api/ide/projects/:projectId/events/:eventId/contract-patch';
   const params = { projectId: 'backend', eventId: EVENT };
@@ -331,16 +289,17 @@ test('contract update proposals need a personal token of a project operator', as
   });
 });
 
-// --- project CI tokens (release gate Phase 4: T13, T14) ------------------------------------------
+// --- project CI tokens ------------------------------------------
 
 const CI_USER = { sub: 'ide-ci:' + 'd'.repeat(24), name: 'CI for shop', ci: true, projects: ['shop'], issued_by: { sub: 'alice' } };
 
-test('ci token reaches only the gate, project matching and baselines', async () => {
+test('ci token reaches only project matching and tool reports', async () => {
   // F9: every other /api/ide route refuses a CI token before it runs.
   const { call } = setup(['shop'], { tokenUser: CI_USER });
   for (const [route, path, method] of [['GET /api/ide/me', '/me', 'GET'],
     ['GET /api/ide/projects/:projectId/events', '/projects/shop/events', 'GET'],
-    ['GET /api/ide/projects/:projectId/contracts', '/projects/shop/contracts', 'GET']] as const) {
+    ['GET /api/ide/projects/:projectId/contracts', '/projects/shop/contracts', 'GET'],
+    ['POST /api/ide/projects/:projectId/verifications', '/projects/shop/verifications', 'POST']] as const) {
     const res = await call(route, { method, path, params: { projectId: 'shop' } });
     assert.equal(res.statusCode, 403, route);
     assert.match(res.body.detail, /CI token/);
@@ -383,50 +342,6 @@ test('ci tokens are scoped to one project and revocable by its administrators', 
   assert.equal(auth.authRevokeIdeToken({ sub: 'bob-ci' }, row.token_id, adminOfShop), true);
   assert.equal(auth.authUserForIdeToken(`Bearer ${token}`), null);
   fs.rmSync(dir, { recursive: true, force: true });
-});
-
-test('ci token starts checks while its issuer operates the project', async () => {
-  const route = 'GET /api/ide/projects/:projectId/release-gate';
-  const query = { candidate: 'b'.repeat(40), environment: 'production' };
-  for (const [operate, expected] of [[['shop'], 'true'], [[], undefined]] as const) {
-    const seen: Record<string, string>[] = [];
-    await withPython((_url, init) => { seen.push(init?.headers as Record<string, string>); return { outcome: 'pass' }; }, async () => {
-      const res = await setup(['shop'], { tokenUser: CI_USER, operate: [...operate] })
-        .call(route, { method: 'GET', path: '/projects/shop/release-gate', params: { projectId: 'shop' }, query });
-      assert.equal(res.statusCode, 200);
-    });
-    assert.equal(seen[0]['X-Release-Can-Start'], expected);
-  }
-});
-
-test('ci token records the deployed commit', async () => {
-  // Clause 23: the commit, the token and its creator are recorded; only a CI token may do it from outside.
-  const route = 'PUT /api/ide/projects/:projectId/release-baselines/:environment';
-  const params = { projectId: 'shop', environment: 'production' };
-  const body = { commit_sha: 'a'.repeat(40), user: 'mallory' };
-  const sent: Array<{ url: string; method?: string; headers: Record<string, string>; body: any }> = [];
-  await withPython((url, init) => {
-    sent.push({ url, method: init?.method, headers: init?.headers as Record<string, string>, body: JSON.parse(String(init?.body)) });
-    return { commit_sha: 'a'.repeat(40) };
-  }, async () => {
-    for (const tokenUser of [{ sub: 'alice' }, { sub: 'bob', issued_by: { sub: 'alice' }, projects: ['shop'] }]) {
-      const refused = await setup(['shop'], { tokenUser, operate: ['shop'] }).call(route, { method: 'PUT', params, body });
-      assert.equal(refused.statusCode, 403);
-    }
-    const ci = setup(['shop'], { tokenUser: CI_USER });
-    const path = '/projects/shop/release-baselines/production';
-    assert.equal((await ci.call(route, { method: 'PUT', path, params: { ...params, environment: 'prod env' }, body })).statusCode, 400);
-    assert.equal((await ci.call(route, { method: 'PUT', path, params, body: { commit_sha: 'main' } })).statusCode, 400);
-    assert.equal((await ci.call(route, { method: 'PUT', path, params: { ...params, projectId: 'other' }, body })).statusCode, 403);
-    assert.equal(sent.length, 0);
-    const recorded = await ci.call(route, { method: 'PUT', path, params, body });
-    assert.equal(recorded.statusCode, 200);
-  });
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].url, 'http://python-api/projects/shop/release-baselines/production');
-  assert.equal(sent[0].method, 'PUT');
-  assert.deepEqual(sent[0].body, { commit_sha: 'a'.repeat(40) });
-  assert.equal(sent[0].headers['X-User-Id'], `ide-ci:${'d'.repeat(24)} via alice`);
 });
 
 // --- agent change verification (.archcore/regression/agent-change-verification.spec.md clause 21) ---

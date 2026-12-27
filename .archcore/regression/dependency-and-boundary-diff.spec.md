@@ -10,7 +10,7 @@ tags:
 
 Normative for the architectural part of a regression check: which module-to-module dependencies and external packages a change adds or removes, and which boundary rules it breaks. It answers @docs/Agent-Independent Engineering Intelligence Platform.md Phase 8 ("detect new architectural violations", "detect unexpected dependency changes") and §3.4 examples such as "services cannot access another service's database directly".
 
-Dependents: the regression report, agent verification (@.archcore/regression/agent-change-verification.spec.md), the release gate.
+Dependents: the regression report, agent verification (@.archcore/regression/agent-change-verification.spec.md), the improvement plan (@.archcore/check-in-calendar/check-in-improvement-plan.spec.md).
 
 Covered: module keys, the module dependency diff, boundary rules and their findings, new external packages.
 

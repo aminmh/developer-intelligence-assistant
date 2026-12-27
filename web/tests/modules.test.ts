@@ -11,18 +11,15 @@ import test from 'node:test';
 import express from 'express';
 import { registerCheckinIngress } from '../src/server/checkinIngress';
 import { registerCheckInRoutes } from '../src/server/checkinRoutes';
-import { GITLAB_WEBHOOK_PATH, registerGitLabWebhook } from '../src/server/gitWebhookRoutes';
 import { registerHandoffRoutes } from '../src/server/handoffRoutes';
 import { registerIdeApi } from '../src/server/ideRoutes';
-import { createModules, moduleRunning, needs, registerModuleList } from '../src/server/modules';
+import { createModules, needs, registerModuleList } from '../src/server/modules';
 import { registerRegressionRoutes } from '../src/server/regressionRoutes';
-import { registerReleaseGateRoutes } from '../src/server/releaseGateRoutes';
-import { createReleaseStatusPublisher } from '../src/server/releaseStatusPublisher';
 
 const row = (name: string, title: string, status = 'enabled', reason: string | null = null) => ({
   name, title, status, reason, audience: 'both', requires: [], views: [], settings: [],
   detail: status === 'disabled' ? `The module ${title} is switched off. DIA_MODULES does not select it.` : null });
-const listOf = (off: string[]) => ({ modules: [['chat', 'Chat'], ['release-gate', 'Release gate'], ['check-ins', 'Check-ins and improvement plan'],
+const listOf = (off: string[]) => ({ modules: [['chat', 'Chat'], ['check-ins', 'Check-ins and improvement plan'],
   ['handoff', 'Handoff'], ['regression', 'Regression check'], ['test-checks', 'Test checks'], ['frontend', 'UI map and API contracts']]
   .map(([name, title]) => off.includes(name) ? row(name, title, 'disabled', 'not_selected') : row(name, title)) });
 
@@ -58,7 +55,6 @@ async function withApp(off: string[] | null, run: (url: string, reached: string[
   const deps = { apiUrl, internalSecret: 's', getUser: (res: express.Response) => res.locals.authUser, canReadProject: any, canAccessProject: any,
     canOperateProject: any, tokens: {} } as any;
   registerModuleList(app);
-  registerReleaseGateRoutes(app, deps);
   registerRegressionRoutes(app, deps);
   registerCheckInRoutes(app, deps);
   const web = http.createServer(app);
@@ -72,16 +68,12 @@ const ask = async (url: string, init: RequestInit = {}) => {
 const session = { headers: { 'x-session': 'alice' } };
 const bearer = (token: string, method = 'GET', body?: unknown): RequestInit => ({ method,
   headers: { authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
-const SHA = 'a'.repeat(40);
 
-test('disabled module answers module_disabled for browser, IDE and CI', async () => {
-  await withApp(['release-gate', 'chat', 'check-ins', 'test-checks'], async (url, reached) => {
-    const gate = { code: 'module_disabled', module: 'release-gate', title: 'Release gate',
-      detail: 'The module Release gate is switched off. DIA_MODULES does not select it.' };
-    assert.deepEqual(await ask(`${url}/api/release/projects/shop/gate?environment=production`, session), { status: 404, body: gate });
-    assert.deepEqual(await ask(`${url}/api/ide/projects/shop/release-gate?environment=production&candidate=${SHA}`, bearer('ide')), { status: 404, body: gate });
-    assert.deepEqual(await ask(`${url}/api/ide/projects/shop/release-gate?environment=production&candidate=${SHA}`, bearer('ci')), { status: 404, body: gate });
-    assert.deepEqual(await ask(`${url}/api/ide/projects/shop/release-baselines/production`, bearer('ci', 'PUT', { commit_sha: SHA })), { status: 404, body: gate });
+test('disabled module answers module_disabled for browser and IDE', async () => {
+  await withApp(['frontend', 'chat', 'check-ins', 'test-checks'], async (url, reached) => {
+    const contracts = { code: 'module_disabled', module: 'frontend', title: 'UI map and API contracts',
+      detail: 'The module UI map and API contracts is switched off. DIA_MODULES does not select it.' };
+    assert.deepEqual(await ask(`${url}/api/ide/projects/shop/contracts`, bearer('ide')), { status: 404, body: contracts });
     const off = async (address: string, init: RequestInit) => (await ask(`${url}${address}`, init)).body.module;
     assert.equal(await off('/api/ide/projects/shop/ask', bearer('ide', 'POST', { question: 'Why?' })), 'chat');
     assert.equal(await off('/api/checkins/digest', session), 'check-ins');
@@ -95,8 +87,8 @@ test('disabled module answers module_disabled for browser, IDE and CI', async ()
 });
 
 test('nobody without a session or token learns which modules run', async () => {
-  await withApp(['release-gate', 'check-ins'], async (url) => {
-    for (const [address, init] of [['/api/modules', {}], ['/api/release/projects/shop/gate', {}], ['/api/ide/projects/shop/release-gate', bearer('wrong')],
+  await withApp(['frontend', 'check-ins'], async (url) => {
+    for (const [address, init] of [['/api/modules', {}], ['/api/regression/projects/shop/checks', {}], ['/api/ide/projects/shop/contracts', bearer('wrong')],
       ['/api/checkin-events/projects/shop', bearer('wrong', 'POST', { events: [] })]] as Array<[string, RequestInit]>) {
       const answer = await ask(`${url}${address}`, init);
       assert.equal(answer.status, 401, address);
@@ -132,30 +124,13 @@ test('the list is read once for a while, renewed later, and a module that failed
 });
 
 test('timed work of a module that is off is skipped without a call or a log line', async () => {
-  await withApp(['handoff', 'release-gate'], async (_url, reached, app) => {
+  await withApp(['handoff'], async (_url, reached, app) => {
     const logged: string[] = [];
     const notifier = registerHandoffRoutes(app, { apiUrl: 'http://127.0.0.1:9', internalSecret: 's', getUser: () => null, canReadProject: () => false,
       isProjectAdmin: () => false, projectRole: () => null, memberships: () => [], reconcileIntervalMs: 0, log: (line: string) => logged.push(line) } as any);
     assert.equal(await notifier.reconcile(), false);
     assert.equal(await notifier.membershipChanged({ project_id: 'shop', subject: 'bob', role: null } as any), false);
-    const calls: string[] = [];
-    const publisher = createReleaseStatusPublisher({ apiUrl: 'http://api', internalSecret: 's', webOrigin: 'http://web', gitToken: async () => null,
-      running: () => moduleRunning(app, 'release-gate'), fetchImpl: (async (address: string) => { calls.push(address); return Response.json({ items: [] }); }) as any });
-    assert.deepEqual(await publisher.runOnce(), { posted: 0, failed: 0 });
-    assert.deepEqual([logged, calls, reached], [[], [], []]);
-  });
-});
-
-test('a deploy event is accepted and ignored while the release gate is off', async () => {
-  for (const off of [['release-gate'], []]) await withApp(off, async (url, reached, app) => {
-    const secret = 'g'.repeat(32);
-    const apiUrl = (await listen(http.createServer((req, res) => { reached.push(req.url || ''); res.writeHead(202, { 'Content-Type': 'application/json' }).end('{}'); }).unref()));
-    registerGitLabWebhook(app, { apiUrl, internalSecret: 's', syncGitTarget: async () => true, secret: () => secret });
-    const answer = await ask(`${url}${GITLAB_WEBHOOK_PATH}`, { method: 'POST', headers: { 'x-session': 'alice', 'x-gitlab-token': secret,
-      'x-gitlab-event': 'Deployment Hook', 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'success', environment: 'production',
-      commit_url: `https://gitlab.com/a/b/-/commit/${SHA}`, project: { web_url: 'https://gitlab.com/a/b' } }) });
-    assert.equal(answer.status, 202);
-    assert.equal(reached.some((address) => address.includes('/release')), !off.length);
+    assert.deepEqual([logged, reached], [[], []]);
   });
 });
 

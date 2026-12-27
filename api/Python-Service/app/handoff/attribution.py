@@ -1,6 +1,6 @@
 """Agent attribution of commits (@.archcore/project-handoff/agent-work-log-and-attribution.spec.md, clauses 21-24, F2).
 
-Descriptive only: attribution never decides access, verdicts or release-gate outcomes and is never a measure of people.
+Descriptive only: attribution never decides access, or verdicts, and is never a measure of people.
 A commit without trailers is ``none``, never a statement that no agent was involved.
 """
 from __future__ import annotations

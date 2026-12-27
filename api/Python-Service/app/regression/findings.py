@@ -1,17 +1,16 @@
-"""Findings a regression check report supports, and the status of each check
-(.archcore/release/release-readiness-gate.spec.md, clauses 7–12). The release gate and agent verification
-both judge a report with them.
+"""Findings a regression check report supports, and the status of each check.
+Agent verification judges a report with them, and the improvement plan lists them as evidence.
 
 Each piece of regression check evidence becomes a finding with a confidence and an effect.
 Only deterministic evidence from a source a person saved blocks: breaking contract diffs and
-introduced Semgrep findings of blocking severity. A replayed route whose responses differed needs a person's acceptance, as
+introduced Semgrep findings of blocking severity. A replayed route whose responses differed needs a person's review, as
 does a risky contract change. Model judgments, static guesses without replay and Sentry history
 are advisory: they inform, never decide
-(.archcore/release/release-gate-blocks-only-on-confirmed-findings.adr.md).
+(.archcore/release/release-gate-blocks-only-on-confirmed-findings.adr.md; the gate itself was removed).
 
 Every finding carries an ``origin``: ``confirmed_source`` when its evidence comes from a contract,
 rule or boundary rule a person saved, ``inferred`` when the evidence was derived from code because
-no such source exists (a contract inferred from routes). Inferred findings need acceptance at most
+no such source exists (a contract inferred from routes). Inferred findings need a review at most
 and never block (.archcore/release/ai-derived-gate-evidence-needs-acceptance-and-never-blocks.adr.md,
 .archcore/release/release-gate-gap-handling.spec.md).
 """
@@ -46,18 +45,18 @@ def _finding(check_id: str, category: str, key: str, *, severity: str, confidenc
              summary: str, evidence: list[dict[str, Any]], origin: str = CONFIRMED_SOURCE,
              acceptance_basis: str | None = None) -> dict[str, Any]:
     digest = hashlib.sha256(f"{category}\x1f{check_id}\x1f{key}".encode()).hexdigest()[:24]
-    # The same evidence on another check of the same baseline shares this key, so an acceptance carries (clause 25).
+    # The same evidence on another check shares this key; improvement plans store it to follow a finding.
     carried = hashlib.sha256(f"{category}\x1f{acceptance_basis or key}".encode()).hexdigest()[:24]
     if origin == INFERRED and effect == BLOCKS:  # inferred evidence never blocks (gap handling ADR)
         effect = NEEDS_ACCEPTANCE
     return {"finding_id": f"fnd_{digest}", "acceptance_key": f"acc_{carried}", "category": category,
             "severity": severity, "confidence": confidence, "effect": effect, "origin": origin,
-            "summary": summary, "evidence": evidence, "acceptance": None}
+            "summary": summary, "evidence": evidence}
 
 
 def new_finding(check_id: str, category: str, key: str, *, severity: str, confidence: str, effect: str,
                 summary: str, evidence: list[dict[str, Any]], origin: str = CONFIRMED_SOURCE) -> dict[str, Any]:
-    """A finding with the gate's stable ids, for evidence judged outside this module (agent intent)."""
+    """A finding with the stable ids used here, for evidence judged outside this module (agent intent)."""
     return _finding(check_id, category, key, severity=severity, confidence=confidence, effect=effect,
                     summary=summary, evidence=evidence, origin=origin)
 
@@ -241,8 +240,8 @@ BUNDLE_GROWTH_PERCENT, BUNDLE_GROWTH_BYTES = 10.0, 100_000
 
 
 def _frontend(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
-    """Front-end release facts (frontend-release-checks spec, clause 10). They need acceptance or are advisory; they
-    never block, since the gate blocks only on the deterministic evidence its decision names."""
+    """Front-end release facts (frontend-release-checks spec, clause 10). They need a review or are advisory; they
+    never block: only the deterministic evidence named at the top of this module does."""
     facts = report.get("frontend") or {}
     if not facts.get("available"):
         return []
@@ -302,8 +301,7 @@ _TEST_SIGNAL_WORDS = {
 
 
 def test_integrity_effect(row: dict[str, Any]) -> str:
-    """Clauses 18-19: certain weakenings need a person's acceptance; the rest inform. None ever blocks
-    (@.archcore/agent-test-checks/weakened-test-findings-need-a-person-in-the-release-gate.adr.md)."""
+    """Clauses 18-19: certain weakenings need a person's review; the rest inform. None ever blocks."""
     signal, confidence = row.get("signal"), row.get("confidence")
     if signal in _CERTAIN_TEST_SIGNALS:
         return NEEDS_ACCEPTANCE
@@ -315,7 +313,7 @@ def test_integrity_effect(row: dict[str, Any]) -> str:
 
 
 def _test_integrity(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
-    """One finding per weakened-test finding (clause 17); acceptances key by signal, file and test (clause 20)."""
+    """One finding per weakened-test finding (clause 17); the acceptance key is its signal, file and test."""
     section = report.get("test_changes") or {}
     out = []
     for row in section.get("findings") or []:
@@ -441,7 +439,7 @@ def checks_for(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[d
         frontend = check_row("frontend", SKIPPED, facts.get("reason") or "No front-end facts for this pair.")
     elif _acts(findings, "frontend"):
         unmeasured = f" Not measured: {', '.join(facts['not_measured'])}." if facts.get("not_measured") else ""
-        frontend = check_row("frontend", FAILED, "Front-end changes need a person's acceptance." + unmeasured)
+        frontend = check_row("frontend", FAILED, "Front-end changes need a person's review." + unmeasured)
     elif facts.get("not_measured"):
         frontend = check_row("frontend", UNAVAILABLE, "Not measured: " + ", ".join(facts["not_measured"])
                               + ". Upload the missing tool reports from CI.")
@@ -453,5 +451,5 @@ def checks_for(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[d
     elif section.get("state") != "done":
         tests = check_row("tests", UNAVAILABLE, section.get("reason") or "The tests of the two revisions were not compared.")
     else:
-        tests = judged("tests", "Tests were weakened; a person must accept each change.")
+        tests = judged("tests", "Tests were weakened; a person must review each change.")
     return [impact, contracts, rules, boundaries, replay, runtime, frontend, tests]

@@ -1,5 +1,5 @@
 ---
-title: "Agent Reads: Quality, Release Gate, Existing Implementations and the UI Graph"
+title: "Agent Reads: Quality, Existing Implementations and the UI Graph"
 status: draft
 tags:
   - "api"
@@ -8,23 +8,23 @@ tags:
 
 ## Purpose & Scope
 
-Normative for three reads coding agents get through the IDE API and the MCP server: a project's quality reports and release gate, a ranked list of existing code for a feature description, and component impact answered from the code graph, into which the UI map is written. Dependents: coding agents over @ide/mcp/dia_mcp.py, the IDE routes in @web/src/server/ideRoutes.ts, and change impact in @api/Python-Service/app/api_contracts/service.py.
+Normative for three reads coding agents get through the IDE API and the MCP server: a project's quality reports, a ranked list of existing code for a feature description, and component impact answered from the code graph, into which the UI map is written. Dependents: coding agents over @ide/mcp/dia_mcp.py, the IDE routes in @web/src/server/ideRoutes.ts, and change impact in @api/Python-Service/app/api_contracts/service.py.
 
-Not covered: starting assessments or regression checks, accepting gate findings, and semantic (embedding) search; the ranking reads names, paths and summaries only.
+Not covered: starting assessments or regression checks, accepting or dismissing findings, and semantic (embedding) search; the ranking reads names, paths and summaries only.
 
 ## Surface
 
 - IDE routes: `GET /api/ide/projects/{project}/quality-reports`, `.../quality-reports/latest`, `.../quality-reports/{reportId}`, `.../existing?query=`, `.../components/impact?component=`, and `GET` and `PUT .../selection`.
 - Service: `existing_implementations(project_id, query)` and graph writes in @api/Python-Service/app/projects/frontend/service.py; route in @api/Python-Service/app/routers/frontend.py; graph statements in @api/Python-Service/app/inspection/graph.py.
 - Graph labels in the revision's collection: `UiComponent`, `UiRoute`, `UiRequest`; edges `RENDERS` (route to component), `USES` (component to component), `REQUESTS` (component to request), `WRAPS` (layout to route).
-- MCP tools: `get_quality_report`, `get_release_gate`, `find_existing_implementation`, `get_component_impact`, `get_selected_component`.
+- MCP tools: `get_quality_report`, `find_existing_implementation`, `get_component_impact`, `get_selected_component`.
 
 ## Normative Behavior
 
 1. WHEN a token that can read the project requests its quality reports, the web server MUST return them newest first, unchanged.
 2. WHEN such a token requests `latest` or one report id, the web server MUST return that one report.
 3. WHEN `get_quality_report` is called, the MCP server MUST return category scores and at most 20 findings, most severe first.
-4. WHEN `get_release_gate` is called with a commit or branch and an environment, the MCP server MUST return outcome, reasons and blocking findings.
+4. (Removed with the release gate: @.archcore/release/release-gate-is-removed.adr.md.)
 5. WHEN a feature description arrives, the UI map service MUST rank routes, components, stores, requests and operations by the description's words.
 6. WHEN ranking, the service MUST weigh a word matched in a name or route path above a word matched only in a file path.
 7. WHEN `find_existing_implementation` is called, the MCP server MUST return at most 20 matches with kind, name, file and matched words.
@@ -38,7 +38,7 @@ Not covered: starting assessments or regression checks, accepting gate findings,
 
 ## Constraints & Invariants
 
-- The MCP server MUST NOT offer a tool that starts an assessment or accepts a gate finding.
+- The MCP server MUST NOT offer a tool that starts an assessment, or accepts or dismisses a finding.
 - The MCP server MUST start a check only through `validate_changes`. Rationale: the user allowed a personal IDE token to start this one kind of check (@.archcore/regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md).
 - Graph writes MUST replace the revision's previous UI nodes, so a rebuilt map leaves no stale edges.
 - A ranked match MUST name the words it matched, so an agent can judge the match.

@@ -41,10 +41,10 @@ Front-end developers and the coding agents they direct still carry these gaps:
 8. Coupling between front-end modules is measured as fan-in, fan-out and import cycles.
 9. Bundle size per chunk, and its growth between two revisions, is reported from CI-uploaded build stats.
 10. Use of deprecated framework and library APIs in front-end code is reported for upgrade planning.
-11. The release gate reports front-end bundle growth, added or removed environment variables, route and guard changes, and new vulnerable packages.
+11. Agent change verification and the improvement plan report front-end bundle growth, added or removed environment variables, route and guard changes, and new vulnerable packages.
 12. Front-end tests are linked to the components they cover, and uploaded JavaScript coverage is shown per component.
 13. Browser telemetry reports FCP and TTFB and installs on a front end without the Laravel package.
-14. A coding agent can read the quality report and the release gate through MCP.
+14. A coding agent can read the quality report through MCP. (Reading the release gate was dropped with it on 2026-12-27: @.archcore/release/release-gate-is-removed.adr.md.)
 15. A developer or agent describing a feature gets the existing routes, components, stores and services that already implement related behavior.
 16. Impact from a changed component reaches its screens and API operations in one code-graph query.
 

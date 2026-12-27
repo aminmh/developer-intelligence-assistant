@@ -1,17 +1,16 @@
 <script setup lang="ts">
 /**
  * Weakened tests in the pair (@.archcore/agent-test-checks/agent-written-test-checks.spec.md, clauses 5-16).
- * Findings come from comparing parsed tests, never from a model. This panel only shows them: a person accepts
- * them in the release gate, in the browser.
+ * Findings come from comparing parsed tests, never from a model. This panel only shows them.
  */
 import { computed } from 'vue';
-import { SIGNAL_LABEL, needsAcceptance } from './testChanges';
+import { SIGNAL_LABEL, isWeakened } from './testChanges';
 import { useTestChanges } from './useTestChanges';
 
 const props = defineProps<{ projectId: string; checkId: string }>();
 const { data, error } = useTestChanges(props);
-const held = computed(() => (data.value?.findings || []).filter(needsAcceptance));
-const advisory = computed(() => (data.value?.findings || []).filter((row) => !needsAcceptance(row)));
+const held = computed(() => (data.value?.findings || []).filter(isWeakened));
+const advisory = computed(() => (data.value?.findings || []).filter((row) => !isWeakened(row)));
 </script>
 
 <template>
@@ -19,8 +18,8 @@ const advisory = computed(() => (data.value?.findings || []).filter((row) => !ne
     <h4 class="text-sm font-semibold">Test changes</h4>
     <p class="mt-1 text-xs text-slate-500">
       Tests compared between the two versions: removed, skipped or focused tests, fewer or looser assertions, rewritten expected values,
-      new mocks of changed code, rewritten snapshots, coverage exclusions and lowered thresholds. Findings that need a person's
-      acceptance hold the release gate until someone accepts them there.
+      new mocks of changed code, rewritten snapshots, coverage exclusions and lowered thresholds. A person should look at
+      the weakened tests before this change is merged.
     </p>
     <p v-if="error" class="mt-2 text-xs text-rose-300">{{ error }}</p>
     <template v-if="data">
@@ -31,7 +30,7 @@ const advisory = computed(() => (data.value?.findings || []).filter((row) => !ne
           <span v-if="!data.findings.length">No weakened tests found.</span>
           <span v-for="(count, signal) in data.counts" :key="signal" class="mr-3">{{ SIGNAL_LABEL[signal] || signal }}: {{ count }}</span>
         </p>
-        <template v-for="group in [{ title: 'Needs acceptance in the release gate', rows: held }, { title: 'For review', rows: advisory }]" :key="group.title">
+        <template v-for="group in [{ title: 'Weakened tests', rows: held }, { title: 'Other changes to review', rows: advisory }]" :key="group.title">
           <template v-if="group.rows.length">
             <h5 class="mt-4 text-xs font-semibold">{{ group.title }} ({{ group.rows.length }})</h5>
             <div class="mt-1 overflow-x-auto">
@@ -40,7 +39,7 @@ const advisory = computed(() => (data.value?.findings || []).filter((row) => !ne
                 <tbody>
                   <tr v-for="row in group.rows" :key="row.id" class="border-t border-slate-800 align-top">
                     <td class="py-1 pr-2">
-                      <span :class="needsAcceptance(row) ? 'text-rose-300' : 'text-amber-200'">{{ SIGNAL_LABEL[row.signal] || row.signal }}</span>
+                      <span :class="isWeakened(row) ? 'text-rose-300' : 'text-amber-200'">{{ SIGNAL_LABEL[row.signal] || row.signal }}</span>
                       <span class="block text-slate-500">{{ row.confidence }}</span>
                     </td>
                     <td class="pr-2">

@@ -17,7 +17,7 @@ Remove one immutable revision and its application-owned source and index data wh
 - Authorized route: @api/Python-Service/app/routers/revisions.py and @web/src/server/codeQualityRoutes.ts.
 - Command-line removal: @scripts/prune-indexed-revisions.sh (`just php-otel-prune`), through the authorized route.
 - Confirmation and selection: @web/src/components/CodeQualityView.vue.
-- Retention (automatic removal): @api/Python-Service/app/telemetry/retention.py, run by the index worker loop in @api/Python-Service/app/main.py; settings in Project access (@web/src/App.vue). A feature registers the revisions it needs kept through `keep_revisions` in its entry file, also while its module is off: Code Quality its reported revisions, project handoff its active holds (@api/Python-Service/app/handoff/holds.py) and the release gate its recorded baselines (@api/Python-Service/app/release/baseline.py).
+- Retention (automatic removal): @api/Python-Service/app/telemetry/retention.py, run by the index worker loop in @api/Python-Service/app/main.py; settings in Project access (@web/src/App.vue). A feature registers the revisions it needs kept through `keep_revisions` in its entry file, also while its module is off: Code Quality its reported revisions and project handoff its active holds (@api/Python-Service/app/handoff/holds.py).
 
 ## Normative Behavior
 
@@ -31,9 +31,9 @@ Remove one immutable revision and its application-owned source and index data wh
 6a. A script outside the API process MUST remove a revision through the authorized route, because only the API process holds the features' registered removals.
 7. WHEN removal succeeds and no other revision has the same source archive checksum, the service MUST remove the archive's stored repo map, code-tools source cache and stored LSP export.
 8. WHEN retention selects ready revisions, it MUST remove only those beyond the project's `keep_latest` (default 3, minimum 1) newest non-working-tree revisions and beyond the newest working-tree revision.
-8a. WHEN a newer revision is ready, retention MUST remove an older failed or cancelled revision, unless it is pinned, has an assessment report, has a running deployment, has an active handoff hold or is a recorded release baseline.
-9. WHEN retention runs, it MUST NOT remove the project's latest ready revision, a revision with an assessment report, a revision with a running deployment, a revision pinned in Project access, a Git source's last synced revision, a revision held by an active handoff hold (project-handoff-and-re-entry spec, clause 34), or the revision of a commit recorded as an environment's release baseline.
-9a. WHEN another commit replaces a recorded release baseline, retention MUST apply clause 8 to the replaced revision again.
+8a. WHEN a newer revision is ready, retention MUST remove an older failed or cancelled revision, unless it is pinned, has an assessment report, has a running deployment or has an active handoff hold.
+9. WHEN retention runs, it MUST NOT remove the project's latest ready revision, a revision with an assessment report, a revision with a running deployment, a revision pinned in Project access, a Git source's last synced revision, a revision held by an active handoff hold (project-handoff-and-re-entry spec, clause 34).
+9a. (Removed with the release gate: @.archcore/release/release-gate-is-removed.adr.md.)
 10. WHEN retention runs, it MUST run between index jobs and leave a busy or failing revision for the next pass.
 
 ## Constraints & Invariants
@@ -44,8 +44,8 @@ Shared project settings and other revisions remain available. Runtime tables mus
 
 1. IF a running deployment uses the revision, THEN the service MUST reject removal.
 2. IF cleanup is incomplete, THEN the API MUST report failure and permit retry.
-3. IF the assessment reports, the handoff holds or the recorded release baselines cannot be read, THEN retention MUST select no new revision of that project in this pass, log it, and still finish interrupted removals.
+3. IF the assessment reports or the handoff holds cannot be read, THEN retention MUST select no new revision of that project in this pass, log it, and still finish interrupted removals.
 
 ## Conformance
 
-Verification covers authorization, confirmation, scoped deletion, active job exclusion, partial failure, and retry. Clauses 9 and 9a, and failure 3 for release baselines and handoff holds: @api/Python-Service/app/tests/test_retention.py. Clause 5 for registered removals, and what each feature registers: @api/Python-Service/app/tests/test_revision_removal_hooks.py. Clause 2a: the same file, and against a real graph @api/Python-Service/app/tests/test_neo4j_integration.py. Clause 6a, and that app imports in shell scripts exist: @scripts/tests/test_scripts.py.
+Verification covers authorization, confirmation, scoped deletion, active job exclusion, partial failure, and retry. Clause 9, and failure 3 for handoff holds: @api/Python-Service/app/tests/test_retention.py. Clause 5 for registered removals, and what each feature registers: @api/Python-Service/app/tests/test_revision_removal_hooks.py. Clause 2a: the same file, and against a real graph @api/Python-Service/app/tests/test_neo4j_integration.py. Clause 6a, and that app imports in shell scripts exist: @scripts/tests/test_scripts.py.

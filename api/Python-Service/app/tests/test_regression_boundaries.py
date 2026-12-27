@@ -81,9 +81,8 @@ def test_routes_read_and_replace_rules(tmp_path, monkeypatch):
     assert client.put("/projects/pizza/boundary-rules", json={"rules": [{"rule_id": "a"}]}).status_code == 422
 
 
-def test_gate_and_verdict_use_boundary_findings():
-    from regression.findings import POLICY_VERSION, findings_from_report
-    from release.gate import evaluate as gate
+def test_findings_and_checks_use_boundary_findings():
+    from regression.findings import checks_for, findings_from_report
     from regression.model import new_report
 
     report = new_report("rc_1", "pizza", "rev_a", "rev_b")
@@ -95,12 +94,4 @@ def test_gate_and_verdict_use_boundary_findings():
     assert (finding["effect"], finding["confidence"], finding["severity"]) == ("blocks", "confirmed", "blocker")
     assert finding["evidence"][0]["rule_id"] == "no-repo" and finding["evidence"][0]["version"] == 1
 
-    class Store:
-        def acceptance(self, *a, **k):
-            return None
-
-        carried = acceptance
-
-    result = gate({"check_id": "rc_1", "state": "done", "report": report}, store=Store())
-    assert result["outcome"] == "block" and result["policy_version"] == POLICY_VERSION
-    assert {c["name"]: c["status"] for c in result["checks"]}["boundaries"] == "failed"
+    assert {c["name"]: c["status"] for c in checks_for(report, [finding])}["boundaries"] == "failed"

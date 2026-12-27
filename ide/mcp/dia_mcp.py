@@ -652,26 +652,6 @@ def shape_quality_report(report: dict[str, Any]) -> dict[str, Any]:
             "note": "Read-only: running a new assessment is done by the user in Developer Assistant."}
 
 
-def shape_release_gate(gate: dict[str, Any]) -> dict[str, Any]:
-    """The gate's outcome, the findings that block it, and those that need a person to accept them."""
-    def row(finding: dict[str, Any]) -> dict[str, Any]:
-        return {key: finding[key] for key in ("finding_id", "category", "severity", "summary") if finding.get(key) is not None}
-
-    findings = [f for f in gate.get("findings") or [] if isinstance(f, dict)]
-    return {**{key: gate.get(key) for key in ("outcome", "reason", "check_id")},
-            "blocking": [row(f) for f in findings if f.get("effect") == "blocks"][:MAX_FINDINGS],
-            "needs_acceptance": [row(f) for f in findings if f.get("effect") == "needs_acceptance"][:MAX_FINDINGS],
-            "advisory_total": sum(1 for f in findings if f.get("effect") == "advisory"),
-            # Front-end release facts, advisory ones included (deprecated APIs, added routes), with their effect.
-            **({"frontend": [{"effect": f.get("effect"), "summary": f.get("summary")}
-                             for f in findings if f.get("category") == "frontend"][:MAX_FINDINGS]}
-               if any(f.get("category") == "frontend" for f in findings) else {}),
-            "checks": [{key: c.get(key) for key in ("name", "status", "reason") if c.get(key) is not None}
-                       for c in gate.get("checks") or [] if isinstance(c, dict)],
-            "note": ("Fix 'blocking' findings. Findings that need acceptance are the user's call; an agent cannot "
-                     "accept them.")}
-
-
 def _knowledge(name: str, args: dict[str, Any], client: Client, project: str) -> dict[str, Any] | None:
     """The read-only project-knowledge tools; None when ``name`` is not one of them."""
     base_path = f"/api/ide/projects/{_segment(project)}"
@@ -722,14 +702,6 @@ def _knowledge(name: str, args: dict[str, Any], client: Client, project: str) ->
                 "matches_total": found.get("matches_total"),
                 "note": ("Ranked by the description's words in names, routes and paths ('matched' says which); read "
                          "the top matches with get_component before building something new.")}
-    if name == "get_release_gate":
-        environment = str(args.get("environment") or "").strip()
-        candidate, branch = str(args.get("candidate") or "").strip(), str(args.get("branch") or "").strip()
-        if not environment or not (candidate or branch):
-            raise ToolError("Name the environment and the candidate: a full commit SHA ('candidate') or a branch ('branch').")
-        gate = client.request("GET", f"{base_path}/release-gate" + _query(
-            environment=environment, candidate=candidate or None, candidate_branch=None if candidate else branch), timeout=90)
-        return {"project": project, **shape_release_gate(gate)}
     if name in ("get_ui_map", "get_component"):
         ui_map = client.request("GET", f"{base_path}/ui-map" + _query(revision_id=args.get("revision"), app=str(args.get("app") or "").strip()[:200] or None), timeout=120)
         if name == "get_ui_map":
@@ -923,14 +895,6 @@ KNOWLEDGE_TOOLS: list[dict[str, Any]] = [
                      "when asked about code quality. Running a new assessment is the user's action."),
      "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
          "project": PROJECT, "report": {"type": "string", "description": "A report id; default: the newest."}}}},
-    {"name": "get_release_gate",
-     "description": ("Whether a commit or branch may replace what runs in an environment: the outcome (pass, "
-                     "conditional, block, incomplete), its reason, the findings that block it, and those that need a "
-                     "person's acceptance. Read it before saying a change is ready to release."),
-     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["environment"], "properties": {
-         "project": PROJECT, "environment": {"type": "string", "description": "Such as production or staging."},
-         "candidate": {"type": "string", "description": "A full commit SHA."},
-         "branch": {"type": "string", "description": "A branch name, instead of 'candidate'."}}}},
     {"name": "setup_live_screens",
      "description": ("Set up Live screen views for a front end: the changes for the front end and the back end that relays "
                      "its views, built by Developer Assistant from their indexed code, as diffs to apply with git, the "
@@ -1054,7 +1018,7 @@ TEST_TOOLS: list[dict[str, Any]] = [
      "description": ("Weakened tests in a regression check: removed, skipped or focused tests, fewer or looser "
                      "assertions, rewritten expected values, new mocks of changed code, rewritten snapshots, coverage "
                      "exclusions and lowered thresholds, each with file, test, line, before and after. Call it after "
-                     "changing tests: a person must accept each confirmed finding in the release gate."),
+                     "changing tests: tell the user about each confirmed finding, so a person looks at it before the merge."),
      "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
          "project": PROJECT, "commit": COMMIT, "check_id": _ID, "base_revision_id": _ID}}},
     {"name": "test_verification",
@@ -1183,7 +1147,7 @@ NOTE_SECTIONS = ("in_progress", "decisions", "dead_ends", "next_steps", "open_qu
 HANDOFF_TOOLS: list[dict[str, Any]] = [
     {"name": "get_project_context",
      "description": ("What a newcomer needs about the project: its stack, busiest routes, business rules, API contracts, "
-                     "open P0/P1 tasks, release gate and owners per area, each with its source. Read it when starting "
+                     "open P0/P1 tasks and owners per area, each with its source. Read it when starting "
                      "on an unfamiliar project."),
      "inputSchema": {"type": "object", "additionalProperties": False, "properties": {"project": PROJECT}}},
     {"name": "get_reentry_brief",

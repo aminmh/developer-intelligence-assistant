@@ -25,7 +25,7 @@ def sqlite_files() -> dict[str, Path]:
         "frontend_tool_reports": root / "frontend_tool_reports.sqlite",
         "checkins": root / "checkins.sqlite",
         "regression": root / "regression.sqlite",
-        "release": root / "release.sqlite",
+        "release": root / "release.sqlite",  # of the removed release gate; old installs still hold its rows
         "runs": root / "runs.sqlite",
         "sentry": root / "sentry.sqlite",
         "contracts": root / "contracts.sqlite",

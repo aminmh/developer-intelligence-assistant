@@ -14,7 +14,7 @@ from urllib.parse import quote
 # ".../issues/123/" — the base keeps the host and, for self-hosted Sentry, "organizations/<org>/".
 _PERMALINK = re.compile(r"^(https?://[^\s?#]+?/)issues/\d+/?(?:[?#].*)?$")
 CLOSED_STATES = frozenset({"resolved", "accepted", "dismissed"})
-SOURCE_LABELS = {"checkins": "check-in", "gate": "release gate finding", "code_quality": "code-quality finding",
+SOURCE_LABELS = {"checkins": "check-in", "gate": "regression finding", "code_quality": "code-quality finding",
                  "routes": "slow route", "sentry": "Sentry issue", "contracts": "breaking contract change"}
 SEARCH_PERIOD = "90d"
 

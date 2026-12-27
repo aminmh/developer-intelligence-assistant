@@ -172,8 +172,7 @@ modules:
     uses:
       code-quality: [code_quality.ai_suggestions, code_quality.false_positives, code_quality.service]
       frontend: [api_contracts.service]
-      regression: [regression.store]
-      release-gate: [release.gate, release.store]
+      regression: [regression.findings, regression.store]
       runtime: [telemetry.runtime, telemetry.span_schema]
     packages:
       - checkins
@@ -193,7 +192,6 @@ modules:
       check-ins: [checkins.plan_store, checkins.roadmap, checkins.store]
       frontend: [api_contracts.service, api_contracts.store]
       regression: [regression.store, regression.verification]
-      release-gate: [release.store]
       runtime: [telemetry.runtime]
     packages:
       - handoff
@@ -257,16 +255,6 @@ modules:
       - agent_tools.testing
       - bootstrap
       - testguard
-
-  release-gate:
-    title: Release gate
-    purpose: Decides whether a commit may replace the one that runs in an environment, in the browser and in CI.
-    entry: release.module
-    audience: team
-    views: [code-quality/release-gate]
-    requires: [regression]
-    packages:
-      - release
 
   code-quality:
     title: Assessment

@@ -158,7 +158,7 @@ def static_evidence(project_id: str, base_revision_id: str, candidate_revision_i
     report["impact"] = {key: raw.get(key) for key in ("truncated", "limit_reached", "coverage", "coverage_reasons",
                                                       "unresolved")}
     report["runtime_observed"] = bool((raw.get("runtime") or {}).get("observed"))
-    if raw.get("sentry"):  # whether Sentry evidence was read; the release gate's runtime check reports it
+    if raw.get("sentry"):  # whether Sentry evidence was read; the runtime check reports it
         report["sentry"] = raw["sentry"]
     if raw.get("coverage") == "unavailable":
         # Failure clause 2: no symbol may read unchanged when the comparison itself failed.

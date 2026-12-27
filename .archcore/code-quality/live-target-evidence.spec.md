@@ -10,7 +10,7 @@ tags:
 
 ## Purpose & Scope
 
-Normative for the optional live part of a Code Quality assessment: choosing a developer-run target, the three probe levels, live Performance measurement against budgets, browser audits with Lighthouse, confirmation of static findings, how live evidence reaches the Security, Reliability, Performance and Accessibility scores, and what a report keeps. Decision: @.archcore/code-quality/assessment-includes-live-target-evidence.adr.md. Not covered: starting or deploying the target (the developer's job; the live part only checks that the target is ready and, when the target reports its commit, that it runs the assessed revision, clauses 6a–6f), standalone benchmarks (clauses 29–48 of @.archcore/code-quality/codebase-quality-assessment.spec.md), regression replay, the release gate, and scanning targets the app cannot reach.
+Normative for the optional live part of a Code Quality assessment: choosing a developer-run target, the three probe levels, live Performance measurement against budgets, browser audits with Lighthouse, confirmation of static findings, how live evidence reaches the Security, Reliability, Performance and Accessibility scores, and what a report keeps. Decision: @.archcore/code-quality/assessment-includes-live-target-evidence.adr.md. Not covered: starting or deploying the target (the developer's job; the live part only checks that the target is ready and, when the target reports its commit, that it runs the assessed revision, clauses 6a–6f), standalone benchmarks (clauses 29–48 of @.archcore/code-quality/codebase-quality-assessment.spec.md), regression replay, and scanning targets the app cannot reach.
 
 ## Surface
 

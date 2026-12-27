@@ -101,19 +101,6 @@ def _plan_tasks(project_id: str, _head: dict[str, Any] | None) -> list[dict[str,
             if task["band"] in ("P0", "P1") and task["status"] not in ("done", "dropped")][:MAX_ITEMS]
 
 
-def _release_gate(project_id: str, _head: dict[str, Any] | None) -> list[dict[str, Any]]:
-    require_on("release-gate")
-    from release.store import default_store
-
-    baselines = default_store().baselines(project_id)
-    if not baselines:
-        raise Unavailable("no_release_baseline")
-    return [{"environment": row["environment"], "commit_sha": row.get("commit_sha"),
-             "recorded_at": row.get("recorded_at") or row.get("created_at"),
-             "link": f"/release?project={project_id}&environment={row['environment']}",
-             "source": {"kind": "release_baseline", "id": row["environment"]}} for row in baselines]
-
-
 def _owners(project_id: str, head: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Clause 46: CODEOWNERS, the check-in owner map and the most frequent commit authors per top folder."""
     from infra import commit_history as history
@@ -162,8 +149,7 @@ def _owners(project_id: str, head: dict[str, Any] | None) -> list[dict[str, Any]
 
 
 SECTIONS: dict[str, Section] = {"profile": _profile, "busiest_routes": _busiest_routes, "rules": _rules,
-                                "contracts": _contracts, "plan_tasks": _plan_tasks, "release_gate": _release_gate,
-                                "owners": _owners}
+                                "contracts": _contracts, "plan_tasks": _plan_tasks, "owners": _owners}
 
 
 @dataclass

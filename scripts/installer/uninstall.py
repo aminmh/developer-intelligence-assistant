@@ -105,7 +105,7 @@ def collect_checklist() -> list[str]:
                      + ". Revoke them in each provider's console if no other tool uses them.")
     ci_projects = sorted(_ci_projects())
     if ci_projects:
-        items.append("CI tokens (source upload or release gate) existed for projects: " + ", ".join(ci_projects)
+        items.append("CI tokens (source upload or tool reports) existed for projects: " + ", ".join(ci_projects)
                      + ". They no longer work; remove them from those projects' CI secrets.")
     if (ROOT / "deploy" / "frp" / "frpc.env").exists():
         items.append("An frp tunnel token was configured: rotate auth.token in your frp server's frps.toml.")
@@ -135,7 +135,7 @@ def _env(path: Path) -> dict[str, str]:
 
 
 def _ci_projects() -> set[str]:
-    """Projects with a CI token: source-upload tokens in api/.env and release-gate tokens in the auth store."""
+    """Projects with a CI token: source-upload tokens in api/.env and tool-report tokens in the auth store."""
     projects: set[str] = set()
     raw = _env(API / ".env").get("TELEMETRY_CI_PROJECT_TOKENS", "")
     try:

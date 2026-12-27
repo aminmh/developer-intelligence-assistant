@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * The Tests tab: where to test first on this revision, the tests a change weakened, and the reports that show whether
- * the tests hold. The comparison itself is part of the regression check, which the release gate reads too
+ * the tests hold. The comparison itself is part of the regression check
  * (@.archcore/agent-test-checks/agent-written-test-checks.spec.md, @.archcore/test-bootstrapper/legacy-test-bootstrapper.spec.md).
  */
 import { computed } from 'vue';

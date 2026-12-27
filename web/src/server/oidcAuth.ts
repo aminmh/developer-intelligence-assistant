@@ -45,7 +45,7 @@ type IdeTokenRow = {
   created_at: string; expires_at: string; last_used_at: string | null;
   /** Teammate and CI tokens: the projects the token may read, and who issued it (their access backs the token). */
   projects?: string[]; issued_by?: User;
-  /** CI tokens only: the one project whose release gate the token reads and whose baselines it records. */
+  /** CI tokens only: the one project the token uploads tool reports for. */
   ci_project?: string;
 };
 /** Who an IDE token acts for. Teammate and CI tokens carry their project scope and issuer; `ci` marks a CI token. */
@@ -587,8 +587,7 @@ export function authIssueTeammateToken(issuer: User, teammate: string, projects:
 }
 
 /**
- * A CI token for one project (.archcore/release/projects-have-ci-tokens-that-never-accept.adr.md). It reads the
- * release gate, may start a regression check and records the deployed commit, while its issuer keeps access.
+ * A CI token for one project. It uploads tool reports for a commit, while its issuer keeps access.
  */
 export function authIssueCiToken(issuer: User, projectId: string): { token: string; row: ReturnType<typeof publicToken> } {
   const label = `CI for ${projectId}`;

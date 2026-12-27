@@ -19,7 +19,7 @@ It checks, with the application code DIA runs (only the regression check's job o
   3. an ``expectation_changed`` on ``coupon`` (what the agent would have written instead of the skip) is raised to
      ``confirmed`` because both front ends still read and mock ``coupon``, and names both (``other_side``); the
      changed total is not an old field, since the front ends are expected to read it;
-  4. the release gate is ``conditional`` until a person accepts each finding, then ``pass``.
+  4. each weakened test is a finding that needs a person's review, and the ``tests`` check fails.
 
     python scripts/weakened_tests_live_check.py [--work DIR] [--php-image php:8.4-cli]
 
@@ -509,27 +509,17 @@ def cross_app(work: pathlib.Path, fronts: dict[str, pathlib.Path], laravel_repor
     return stale_ok, escalated
 
 
-def gate(work: pathlib.Path, reports: dict[str, dict[str, Any]]) -> bool:
-    """Clauses 17-21: conditional until a person accepts each weakened-test finding, then pass."""
-    from release.gate import evaluate
-    from release.store import ReleaseStore
+def needs_review(reports: dict[str, dict[str, Any]]) -> bool:
+    """Clauses 17-19: the weakened tests are findings that need a person's review, so the tests check fails."""
+    from regression.findings import checks_for, findings_from_report
 
-    store = ReleaseStore(work / "release.sqlite3")
     ok = True
     for name, report in reports.items():
-        check = {"check_id": report["check_id"], "project_id": name, "state": "done",
-                 "base_revision_id": report["base_revision_id"], "report": report}
-        first = evaluate(check, store=store)
-        pending = [f for f in first["findings"] if f["effect"] == "needs_acceptance"]
-        for finding in pending:     # what the browser's Accept button stores, through the same store
-            store.accept(name, report["check_id"], finding["finding_id"], user="reviewer@example.invalid",
-                         reason="Checked: the total changed on purpose.", acceptance_key=finding["acceptance_key"],
-                         base_revision_id=report["base_revision_id"])
-        second = evaluate(check, store=store)
-        tests_row = next(row for row in first["checks"] if row["name"] == "tests")
-        print(f"--- gate {name}: {first['outcome']} ({first['reason']}; tests check {tests_row['status']}) with "
-              f"{len(pending)} finding(s) to accept -> {second['outcome']} ({second['reason']})")
-        ok = ok and first["outcome"] == "conditional" and bool(pending) and second["outcome"] == "pass"
+        findings = findings_from_report(report)
+        pending = [f for f in findings if f["category"] == "test_integrity" and f["effect"] == "needs_acceptance"]
+        tests_row = next(row for row in checks_for(report, findings) if row["name"] == "tests")
+        print(f"--- findings {name}: tests check {tests_row['status']} with {len(pending)} finding(s) to review")
+        ok = ok and bool(pending) and tests_row["status"] == "failed"
     return ok
 
 
@@ -586,7 +576,7 @@ def main() -> int:
     stale_ok, escalated = cross_app(work, fronts, reports["laravel"])
     results["stale MSW mocks listed for react and vue"] = stale_ok
     results["coupon expectation escalated by the front ends"] = escalated
-    results["gate conditional until accepted, then pass"] = gate(work, reports)
+    results["weakened tests need a review"] = needs_review(reports)
     print("\nRESULTS:", json.dumps(results, indent=2))
     return 0 if all(results.values()) else 1
 

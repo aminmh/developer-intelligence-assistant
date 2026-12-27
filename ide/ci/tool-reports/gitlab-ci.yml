@@ -1,0 +1,28 @@
+# Developer Assistant tool reports for GitLab CI.
+#
+# Include it, then add one job that extends it:
+#
+#   include:
+#     - remote: https://raw.githubusercontent.com/aminmh/developer-intelligence-assistant/release.1.11.0/ide/ci/tool-reports/gitlab-ci.yml
+#   upload-reports:           # front-end tool reports your pipeline produced, for this commit
+#     extends: .dia-upload-reports
+#     stage: test
+#     needs: [lint]
+#     variables:
+#       DIA_ESLINT_REPORT: eslint.json
+#       DIA_AUDIT_REPORT: npm-audit.json
+#
+# The other report variables are DIA_TSC_REPORT, DIA_AXE_REPORT, DIA_OUTDATED_REPORT, DIA_BUNDLE_STATS and
+# DIA_COVERAGE_REPORT. A missing file is skipped. Developer Assistant never runs these tools.
+#
+# Set DIA_URL and DIA_TOKEN (a project CI token) as masked CI/CD variables. The project comes from CI_PROJECT_URL and
+# the commit from CI_COMMIT_SHA.
+.dia-upload-reports:
+  image: alpine:3.20
+  variables:
+    DIA_SCRIPT_URL: https://raw.githubusercontent.com/aminmh/developer-intelligence-assistant/release.1.11.0/ide/ci/tool-reports/upload-reports.sh
+  before_script:
+    - apk add --no-cache bash curl jq git >/dev/null
+  script:
+    - curl -fsSL "$DIA_SCRIPT_URL" -o /tmp/upload-reports.sh
+    - bash /tmp/upload-reports.sh

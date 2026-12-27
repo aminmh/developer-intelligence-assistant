@@ -112,11 +112,11 @@ class Sources:
         return RegressionStore().list(project_id, limit=20)
 
     def gate_findings(self, check: dict[str, Any]) -> list[dict[str, Any]]:
-        require_on("release-gate")
-        from release.gate import evaluate
-        from release.store import default_store
+        """The check's findings. Stored plans name them ``gate``, after the release gate that once judged them."""
+        require_on("regression")
+        from regression.findings import findings_from_report
 
-        return evaluate(check, store=default_store())["findings"]
+        return findings_from_report(check["report"])
 
     def reports(self, project_id: str) -> list[dict[str, Any]]:
         require_on("code-quality")
@@ -195,8 +195,6 @@ def read_gate(sources: Sources, project_id: str, period: Period, now: datetime) 
         return []
     items = []
     for finding in sources.gate_findings(check):
-        if finding.get("acceptance"):
-            continue  # a person already accepted it: nothing left to improve
         items.append({"id": f"gate:{finding['acceptance_key']}", "source": "gate", "kind": f"gate_{finding['category']}",
                       "severity": GATE_SEVERITY.get(finding.get("severity"), "low"),
                       "title": redact(finding.get("summary")), "observed_at": check.get("updated_at"),
@@ -298,8 +296,8 @@ READERS: dict[str, Callable[[Sources, str, Period, datetime], list[dict[str, Any
 
 
 def _not_in_gate(contracts: list[dict[str, Any]], items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-    """Contract breaks the release gate already reports as ``api_compatibility`` findings are left out: one problem
-    is one item, and the gate finding carries the blocking effect and the acceptance (spec clause 30)."""
+    """Contract breaks the regression check already reports as ``api_compatibility`` findings are left out: one problem
+    is one item, and the regression finding carries the blocking effect (spec clause 30)."""
     in_gate = {source_id for item in items if item["source"] == "gate"
                for source_id in item["facts"].get("contract_source_ids") or []}
     kept = [item for item in contracts if item["facts"].get("source_id") not in in_gate]
@@ -329,7 +327,7 @@ def collect_pack(project_id: str, period: Period, sources: Sources, *, now: date
         covered = 0
         if name == "contracts":
             kept, covered = _not_in_gate(kept, items)
-        # evidence the gate already carries still counts as found: the source is not "empty"
+        # evidence the regression check already carries still counts as found: the source is not "empty"
         coverage[name] = {"status": "ok" if kept or covered else "empty", "count": len(kept), "total": len(found)}
         if name == "contracts" and covered:
             coverage[name]["covered_by_gate"] = covered

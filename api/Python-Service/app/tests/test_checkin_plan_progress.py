@@ -30,8 +30,7 @@ def _plan(env, tasks_for, *, days: int = 30, now=NOW):
 def _seed_every_source(sources):
     sources.checks = [{"check_id": "c1", "state": "done", "report": {"x": 1}, "created_at": ago(2), "updated_at": ago(2)}]
     sources.findings = {"c1": [{"acceptance_key": "acc_g", "category": "replay", "severity": "high",
-                                "effect": "needs_acceptance", "origin": "confirmed_source", "summary": "Route differs",
-                                "acceptance": None}]}
+                                "effect": "needs_acceptance", "origin": "confirmed_source", "summary": "Route differs"}]}
     sources.report_rows = [{"report_id": "r1", "created_at": ago(2), "overall_score": 60,
                             "categories": {"security": {"score": 40}}}]
     sources.report_finding_rows = {"r1": [{"rule": "no-eval", "file": "a.py", "severity": "error", "category": "security"}]}
@@ -63,16 +62,16 @@ def test_each_source_decides_when_its_evidence_is_resolved(env):
     assert states == {ref: "resolved" for ref in ALL}
 
 
-def test_an_accepted_gate_finding_counts_as_accepted_and_a_missing_route_stays_unknown(env):
+def test_a_finding_of_a_newer_check_stays_present_and_a_missing_route_stays_unknown(env):
     store, plans, sources = env
     _seed_every_source(sources)
     plan = _plan(env, [{"title": "All", "evidence_ids": ALL}])
     sources.checks.insert(0, {"check_id": "c2", "state": "done", "report": {"x": 1}, "created_at": ago(-1),
                               "updated_at": ago(-1)})
-    sources.findings["c2"] = [{**sources.findings["c1"][0], "acceptance": {"by": "lead"}}]
+    sources.findings["c2"] = sources.findings["c1"]
     sources.comparison["routes"] = []
     states = resolve_states(plan, plans.evidence(plan["plan_id"]), sources, NOW + timedelta(days=1))
-    assert states["gate:acc_g"] == "accepted" and states["route:r1"] == "unknown"
+    assert states["gate:acc_g"] == "present" and states["route:r1"] == "unknown"
 
 
 def test_an_unreadable_source_keeps_the_last_state(env):

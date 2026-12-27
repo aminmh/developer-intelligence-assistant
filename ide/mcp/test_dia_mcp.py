@@ -197,15 +197,6 @@ class Stub:
                                   "file": "src/a.vue", "line": i, "message": f"m{i}", "evidence_id": f"e{i}"} for i in range(30)]}, 200
         if path == f"{shop}/quality-reports/qr_missing":
             return {"detail": "Assessment report was not found."}, 404
-        if path == f"{shop}/release-gate":
-            return {"outcome": "block", "reason": "1 finding blocks the release.", "check_id": "rc_1",
-                    "findings": [{"finding_id": "fnd_1", "effect": "blocks", "severity": "high", "category": "api_compatibility",
-                                  "summary": "GET /orders removed", "evidence": [{"x": 1}] * 9},
-                                 {"finding_id": "fnd_2", "effect": "needs_acceptance", "severity": "medium",
-                                  "category": "replay", "summary": "a route differs"},
-                                 {"finding_id": "fnd_3", "effect": "advisory", "severity": "low", "category": "runtime",
-                                  "summary": "Sentry noise"}],
-                    "checks": [{"name": "contracts", "status": "block", "reason": None}], "acceptances": []}, 200
         if path == f"{shop}/events":
             return {"events": [row for row in getattr(self, "events", []) if row["seq"] > int(query["after"])],
                     "latest_seq": max([row["seq"] for row in getattr(self, "events", [])] + [int(query["after"])])}, 200
@@ -256,7 +247,7 @@ class McpServerTest(unittest.TestCase):
                                                    lambda: self.client)["result"]["tools"]]
         self.assertEqual(names, ["validate_changes", "get_impact", "submit_test_results", "get_verification",
                                  "test_targets", "test_changes", "test_verification", "upload_test_report", "api_fixtures",
-                                 "get_quality_report", "get_release_gate", "setup_live_screens", "get_live_screens_status",
+                                 "get_quality_report", "setup_live_screens", "get_live_screens_status",
                                  "get_component_impact", "get_selected_component",
                                  "find_existing_implementation", "get_ui_map",
                                  "get_component", "list_api_operations", "get_api_operation", "check_api_contract",
@@ -678,7 +669,7 @@ class ExistingImplementationTest(unittest.TestCase):
         self.assertTrue(empty["isError"])
 
 
-class QualityAndGateTest(unittest.TestCase):
+class QualityReportTest(unittest.TestCase):
     setUp, call, data = McpServerTest.setUp, McpServerTest.call, McpServerTest.data
 
     def test_quality_report_is_summarised(self):
@@ -697,17 +688,6 @@ class QualityAndGateTest(unittest.TestCase):
         result = self.call("get_quality_report", {"project": "shop", "report": "qr_missing"})
         self.assertIn("No code quality assessment", result["content"][0]["text"])
 
-    def test_release_gate_reads_outcome_and_blocking_findings(self):
-        gate = self.data("get_release_gate", {"environment": "production", "branch": "main"})
-        self.assertEqual(self.stub.requests[-1]["query"], {"environment": "production", "candidate_branch": "main"})
-        self.assertEqual((gate["outcome"], gate["reason"]), ("block", "1 finding blocks the release."))
-        self.assertEqual([f["finding_id"] for f in gate["blocking"]], ["fnd_1"])
-        self.assertNotIn("evidence", gate["blocking"][0])
-        self.assertEqual([f["finding_id"] for f in gate["needs_acceptance"]], ["fnd_2"])
-        self.assertEqual(gate["advisory_total"], 1)
-        tools = {tool["name"] for tool in dia_mcp.TOOLS} if hasattr(dia_mcp, "TOOLS") else set()
-        self.assertFalse({name for name in tools if "accept" in name or "start" in name})          # reads only
-
 
 class ComponentTestsTest(unittest.TestCase):
     def test_component_lists_its_tests_and_coverage(self):
@@ -718,26 +698,6 @@ class ComponentTestsTest(unittest.TestCase):
         self.assertEqual(detail["coverage"]["percent"], 75.0)
         older = {"id": "a#Row", "name": "Row", "file": "src/Row.vue"}           # a map from before tests were listed
         self.assertNotIn("tests", dia_mcp.component_detail({"components": [older]}, older))
-
-
-class FrontendGateTest(unittest.TestCase):
-    def test_front_end_findings_are_listed_with_their_effect(self):
-        gate = {"outcome": "conditional", "reason": "awaiting_acceptance", "check_id": "rc_1",
-                "findings": [{"finding_id": "fnd_1", "effect": "needs_acceptance", "severity": "medium", "category": "frontend",
-                              "summary": "Route /admin is removed.", "evidence": [{"type": "frontend"}]},
-                             {"finding_id": "fnd_2", "effect": "advisory", "severity": "low", "category": "frontend",
-                              "summary": "deprecated/rxjs-to-promise is newly used in src/a.ts."},
-                             {"finding_id": "fnd_3", "effect": "advisory", "severity": "low", "category": "coverage",
-                              "summary": "no test covers X"}],
-                "checks": [{"name": "frontend", "status": "failed", "reason": "Front-end changes need a person's acceptance."}]}
-        shaped = dia_mcp.shape_release_gate(gate)
-        self.assertEqual([f["finding_id"] for f in shaped["needs_acceptance"]], ["fnd_1"])
-        self.assertEqual(shaped["needs_acceptance"][0]["category"], "frontend")
-        self.assertEqual(shaped["frontend"], [{"effect": "needs_acceptance", "summary": "Route /admin is removed."},
-                                              {"effect": "advisory", "summary": "deprecated/rxjs-to-promise is newly used in src/a.ts."}])
-        self.assertEqual(shaped["checks"], [{"name": "frontend", "status": "failed",
-                                             "reason": "Front-end changes need a person's acceptance."}])
-        self.assertNotIn("frontend", dia_mcp.shape_release_gate({**gate, "findings": gate["findings"][2:]}))
 
 
 class ConsumersByFieldTest(unittest.TestCase):

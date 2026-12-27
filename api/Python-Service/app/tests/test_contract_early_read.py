@@ -85,7 +85,7 @@ class Backend:
 @pytest.fixture
 def backend(tmp_path, monkeypatch) -> Backend:
     project = Backend(tmp_path)
-    for hooks in ("_stored", "_ready", "_deployed", "_deployments_changed"):
+    for hooks in ("_stored", "_ready", "_deployments_changed"):
         monkeypatch.setattr(revision_hooks, hooks, {})
     revision_hooks.on_stored("api-contracts", lambda *args: project.contracts.on_revision_stored(*args))
     revision_hooks.on_ready("api-contracts", lambda *args: project.contracts.on_revision_ready(*args))

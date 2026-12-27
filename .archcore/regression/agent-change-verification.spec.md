@@ -14,7 +14,7 @@ Dependents: coding agents through the MCP server (@.archcore/regression/coding-a
 
 Covered: verification requests, intent and predicted impact, verdicts, test results, provenance, the HTTP and MCP surface.
 
-Not covered: module and boundary findings (@.archcore/regression/dependency-and-boundary-diff.spec.md), the release gate, running tests (@.archcore/regression/test-results-are-ingested-never-run.adr.md), upgrade planning.
+Not covered: module and boundary findings (@.archcore/regression/dependency-and-boundary-diff.spec.md), running tests (@.archcore/regression/test-results-are-ingested-never-run.adr.md), upgrade planning.
 
 ## Surface
 
@@ -24,7 +24,7 @@ Not covered: module and boundary findings (@.archcore/regression/dependency-and-
 - MCP tools: `validate_changes(project, base?, intent?)`, `get_verification(id)`, `get_impact(project, paths|symbols)`, `submit_test_results(id, junit_xml)`.
 - Intent fields: `summary`, `paths[]`, `symbols[]`, `contract` (`none`, `additive`, `breaking`), `prediction_id` (from `get_impact`).
 - Verification fields: `verification_id`, `check_id`, `candidate` (`revision_id`, `commit_sha` or `tree_signature`), `base`, `state`, `verdict` (`pass`, `attention`, `block`, `incomplete`), `reasons[]`, `findings[]`, `scope` (`outside_intent[]`, `predicted_untouched[]`), `tests` (`to_run[]`, `results`), `provenance`.
-- Finding fields and effects: as the release gate's (@.archcore/release/release-readiness-gate.spec.md, Surface).
+- Finding fields, from @api/Python-Service/app/regression/findings.py: `finding_id`, `acceptance_key` (the same evidence on another check shares it), `category`, `severity` (`blocker`, `high`, `medium`, `low`), `confidence`, `effect` (`blocks`, `needs_acceptance`: a person should review it, `advisory`), `origin` (`confirmed_source`, `inferred`), `summary`, `evidence[]`.
 
 ## Normative Behavior
 
@@ -32,7 +32,7 @@ Not covered: module and boundary findings (@.archcore/regression/dependency-and-
 2. WHEN no base is named, the verification service MUST use the ready revision of the candidate's base commit.
 3. WHEN a finished check exists for the same base and candidate, the verification service MUST reuse it.
 4. WHEN no such check exists, the verification service MUST start a static check and return state `pending`.
-5. WHEN the check finishes, the verification service MUST derive findings with the release gate's finding rules.
+5. WHEN the check finishes, the verification service MUST derive findings with the shared finding rules (`findings_from_report`), which the improvement plan also uses.
 6. WHEN any finding has effect `blocks`, the verification service MUST return verdict `block`.
 7. WHEN nothing blocks and a finding has effect `needs_acceptance`, the verification service MUST return verdict `attention`.
 8. WHEN nothing blocks or needs attention, the verification service MUST return verdict `pass` with every unverified item listed.
@@ -49,12 +49,12 @@ Not covered: module and boundary findings (@.archcore/regression/dependency-and-
 19. WHEN the same base, candidate, intent and provenance are asked again, the verification service MUST return the same verdict and finding ids.
 20. WHEN `get_verification` answers, the MCP server MUST return the verdict, reasons and at most 20 findings, most severe first.
 21. WHEN an IDE request starts a verification or uploads results, the web server MUST require a personal token whose owner operates the project.
-22. WHEN an uploaded test fails without reaching changed code, the verification service MUST add a confirmed finding that needs acceptance.
-23. WHEN a verification lists its checks or unverified items, the verification service MUST name the release gate's weakened-test check `test_changes`; `tests` names only the uploaded test results.
+22. WHEN an uploaded test fails without reaching changed code, the verification service MUST add a confirmed finding with effect `needs_acceptance`.
+23. WHEN a verification lists its checks or unverified items, the verification service MUST name the weakened-test check row `test_changes`; `tests` names only the uploaded test results.
 
 ## Constraints & Invariants
 
-- The verdict never comes from a model judgment alone: model and Sentry findings stay `advisory`, as in the release gate.
+- The verdict never comes from a model judgment alone: model and Sentry findings stay `advisory`.
 - `incomplete` and `not_run` are never a pass.
 - DIA's services never build, run or edit project code. The developer's own agent, started by the local helper, may (@.archcore/frontend-assist/helper-runs-the-developers-agent-after-desktop-approval.adr.md); its change is verified like any other.
 - MCP responses carry ids and summaries; full rows come from the paged rows route (@.archcore/regression/regression-report-triage.spec.md).

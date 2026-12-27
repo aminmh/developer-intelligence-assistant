@@ -1,7 +1,7 @@
 """Summary and paged rows over a stored regression report.
 
 Contract: @.archcore/regression/regression-report-triage.spec.md clauses 7-12, failure clauses 2-3.
-The stored report stays complete (the agent tool and release gate read it); a client reads the
+The stored report stays complete (the agent tool and verification read it); a client reads the
 check's summary and asks for each section's rows a page at a time, so a report of thousands of
 rows never reaches the browser whole.
 """

@@ -51,7 +51,6 @@ const changeSections = computed(() => brief.value ? [
   { key: 'contracts', label: 'API contracts', rows: brief.value.contracts || [] },
   { key: 'rule_events', label: 'Business rules', rows: brief.value.rules?.events || [] },
   { key: 'rule_drift', label: 'Rules that need review', rows: brief.value.rules?.drift || [] },
-  { key: 'release_gate', label: 'Release baselines', rows: brief.value.release_gate || [] },
   ...(brief.value.agent_activity ? [{ key: 'agent_activity', label: 'Agent activity', rows: brief.value.agent_activity }] : []),
 ] : []);
 const rowTitle = (row: any) => row.title || row.headline || row.subject || row.fqn || row.route || row.environment || row.doc_id || row.kind || '';
@@ -60,7 +59,7 @@ const rowTitle = (row: any) => row.title || row.headline || row.subject || row.f
 const context = ref<any | null>(null);
 const CONTEXT_LABELS: Record<string, string> = {
   profile: 'Stack', busiest_routes: 'Busiest routes (14 days)', rules: 'Business rules', contracts: 'API contracts',
-  plan_tasks: 'Open P0/P1 tasks', release_gate: 'Release gate', owners: 'Owners by area' };
+  plan_tasks: 'Open P0/P1 tasks', owners: 'Owners by area' };
 async function loadContext() {
   busy.value = 'context';
   context.value = await call('/context', 'Project context is unavailable.');

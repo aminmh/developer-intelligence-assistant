@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
  * IDE tokens for the Developer Assistant extensions (VS Code and JetBrains): personal ones, and ones issued to a teammate
- * who has no account here (for example a front-end developer on another network), and project CI tokens for
- * the release gate (.archcore/release/projects-have-ci-tokens-that-never-accept.adr.md).
+ * who has no account here (for example a front-end developer on another network), and project CI tokens that
+ * upload tool reports.
  * Spec: .archcore/frontend-assist/contract-change-notifications.spec.md
  */
 import { computed, onMounted, ref } from 'vue';
@@ -184,9 +184,9 @@ onMounted(() => { void load(); void loadProjects(); });
     <div class="border-t border-slate-800 pt-4 space-y-3">
       <h4 class="text-sm font-semibold text-slate-200 flex items-center gap-2"><ShieldCheck class="w-4 h-4 text-cyan-400" /> Tokens for CI</h4>
       <p class="text-xs text-slate-400">
-        For the release gate step in a project's pipeline. The token reads that project's release gate, may start a
-        regression check and records the commit a deploy put in an environment. It never accepts findings, and stops
-        working if it is revoked or you lose access to the project. Every administrator of the project can revoke it.
+        For a project's pipeline. The token uploads that project's tool reports (ESLint, coverage, npm audit and others) and
+        nothing else, and stops working if it is revoked or you lose access to the project. Every administrator of the
+        project can revoke it.
       </p>
       <form class="grid grid-cols-[1fr_auto] items-end gap-3" @submit.prevent="issueCi">
         <label class="text-xs text-slate-400">Project

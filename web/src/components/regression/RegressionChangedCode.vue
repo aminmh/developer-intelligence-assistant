@@ -36,7 +36,7 @@ const shortName = (fqn: string) => fqn.split('\\').pop() || fqn;
               :aria-pressed="filters.role === role" @click="filters.role = role">{{ ROLE_LABEL[role] }} {{ roleCount(role) }}</button>
     </div>
     <p v-if="!production" class="mt-2 text-xs text-slate-500">
-      {{ ROLE_LABEL[filters.role as Role] }} changes are listed for reference. They get no verdict, review or release-gate finding.
+      {{ ROLE_LABEL[filters.role as Role] }} changes are listed for reference. They get no verdict, review or finding.
     </p>
     <div class="mt-2 flex flex-wrap items-center gap-2">
       <VerdictFilter v-if="production" v-model="filters.verdict" :counts="counts" />

@@ -1,14 +1,14 @@
 /**
  * Git source handshake (@.archcore/code-quality/git-source-handshake.spec.md, clauses 9-14, F2-F4): proves each link
- * from the app to GitLab or GitHub and back — repository access with the saved token, whether that token can post
- * commit statuses, the webhook registration, and a round-trip test delivery.
+ * from the app to GitLab or GitHub and back — repository access with the saved token, the webhook
+ * registration, and a round-trip test delivery.
  *
  * Every call goes to the source's own provider host, with the token the caller read through the desktop helper for
  * this one request; nothing here stores a token. `fetch` is passed in so tests can stand in for the provider.
  */
 
 export type Provider = 'gitlab' | 'github';
-export type StepName = 'repository' | 'status_scope' | 'webhook' | 'delivery';
+export type StepName = 'repository' | 'webhook' | 'delivery';
 export type StepState = 'passed' | 'failed' | 'unknown' | 'skipped';
 export type Step = { name: StepName; state: StepState; reason: string; fix: string };
 export type ProviderTarget = { provider: Provider; apiBase: string; path: string };
@@ -59,24 +59,23 @@ export function providerMessage(data: any, status: number): string {
 const NAME: Record<Provider, string> = { gitlab: 'GitLab', github: 'GitHub' };
 
 /**
- * Clauses 9-10: can the saved token see the repository, and can it post commit statuses? Also reports whether it may
- * manage webhooks (GitLab Maintainer or above with the `api` scope; GitHub repository admin), for registration.
+ * Clause 9: can the saved token see the repository? Also reports whether it may manage webhooks
+ * (GitLab Maintainer or above with the `api` scope; GitHub repository admin), for registration.
  */
 export async function checkAccess(target: ProviderTarget, token: string, fetchFn: Fetch):
-  Promise<{ steps: [Step, Step]; canManageHooks: boolean }> {
+  Promise<{ step: Step; canManageHooks: boolean }> {
   const name = NAME[target.provider];
   let repo;
   try { repo = await call(fetchFn, target, token, repositoryUrl(target)); }
   catch {
-    return { canManageHooks: false, steps: [step('repository', 'failed', `${name} could not be reached at ${new URL(target.apiBase).host}.`,
-      'Check the repository URL and that this server can reach the provider.'), step('status_scope', 'skipped')] };
+    return { canManageHooks: false, step: step('repository', 'failed', `${name} could not be reached at ${new URL(target.apiBase).host}.`,
+      'Check the repository URL and that this server can reach the provider.') };
   }
   if (!repo.response.ok) {
     const rejected = repo.response.status === 401;
-    return { canManageHooks: false, steps: [step('repository', 'failed',
+    return { canManageHooks: false, step: step('repository', 'failed',
       rejected ? `${name} rejected the saved token.` : `The saved token cannot see this repository (${providerMessage(repo.data, repo.response.status)}).`,
-      rejected ? 'Save a valid token in the Access token field.' : "Give the token's user access to the repository."),
-    step('status_scope', 'skipped')] };
+      rejected ? 'Save a valid token in the Access token field.' : "Give the token's user access to the repository.") };
   }
   const reached = step('repository', 'passed', `The saved token can read ${target.path}.`);
 
@@ -88,35 +87,18 @@ export async function checkAccess(target: ProviderTarget, token: string, fetchFn
       const self = await call(fetchFn, target, token, `${target.apiBase}/personal_access_tokens/self`);
       scopes = self.response.ok && Array.isArray(self.data?.scopes) ? self.data.scopes.map(String) : null;
     } catch { scopes = null; }
-    if (scopes === null) {
-      return { canManageHooks: level >= 40, steps: [reached, step('status_scope', 'unknown',
-        'GitLab did not say which scopes this token has.', 'The first posted status will show it; a token with the api scope can post them.')] };
-    }
-    const api = scopes.includes('api');
-    return { canManageHooks: api && level >= 40, steps: [reached, api
-      ? step('status_scope', 'passed', 'The token has the api scope, so it can post commit statuses.')
-      : step('status_scope', 'failed', `The token's scopes are ${scopes.join(', ') || 'none'}; posting statuses needs api.`,
-        'Create a token with the api scope and save it.')] };
+    // A token that does not say its scopes is tried: GitLab refuses the registration itself when it lacks the scope.
+    return { canManageHooks: level >= 40 && (scopes === null || scopes.includes('api')), step: reached };
   }
 
   const admin = repo.data?.permissions?.admin === true;
-  const header = repo.response.headers.get('x-oauth-scopes');
-  if (header === null) {
-    return { canManageHooks: admin, steps: [reached, step('status_scope', 'unknown',
-      'GitHub does not list the permissions of a fine-grained token.',
-      'Give it "Commit statuses: write"; the first posted status will confirm it.')] };
-  }
-  const scopes = header.split(',').map((item) => item.trim()).filter(Boolean);
-  const statuses = scopes.includes('repo') || scopes.includes('repo:status');
-  return { canManageHooks: admin && (scopes.includes('repo') || scopes.some((item) => item.endsWith('repo_hook'))),
-    steps: [reached, statuses
-      ? step('status_scope', 'passed', 'The token has the repo:status scope, so it can post commit statuses.')
-      : step('status_scope', 'failed', `The token's scopes are ${scopes.join(', ') || 'none'}; posting statuses needs repo:status.`,
-        'Create a token with the repo:status scope and save it.')] };
+  const header = repo.response.headers.get('x-oauth-scopes');   // absent for a fine-grained token
+  const scopes = header?.split(',').map((item) => item.trim());
+  return { canManageHooks: admin && (!scopes || scopes.includes('repo') || scopes.some((item) => item.endsWith('repo_hook'))), step: reached };
 }
 
 export const WEBHOOK_EVENTS: Record<Provider, string[]> = {
-  gitlab: ['Push events', 'Merge request events', 'Deployment events'], github: ['push', 'deployment_status'] };
+  gitlab: ['Push events', 'Merge request events'], github: ['push'] };
 
 const hooksUrl = (target: ProviderTarget) => `${repositoryUrl(target)}/hooks`;
 
@@ -136,7 +118,7 @@ export async function registerHook(target: ProviderTarget, token: string, webhoo
   Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
   const existing = await findHook(target, token, webhookUrl, fetchFn);
   const body = target.provider === 'gitlab'
-    ? { url: webhookUrl, token: secret, push_events: true, merge_requests_events: true, deployment_events: true, enable_ssl_verification: webhookUrl.startsWith('https://') }
+    ? { url: webhookUrl, token: secret, push_events: true, merge_requests_events: true, deployment_events: false, enable_ssl_verification: webhookUrl.startsWith('https://') }
     : { ...(existing ? {} : { name: 'web' }), active: true, events: WEBHOOK_EVENTS.github,
       config: { url: webhookUrl, content_type: 'json', secret, insecure_ssl: '0' } };
   const url = existing ? `${hooksUrl(target)}/${encodeURIComponent(existing.id)}` : hooksUrl(target);

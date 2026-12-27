@@ -1,7 +1,6 @@
 import type { Express } from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { moduleRunning } from './modules';
-import { deployEventFromGitLab, forwardDeployEvent } from './releaseStatusPublisher';
 
 /**
  * GitLab push webhook: a verified push makes Developer Assistant fetch the branch head and index it, so API
@@ -77,16 +76,6 @@ export function registerGitLabWebhook(app: Express, deps: GitWebhookDependencies
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': deps.internalSecret },
         body: JSON.stringify({ repository: target.repository }), signal: AbortSignal.timeout(2000),
       }).catch(() => undefined);
-    }
-    if (req.header('x-gitlab-event') === 'Deployment Hook') {
-      // A successful deploy records the environment's release baseline (release-gate-automation spec clause 6).
-      const event = deployEventFromGitLab(payload);
-      if (!event || !await moduleRunning(app, 'release-gate')) return res.status(202).json({ accepted: true, ignored: true });
-      try {
-        const forwarded = await forwardDeployEvent(deps.apiUrl, deps.internalSecret, event);
-        return res.status(forwarded.status).json(forwarded.status === 202 ? { accepted: true, ...(forwarded.body as object) }
-          : { detail: 'The release baseline could not be recorded.' });
-      } catch { return res.status(503).json({ detail: 'The release baseline could not be recorded.' }); }
     }
     if (req.header('x-gitlab-event') === 'Merge Request Hook') {
       // A merge can lead to a next task (planning spec clauses 23 and 27). Only the repository and the number go on; the

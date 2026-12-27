@@ -12,11 +12,11 @@ tags:
 
 Normative for three parts that make DIA the independent check on tests that coding agents write. The **weakened-test check** compares the tests of two revisions and reports changes that make a failure go away: removed, skipped or focused tests, dropped or loosened assertions, rewritten expected values, new mocks of changed code, rewritten snapshots, coverage exclusions and lowered thresholds. The **cross-app checks** use DIA's view of both sides of an API: front-end test mocks are compared with the back end's contract and recordings, front-end agents get fixtures recorded from the real back end, and a rewritten back-end expectation is judged by what the front end does with it. The **test tools** let a coding agent ask what to test, see the findings, read the verdicts on its tests, get recorded fixtures and upload the reports of its run.
 
-It builds on the regression check (@.archcore/regression/regression-check.spec.md), the legacy test bootstrapper (@.archcore/test-bootstrapper/legacy-test-bootstrapper.spec.md), the release gate (@.archcore/release/release-readiness-gate.spec.md), and the contract attachments, conformance and impact reports (@.archcore/frontend-assist/contract-conformance-findings.spec.md, @.archcore/frontend-assist/contract-change-notifications.spec.md). Dependents: the Tests tab of Code Quality (@web/src/components/regression/TestsView.vue, a "Test changes" panel), the regression check view (one summary line that links to that tab), the release gate panel and CI step, DIA's chat agent, and external coding agents through the MCP adapter.
+It builds on the regression check (@.archcore/regression/regression-check.spec.md), the legacy test bootstrapper (@.archcore/test-bootstrapper/legacy-test-bootstrapper.spec.md), and the contract attachments, conformance and impact reports (@.archcore/frontend-assist/contract-conformance-findings.spec.md, @.archcore/frontend-assist/contract-change-notifications.spec.md). Dependents: the Tests tab of Code Quality (@web/src/components/regression/TestsView.vue, a "Test changes" panel), the regression check view (one summary line that links to that tab), agent change verification (@.archcore/regression/agent-change-verification.spec.md), DIA's chat agent, and external coding agents through the MCP adapter.
 
-Covered: the `test_assertions` capability for the `php`, `python` and `javascript` language plugins; API mocks in front-end tests; matching tests across revisions; the eleven signals; linking a consumer and a provider revision; recorded fixtures; cross-app targets and tests to run; the `test_changes` report section; the release gate check `tests`; per-mutant survivors from mutation reports; the five tools; the IDE routes and the MCP adapter.
+Covered: the `test_assertions` capability for the `php`, `python` and `javascript` language plugins; API mocks in front-end tests; matching tests across revisions; the eleven signals; linking a consumer and a provider revision; recorded fixtures; cross-app targets and tests to run; the `test_changes` report section; the check row `tests` and its findings; per-mutant survivors from mutation reports; the five tools; the IDE routes and the MCP adapter.
 
-Not covered: running tests or mutation tools (the developer or their agent does), telling an agent's commit from a person's, uncommitted work, suite-wide health (flaky, slow and never-failing tests), pull-request comments (they need a GitHub token scope the app does not hold), a release gate that spans several projects, comparing response values (only shapes are compared).
+Not covered: running tests or mutation tools (the developer or their agent does), telling an agent's commit from a person's, uncommitted work, suite-wide health (flaky, slow and never-failing tests), pull-request comments (they need a GitHub token scope the app does not hold), stopping a merge or recording that a person accepted a weakened test (@.archcore/release/release-gate-is-removed.adr.md), comparing response values (only shapes are compared).
 
 ## Surface
 
@@ -27,7 +27,7 @@ Not covered: running tests or mutation tools (the developer or their agent does)
 - Regression report section `test_changes`: `findings[]` (`signal`, `confidence`, `file`, `test_id`, `line`, `before`, `after`, `reaches[]`, `behavior_changed`, `other_side` with project, revision, operation, components and pages), `gaps[]`, `counts`.
 - A project link `consumes` (table `project_links` in @api/Python-Service/app/api_contracts/store.py; `GET|POST|DELETE /contracts/projects/{p}/links`), set by an operator of the consumer who can read the provider, pairs a consumer with a provider when no contract does; contract pairing wins over a link.
 - Contract change events gain `stale_mocks[]` per consumer (file, test, line, operation, the mismatched fields).
-- Release gate: check `tests` owning category `test_integrity` in @api/Python-Service/app/regression/findings.py.
+- Findings: check row `tests` owning category `test_integrity` in @api/Python-Service/app/regression/findings.py.
 - Mutation summaries gain `survivors[]` (`file`, `line`, `mutator`, `replacement` cut to 120 characters), at most 200, in @api/Python-Service/app/bootstrap/reports.py.
 - Python routes: `GET /projects/{p}/regression-checks/{c}/test-changes`; `GET /projects/{p}/test-targets?revision_id=&base_revision_id=`; `GET /projects/{p}/api-fixtures?revision_id=&operations=`; `POST /projects/{p}/test-tools/{tool}`, which resolves the commit and runs the chat's handler.
 - Tools in @api/Python-Service/app/agent_tools/testing.py: `test_targets`, `test_changes`, `test_verification`, `upload_test_report` (side effecting) in workflows `chat`, `code_refactor`; `api_fixtures` (read only) through the IDE route only, since only the web server can check read access to the back end it names.
@@ -58,13 +58,13 @@ Not covered: running tests or mutation tools (the developer or their agent does)
 15. WHEN an `expectation_changed` finding reaches a route with replay differences or a `suspected_regression` verdict, the checker MUST set `behavior_changed` and list that route.
 16. WHEN the checker reports a finding, it MUST include the file, test, line, and the assertion or marker before and after, each cut to 200 characters.
 
-### Release gate
+### Findings
 
-17. WHEN the gate reads a report with `test_changes`, the gate service MUST add one `test_integrity` finding per weakened-test finding.
-18. WHEN the finding's signal is `test_removed`, `test_skipped`, `test_focused`, `assertions_dropped`, `assertion_loosened`, `threshold_lowered`, or `mock_drift` with confidence `confirmed`, the gate service MUST give it effect `needs_acceptance`.
-19. WHEN the finding is `expectation_changed` with `behavior_changed` or confidence `confirmed`, the gate service MUST give it effect `needs_acceptance`; other `probable` signals and `coverage_excluded` MUST be `advisory`.
-20. WHEN the gate builds a `test_integrity` finding, the gate service MUST key its acceptance by signal, file and `test_id`.
-21. WHEN a request to accept a finding comes with an IDE, CI or agent token, the gate service MUST refuse it.
+17. WHEN findings are derived from a report with `test_changes`, the finding rules MUST add one `test_integrity` finding per weakened-test finding.
+18. WHEN the finding's signal is `test_removed`, `test_skipped`, `test_focused`, `assertions_dropped`, `assertion_loosened`, `threshold_lowered`, or `mock_drift` with confidence `confirmed`, the finding rules MUST give it effect `needs_acceptance`, and the Tests tab MUST list it under "Weakened tests".
+19. WHEN the finding is `expectation_changed` with `behavior_changed` or confidence `confirmed`, the finding rules MUST give it effect `needs_acceptance`; other `probable` signals and `coverage_excluded` MUST be `advisory`.
+20. WHEN a `test_integrity` finding is built, the finding rules MUST key its `acceptance_key` by signal, file and `test_id`, so an improvement plan follows it across checks.
+21. (Removed with the release gate: @.archcore/release/release-gate-is-removed.adr.md.)
 
 ### Tools
 
@@ -101,7 +101,7 @@ Not covered: running tests or mutation tools (the developer or their agent does)
 
 - The app MUST NOT build, start or execute project code, tests or mutation tools (@.archcore/regression/developer-runs-targets-app-only-sends-http.adr.md).
 - Findings come from structure only, never from a model (@.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-test-structure.adr.md).
-- Only a person accepts a finding (@.archcore/agent-test-checks/weakened-test-findings-need-a-person-in-the-release-gate.adr.md).
+- A weakened test is shown for a person to review. No tool accepts or dismisses one, and the app records no acceptance (@.archcore/release/release-gate-is-removed.adr.md).
 - External agents reach the tools through the MCP adapter over `/api/ide` (@.archcore/agent-test-checks/coding-agents-reach-dia-through-an-mcp-adapter-over-the-ide-api.adr.md).
 - Front-end mocks are checked against the provider's contract or recordings, and recorded fixtures replace invented mocks (@.archcore/agent-test-checks/front-end-mocks-are-checked-against-the-back-end-dia-indexes.adr.md).
 - Mock shapes hold field names and types, never values.
@@ -125,7 +125,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 
 - 1-4: test_test_assertions.py: python, javascript, php, gaps, moves
 - 5-16: test_testguard.py: one test per signal, with a base and candidate fixture per runner
-- 17-21: test_release_gate.py -k test_integrity; the web copy of clauses 18-19 (@web/src/components/regression/testChanges.ts): web/tests/testChanges.test.ts
+- 17-20: test_regression_findings.py -k test_integrity; the web copy of clauses 18-19 (@web/src/components/regression/testChanges.ts): web/tests/testChanges.test.ts
 - 22-26, 29, 31: test_agent_testing_tools.py
 - 27-28: web/tests/ideRoutes.test.ts (test tools)
 - 30, F5: ide/mcp/test/adapter.test.ts
@@ -143,3 +143,4 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
   - Live check: `python scripts/weakened_tests_live_check.py [--work DIR] [--php-image php:8.4-cli]` (@api/Python-Service/scripts/weakened_tests_live_check.py). Set the apps up on the host and run the check in the `python-api` container, since the PHP facts exporter cannot run on macOS (`RLIMIT_AS` in `preexec_fn`).
 - 2026-12-20: accepted at the branch review.
 - 2026-12-24: the user asked for the test panels outside the Regression check tab; they moved to a Tests tab. The comparison still runs inside the regression check, and findings are still accepted only in the release gate.
+- 2026-12-27: the release gate was removed, and with it accepting findings. Clauses 17-20 now describe the shared finding rules; clause 21 is gone.

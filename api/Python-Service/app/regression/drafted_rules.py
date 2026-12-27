@@ -15,7 +15,7 @@ The model proposes rules; Semgrep decides what they match:
 A rule matching more than ``MAX_MATCHES_PER_RULE`` new lines is discarded as too broad. Source goes
 to the model only when the project allows it
 (@.archcore/agent-tools/remote-model-source-access-requires-project-consent.adr.md). The result is
-stored in the report, so a repeat gate read reuses these drafts instead of asking the model again.
+stored in the report, so a repeat read reuses these drafts instead of asking the model again.
 """
 from __future__ import annotations
 

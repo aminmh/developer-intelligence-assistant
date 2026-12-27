@@ -33,8 +33,6 @@ import { registerGitLabWebhook, type GitTarget } from './src/server/gitWebhookRo
 import { registerFrontendRoutes } from './src/server/frontendRoutes';
 import { codeImpactBodyParser, registerCodeImpactRoutes } from './src/server/codeImpactRoutes';
 import { registerRegressionRoutes } from './src/server/regressionRoutes';
-import { registerReleaseGateRoutes } from './src/server/releaseGateRoutes';
-import { createReleaseStatusPublisher } from './src/server/releaseStatusPublisher';
 import { registerBugReporting } from './src/server/bugReportingRoutes';
 import { bodyParsers, refuseUnsafeStart } from './src/server/serverMode';
 import { createModules, moduleRunning, needs, registerModuleList } from './src/server/modules';
@@ -337,11 +335,7 @@ async function startServer() {
   // The desktop helper's upload authenticates with its grant, so it is registered before sessions.
   registerWorkingTreeUpload(app, workingTree);
   // IDE extensions authenticate with a personal IDE token, not a session, so they are registered before sessions too.
-  // The Git token reader exists once the Code Quality routes are registered; gate reads by branch use it
-  // (.archcore/release/release-gate-branch-input.spec.md clause 4).
-  const gitTokens: { read?: (projectId: string, credentialId: string) => Promise<string | null> } = {};
   const ide: IdeDependencies = {
-    gitToken: (projectId, credentialId) => (gitTokens.read ? gitTokens.read(projectId, credentialId) : Promise.resolve(null)),
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,
     webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
@@ -448,14 +442,6 @@ async function startServer() {
         return { status: 503, detail: 'The desktop OS credential helper is unavailable. Start or restart Developer Assistant and retry.' };
       }
     },
-  });
-  registerReleaseGateRoutes(app, {
-    apiUrl: PYTHON_API_URL,
-    internalSecret: INTERNAL_SECRET,
-    gitToken: (projectId, credentialId) => (gitTokens.read ? gitTokens.read(projectId, credentialId) : Promise.resolve(null)),
-    getUser: (res) => (res.locals as any).authUser,
-    canReadProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId))),
-    canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || ['operator', 'admin'].includes(authRoleFor(user, projectId) || ''))),
   });
   registerSchemaDraftRoutes(app, {
     apiUrl: PYTHON_API_URL,
@@ -792,16 +778,6 @@ async function startServer() {
     isGlobalAdmin: (user) => Boolean(user && authIsGlobalAdmin(user)),
   });
   gitSync.run = codeQuality.syncGitTarget;
-  gitTokens.read = (projectId, credentialId) => codeQuality.gitToken(projectId, credentialId).catch(() => null);
-  // Release gate outcomes become commit statuses, posted with the Git source token
-  // (.archcore/release/dia-posts-gate-statuses-with-the-git-source-token.adr.md); 0 disables it.
-  createReleaseStatusPublisher({
-    apiUrl: PYTHON_API_URL,
-    internalSecret: INTERNAL_SECRET,
-    webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
-    gitToken: (projectId, credentialId) => codeQuality.gitToken(projectId, credentialId).catch(() => null),
-    running: () => moduleRunning(app, 'release-gate'),
-  }).start(Number(process.env.RELEASE_STATUS_INTERVAL_MS ?? 60_000));
   // GitHub CI failures, stale pull requests and Dependabot alerts become check-in events
   // (.archcore/check-in-calendar/check-in-source-events.spec.md); 0 disables the 10-minute poll.
   createGitHubCheckinPoller({
