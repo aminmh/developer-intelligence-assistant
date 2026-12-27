@@ -1,6 +1,6 @@
 ---
 title: "The Release Gate Is Removed; the Regression Check and Verification Stay"
-status: draft
+status: accepted
 tags:
   - "api"
   - "code-quality"
