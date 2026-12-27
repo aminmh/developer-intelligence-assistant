@@ -31,6 +31,7 @@ import { registerContractRoutes } from './src/server/contractRoutes';
 import { registerIdeApi, registerIdeTokenRoutes, type IdeDependencies } from './src/server/ideRoutes';
 import { registerGitLabWebhook, type GitTarget } from './src/server/gitWebhookRoutes';
 import { registerFrontendRoutes } from './src/server/frontendRoutes';
+import { registerLinkedProjectRoutes } from './src/server/linkedProjectRoutes';
 import { codeImpactBodyParser, registerCodeImpactRoutes } from './src/server/codeImpactRoutes';
 import { registerRegressionRoutes } from './src/server/regressionRoutes';
 import { registerBugReporting } from './src/server/bugReportingRoutes';
@@ -754,6 +755,14 @@ async function startServer() {
     internalSecret: INTERNAL_SECRET,
     getUser: (res) => (res.locals as any).authUser,
     canAccessProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user as any) || authRoleFor(user as any, projectId))),
+  });
+  registerLinkedProjectRoutes(app, {
+    apiUrl: PYTHON_API_URL,
+    internalSecret: INTERNAL_SECRET,
+    getUser: (res) => (res.locals as any).authUser,
+    canAccessProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user as any) || authRoleFor(user as any, projectId))),
+    canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user as any) || ['operator', 'admin'].includes(authRoleFor(user as any, projectId) || ''))),
+    webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
   });
   registerContractRoutes(app, {
     apiUrl: PYTHON_API_URL,

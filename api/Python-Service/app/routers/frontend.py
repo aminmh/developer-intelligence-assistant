@@ -54,6 +54,104 @@ def read_request_handlers(
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.get("/projects/{project_id}/linked-projects", summary="The projects this one calls, and those that call it")
+def read_linked_projects(
+    project_id: str,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+) -> dict[str, Any]:
+    from api_contracts.store import default_store
+    from projects.frontend.linked import linked_projects
+
+    if not settings.internal_secret or x_internal_secret != settings.internal_secret:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        validate_project_id(project_id)
+        return {"project_id": project_id, "projects": linked_projects(project_id, default_store())}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/linked-projects/{provider_id}/matches", summary="How many requests of a front end a linked back end answers")
+def read_link_matches(
+    project_id: str,
+    provider_id: str,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+) -> dict[str, Any]:
+    from projects.frontend.linked import match_summary
+
+    if not settings.internal_secret or x_internal_secret != settings.internal_secret:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        validate_project_id(project_id)
+        validate_project_id(provider_id)
+        return match_summary(project_id, provider_id)
+    except UiMapUnavailable as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+def _stack_answer(project_id: str, *, detect: bool) -> dict[str, Any]:
+    from projects.frontend.linked_code import LinkedCode, LinkedCodeUnavailable
+    from projects.stack.evidence import folders_of, walk
+    from projects.stack.model import StackUnavailable
+    from projects.stack.readers import request_readers, route_readers
+    from projects.stack.service import saved_stack, stack_of
+
+    answer: dict[str, Any] = {"project_id": project_id, "readers": {"routes": list(route_readers()), "requests": list(request_readers())},
+                              "folders": []}
+    code = LinkedCode()
+    try:
+        source = code.source(project_id, code.revision(project_id))
+    except LinkedCodeUnavailable as exc:
+        return {**answer, "status": "unknown", "applications": [], "reason": str(exc)}
+    answer["folders"] = [folder for folder in sorted(folders_of(walk(source))) if folder.count("/") < 4][:500]
+    try:
+        found = stack_of(project_id, source) if detect else saved_stack(project_id, source)
+    except StackUnavailable as exc:
+        return {**answer, "status": "unknown", "applications": [], "reason": str(exc)}
+    return {**answer, **(found or {"status": "unknown", "applications": [], "reason": "The stack was not detected yet."})}
+
+
+@router.get("/projects/{project_id}/stack", summary="The applications in a repository and how DIA reads them")
+def read_stack(
+    project_id: str,
+    detect: bool = False,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+) -> dict[str, Any]:
+    """With ``detect``, a stack that is not stored yet is asked of the external model, when the project allows it."""
+    if not settings.internal_secret or x_internal_secret != settings.internal_secret:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        validate_project_id(project_id)
+        return _stack_answer(project_id, detect=detect)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.put("/projects/{project_id}/stack", summary="Correct the stack of a repository, or go back to the detected one")
+def choose_project_stack(
+    project_id: str,
+    body: dict[str, Any],
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+) -> dict[str, Any]:
+    from projects.frontend.linked_code import LinkedCode, LinkedCodeUnavailable
+    from projects.stack.service import choose_stack
+
+    if not settings.internal_secret or x_internal_secret != settings.internal_secret:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        validate_project_id(project_id)
+        code = LinkedCode()
+        user = body.get("user_id") if isinstance(body.get("user_id"), str) else None
+        choose_stack(project_id, code.source(project_id, code.revision(project_id)), body.get("applications"), user=user)
+        return _stack_answer(project_id, detect=False)
+    except LinkedCodeUnavailable as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/projects/{project_id}/api-handler", summary="The back-end code that answers one address")
 def read_api_handler(
     project_id: str,

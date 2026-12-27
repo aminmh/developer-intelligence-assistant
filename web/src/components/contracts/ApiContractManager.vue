@@ -10,6 +10,7 @@ import { makeRequest } from '../../ui/makeRequest';
 import { toastMessage } from '../../composables/useToasts';
 import ContractCheckPanel from './ContractCheckPanel.vue';
 import ContractCodePanel from './ContractCodePanel.vue';
+import LinkedProjects from './LinkedProjects.vue';
 import {
   MAX_CONTRACT_BYTES, changeSummary, kindLabel, sourceDetail, statusTone, versionLabel,
   type ContractAttachment, type ContractSource, type ContractVersion, type SourceKind, type SourceSummary,
@@ -50,6 +51,9 @@ const project = computed(() => props.projectId.trim());
 const base = computed(() => `/api/projects/${encodeURIComponent(project.value)}/contracts`);
 const attachChoices = computed(() => attachable.value.filter((source) =>
   !attachments.value.some((row) => row.source_id === source.source_id && row.role === attachRole.value)));
+
+// Attaching or detaching a contract can pair or part two projects, so the linked list reads again when this changes.
+const pairs = computed(() => attachments.value.map((row) => `${row.source_id}:${row.role}`).sort().join(' '));
 
 const request = async (target: string, init?: RequestInit) => {
   const response = await makeRequest(target, init);
@@ -197,6 +201,8 @@ const setMode = (row: ContractAttachment, value: string) => act(`mode:${row.atta
     <p v-if="!project" class="kb-rev-note" data-tone="warn"><CircleAlert aria-hidden="true" />Choose a project in the header to manage its API contracts.</p>
     <template v-else>
       <input ref="fileInput" type="file" accept=".json,.yaml,.yml,application/json,text/yaml" class="sr-only" tabindex="-1" aria-hidden="true" @change="onFileChosen" />
+
+      <LinkedProjects :project-id="project" :pairs="pairs" />
 
       <div class="kb-two">
         <div class="kb-panel">
