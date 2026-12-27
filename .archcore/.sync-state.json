@@ -1241,6 +1241,26 @@
       "source": "release/release-gate-is-removed.adr.md",
       "target": "release/release-gate-branch-input.scenario.md",
       "type": "supersedes"
+    },
+    {
+      "source": "linked-repositories/linked-repositories.spec.md",
+      "target": "linked-repositories/ai-decides-the-stack-parsers-read-it.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "linked-repositories/linked-repositories.spec.md",
+      "target": "linked-repositories/linked-projects-stay-separate.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "linked-repositories/linked-repositories.spec.md",
+      "target": "linked-repositories/impact-checks-the-live-and-the-newest-front-end.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "linked-repositories/linked-repositories.spec.md",
+      "target": "agent-tools/remote-model-source-access-requires-project-consent.adr.md",
+      "type": "depends_on"
     }
   ]
 }
