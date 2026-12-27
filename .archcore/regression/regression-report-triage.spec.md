@@ -31,7 +31,7 @@ Not covered: how evidence is computed (the parent spec), replay and test generat
 1. WHEN a check runs, the regression service MUST give each changed symbol the role of the longest matching `CODE_ROLES` pattern.
 2. IF no `CODE_ROLES` record matches a symbol's path, THEN the regression service MUST give it role `production`.
 3. WHEN a symbol's role is not `production`, the regression service MUST leave it out of verdict counts, `uncovered` and equivalence review.
-4. WHEN the release gate or the agent tool reads symbols, it MUST skip symbols whose role is not `production`.
+4. WHEN the shared finding rules or the agent tool read symbols, they MUST skip symbols whose role is not `production`.
 5. WHEN the equivalence reviewer spends its budget, it MUST review modified production symbols that routes depend on first.
 6. WHEN two modified production symbols tie on route reach, the equivalence reviewer MUST review the one with more impacted callers first.
 7. WHEN a client reads one check, the regression service MUST return `summary` and no section's row array.
@@ -47,7 +47,7 @@ Not covered: how evidence is computed (the parent spec), replay and test generat
 
 ## Constraints & Invariants
 
-- The stored `report_json` stays complete; summary and rows are views over it. Agent tool and release gate keep reading the store.
+- The stored `report_json` stays complete; summary and rows are views over it. The agent tool, agent verification and the improvement plan keep reading the store.
 - `uncovered` is not shown as its own list; it becomes the coverage filter "No test or runtime data" on Routes and Changed code, so no row appears twice.
 - Core modules never name a language or framework (@.archcore/regression/regression-evidence-comes-from-framework-capabilities.adr.md).
 - Decision record: @.archcore/regression/regression-verdicts-cover-production-code-only.adr.md.
@@ -63,7 +63,7 @@ Not covered: how evidence is computed (the parent spec), replay and test generat
 Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/<file> -k <name>`):
 
 - 1–3, F1: test_regression_check.py::test_code_roles_classify_and_exclude
-- 4: test_release_gate.py::test_gate_skips_non_production_symbols, test_navigation_tools.py::test_regression_check_skips_non_production
+- 4: test_regression_findings.py::test_findings_skip_non_production_symbols, test_navigation_tools.py::test_regression_check_skips_non_production
 - 5–6: test_regression_equivalence.py::test_review_order_prefers_route_reach
 - 7–11, F3: test_regression_check.py::test_summary_attention_and_review_counts
 - 12, F2: test_regression_check.py::test_rows_paged_and_filtered

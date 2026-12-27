@@ -1236,6 +1236,11 @@
       "source": "release/release-gate-is-removed.adr.md",
       "target": "agent-test-checks/weakened-test-findings-need-a-person-in-the-release-gate.adr.md",
       "type": "supersedes"
+    },
+    {
+      "source": "release/release-gate-is-removed.adr.md",
+      "target": "release/release-gate-branch-input.scenario.md",
+      "type": "supersedes"
     }
   ]
 }

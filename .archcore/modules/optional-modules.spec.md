@@ -82,7 +82,7 @@ Installer question (fresh interactive installs):
 15. WHEN the installer enables a module, it MUST run that module's setup and verification probes, and only those of enabled modules.
 16. WHEN a module is turned off, the install MUST keep the module's data; WHEN it is turned on again, the module MUST read that data.
 17. (Removed with the release gate: @.archcore/release/release-gate-is-removed.adr.md.)
-18. WHEN a user without the operator role views a gate, the web app MUST NOT offer accepting findings or recording baselines.
+18. (Removed with the release gate: @.archcore/release/release-gate-is-removed.adr.md.)
 19. WHEN the import check runs, it MUST fail for:
     - an import from the core into a module;
     - an import from one module into another that the manifest declares neither as `requires` nor, by exact file, as `uses`;
@@ -137,7 +137,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 4–5, 32, F7: `npx tsx --test tests/modules.test.ts` in @web/ ("disabled module answers module_disabled for browser and IDE")
 - 28: test_modules_registry.py
 - 6, 13, F4: test_modules_registry.py::test_status_reasons_and_degraded
-- 7–9, 17–18, 29–31, F5, F7: `npx tsx --test tests/modulesNav.test.ts` in @web/
+- 7–9, 29–31, F5, F7: `npx tsx --test tests/modulesNav.test.ts` in @web/
 - 11–15: `python3 -m unittest scripts/installer/tests/test_modules_plan.py`
 - 19: test_module_boundaries.py::test_imports_follow_requires_and_uses, test_core_imports_no_module, test_uses_names_each_link_once_and_inside_a_function; test_modules_registry.py::test_uses_names_files_of_other_optional_modules
 - 27: test_modules_registry.py::test_uses_of_a_disabled_module_is_reported_off

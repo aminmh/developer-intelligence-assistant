@@ -1,6 +1,6 @@
 ---
 title: "Weakened-Test Findings Go to the Release Gate and Only a Person Accepts Them"
-status: accepted
+status: rejected
 tags:
   - "release"
   - "agent-tools"

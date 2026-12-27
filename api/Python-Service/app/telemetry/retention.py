@@ -10,8 +10,8 @@ removed by retention when it is:
 - one with a running deployment;
 - pinned by a project administrator (the ``pinned`` list);
 - a Git source's last synced revision;
-- one a feature asked to keep through ``keep_revisions``: it has an assessment report, is held for a project
-  handoff, or is a recorded release baseline. So N is a floor, not an exact count.
+- one a feature asked to keep through ``keep_revisions``: it has an assessment report or is held for a project
+  handoff. So N is a floor, not an exact count.
 
 Ready revisions are chosen by the rules above. A failed or cancelled revision is removed once a
 newer revision is ready (unless it is pinned, kept for a feature or deployed), so a push whose

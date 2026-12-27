@@ -10,7 +10,7 @@ tags:
 
 Normative for three reads coding agents get through the IDE API and the MCP server: a project's quality reports, a ranked list of existing code for a feature description, and component impact answered from the code graph, into which the UI map is written. Dependents: coding agents over @ide/mcp/dia_mcp.py, the IDE routes in @web/src/server/ideRoutes.ts, and change impact in @api/Python-Service/app/api_contracts/service.py.
 
-Not covered: starting assessments or regression checks, accepting gate findings, and semantic (embedding) search; the ranking reads names, paths and summaries only.
+Not covered: starting assessments or regression checks, accepting or dismissing findings, and semantic (embedding) search; the ranking reads names, paths and summaries only.
 
 ## Surface
 
@@ -38,7 +38,7 @@ Not covered: starting assessments or regression checks, accepting gate findings,
 
 ## Constraints & Invariants
 
-- The MCP server MUST NOT offer a tool that starts an assessment or accepts a gate finding.
+- The MCP server MUST NOT offer a tool that starts an assessment, or accepts or dismisses a finding.
 - The MCP server MUST start a check only through `validate_changes`. Rationale: the user allowed a personal IDE token to start this one kind of check (@.archcore/regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md).
 - Graph writes MUST replace the revision's previous UI nodes, so a rebuilt map leaves no stale edges.
 - A ranked match MUST name the words it matched, so an agent can judge the match.
