@@ -1111,7 +1111,7 @@ TOOLS: list[dict[str, Any]] = [
      }}},
     {"name": "get_impact",
      "description": ("Before changing code, ask what depends on the symbols or files you plan to touch: impacted "
-                     "symbols, routes and the tests that reach them. Pass the returned prediction_id in the intent "
+                     "symbols, routes and the tests that reach them, and the linked front ends that call those routes. Pass the returned prediction_id in the intent "
                      "of validate_changes, so DIA lists predicted dependents you did not check."),
      "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
          "project": PROJECT,
@@ -1220,6 +1220,28 @@ def _handoff_tool(name: str, args: dict[str, Any], client: Client, project: str)
     return None
 
 
+def _front_end_callers(client: Any, base_path: str, routes: list[dict[str, Any]]) -> dict[str, Any]:
+    """The linked front ends that call the impacted routes; {} when none is linked. It never fails the impact itself."""
+    asked = [{"method": route.get("method") or "ANY", "path": route["path"]} for route in routes[:MAX_LISTED * 2] if route.get("path")]
+    if not asked:
+        return {}
+    try:
+        found = client.request("POST", f"{base_path}/route-callers", {"routes": asked}, timeout=100)
+    except (ToolError, OSError) as exc:
+        return {"front_end_callers": {"could_not_check": str(exc)}}
+    if not found.get("front_ends") and not found.get("hidden"):
+        return {}
+    called = [{"route": row["route"], "callers": [{key: caller.get(key) for key in (
+        "project_id", "request", "when", "gone_in_newest", "possible", "found_by", "screens", "components", "files")} for caller in row["callers"][:MAX_LISTED]],
+        "callers_total": len(row["callers"])} for row in found.get("routes") or [] if row["status"] == "called"]
+    return {"front_end_callers": {
+        "called": called, "no_caller_found": [row["route"] for row in found["routes"] if row["status"] == "none"],
+        "could_not_check": [row["route"] for row in found["routes"] if row["status"] == "unchecked"], "notes": found.get("notes") or [],
+        "meaning": ("when=now: the live front end calls it, so changing it breaks users now. when=next_release: only the newest front end calls it. "
+                    "when=live_unknown: the live version is not known. gone_in_newest: release the front end first. "
+                    "could_not_check is not the same as unused.")}}
+
+
 def _segment(value: str) -> str:
     """One URL path segment: a project or verification id can never add or climb path levels."""
     return urllib.parse.quote(str(value), safe="")
@@ -1259,7 +1281,7 @@ def call_tool(name: str, args: dict[str, Any], client: Client, *, remote: Callab
             raise ToolError("Name the symbols or paths you plan to change.")
         prediction = client.request("POST", f"{base_path}/impact-predictions", body)
         return {key: prediction.get(key) for key in ("prediction_id", "revision_id", "seeds", "seeds_truncated",
-                                                     "coverage", "truncated")} | {
+                                                     "coverage", "truncated")} | _front_end_callers(client, base_path, prediction.get("routes") or []) | {
             "impacted": (prediction.get("impacted") or [])[:MAX_LISTED * 2],
             "impacted_total": len(prediction.get("impacted") or []),
             "routes": (prediction.get("routes") or [])[:MAX_LISTED * 2], "tests": prediction.get("tests") or []}

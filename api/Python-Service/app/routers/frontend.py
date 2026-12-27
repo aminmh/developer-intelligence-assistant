@@ -186,6 +186,24 @@ def choose_live_version(
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.post("/projects/{project_id}/route-callers", summary="The linked front ends that call these routes")
+def read_route_callers(
+    project_id: str,
+    body: dict[str, Any],
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+) -> dict[str, Any]:
+    """``{"routes": [{"method", "path"}]}``. The web server drops the front ends its user cannot read."""
+    from projects.frontend.callers import callers_of_routes
+
+    if not settings.internal_secret or x_internal_secret != settings.internal_secret:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        validate_project_id(project_id)
+        return callers_of_routes(project_id, body.get("routes"))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/projects/{project_id}/api-handler", summary="The back-end code that answers one address")
 def read_api_handler(
     project_id: str,

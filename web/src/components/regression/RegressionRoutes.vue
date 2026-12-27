@@ -1,15 +1,39 @@
 <script setup lang="ts">
 /** Routes tab: impacted routes, worst verdict first, paged and filtered on the server (triage clause 14). */
-import { toRef, watch } from 'vue';
+import { computed, ref, toRef, watch } from 'vue';
+import { makeRequest } from '../../ui/makeRequest';
+import { useModules } from '../../composables/useModules';
+import { CALLER_LABEL, callersOf, type RouteCallers } from '../../utils/routeCallers';
 import RowsPager from './RowsPager.vue';
 import VerdictFilter from './VerdictFilter.vue';
 import { VERDICT_CLASS, VERDICT_LABEL, at, show, verdictOf, type RouteRow } from './regressionView';
 import { useRegressionRows } from './useRegressionRows';
 
-const props = defineProps<{ checkUrl: string; focus: { query: string; nonce: number } | null }>();
+const props = defineProps<{ projectId: string; checkUrl: string; focus: { query: string; nonce: number } | null }>();
 const { filters, rows, total, counts, page, pages, pageSize, loading, error, go } =
   useRegressionRows<RouteRow>(toRef(props, 'checkUrl'), 'routes');
 watch(() => props.focus, (focus) => { if (focus) { filters.verdict = ''; filters.coverage = ''; filters.q = focus.query; } }, { immediate: true });
+
+// Asked for the rows on screen and never stored with the report: its readers may not open the front end.
+const modules = useModules();
+const callers = ref<RouteCallers | null>(null);
+const callersFailed = ref('');
+let asked = 0;
+watch(rows, async (shown) => {
+  const current = ++asked;
+  callers.value = null; callersFailed.value = '';
+  if (!shown.length || !modules.on('frontend')) return;
+  try {
+    const response = await makeRequest(`/api/projects/${encodeURIComponent(props.projectId)}/route-callers`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ routes: shown.slice(0, 50).map(({ method, path }) => ({ method, path })) }) });
+    const data = await response.json().catch(() => ({}));
+    if (current !== asked) return;
+    if (response.ok) callers.value = data; else callersFailed.value = typeof data.detail === 'string' ? data.detail : 'The front-end callers could not be checked.';
+  } catch {
+    if (current === asked) callersFailed.value = 'The front-end callers could not be checked.';
+  }
+}, { immediate: true });
+const linked = computed(() => Boolean(callers.value && (callers.value.front_ends.length || callers.value.hidden)));
 </script>
 
 <template>
@@ -29,7 +53,7 @@ watch(() => props.focus, (focus) => { if (focus) { filters.verdict = ''; filters
     <p v-if="error" class="mt-2 text-xs text-rose-300" role="alert">{{ error }}</p>
     <div v-if="rows.length" class="mt-2 overflow-x-auto rounded-lg border border-slate-800">
       <table class="w-full min-w-[36rem] text-left text-xs">
-        <thead class="bg-slate-950/60 text-slate-400"><tr><th class="px-3 py-2">Route</th><th class="px-3 py-2">Verdict</th><th class="px-3 py-2">Covered by</th><th class="px-3 py-2">Replay</th></tr></thead>
+        <thead class="bg-slate-950/60 text-slate-400"><tr><th class="px-3 py-2">Route</th><th class="px-3 py-2">Verdict</th><th class="px-3 py-2">Covered by</th><th class="px-3 py-2">Replay</th><th v-if="linked" class="px-3 py-2">Front-end callers</th></tr></thead>
         <tbody class="divide-y divide-slate-800">
           <tr v-for="route in rows" :key="route.method + route.path" class="align-top">
             <td class="px-3 py-2">
@@ -56,10 +80,28 @@ watch(() => props.focus, (focus) => { if (focus) { filters.verdict = ''; filters
                 </div>
               </details>
             </td>
+            <td v-if="linked" class="px-3 py-2">
+              <template v-for="found in [callersOf(callers!, route)]" :key="found.status">
+                <div :class="found.tone === 'bad' ? 'text-rose-200' : found.tone === 'warn' ? 'text-amber-200' : 'text-slate-400'">{{ found.text }}</div>
+                <details v-if="found.callers.length" class="mt-0.5 text-slate-500">
+                  <summary class="cursor-pointer">Show callers</summary>
+                  <div v-for="caller in found.callers" :key="caller.project_id + caller.request" class="mt-1">
+                    <div class="text-slate-300">{{ caller.project_id }} · {{ CALLER_LABEL[caller.when] }}{{ caller.possible ? ' · possible match' : '' }}{{ caller.found_by === 'ai' ? ' · found by AI' : '' }}</div>
+                    <div v-for="screen in caller.screens" :key="`${screen.app}${screen.path}`">Screen {{ screen.path }}<template v-if="screen.app"> ({{ screen.app }})</template></div>
+                    <div v-for="component in caller.components" :key="component.file + component.name">{{ component.name }}</div>
+                    <div v-for="file in caller.files" :key="`${file.file}:${file.line}`" class="break-all font-mono">{{ at(file.file, file.line) }}</div>
+                  </div>
+                </details>
+              </template>
+            </td>
           </tr>
         </tbody>
       </table>
     </div>
+    <p v-if="callersFailed" class="mt-2 text-xs text-amber-200">{{ callersFailed }}</p>
+    <ul v-else-if="linked" class="mt-2 space-y-1 text-xs text-slate-400" aria-label="How front-end callers were checked">
+      <li v-for="note in callers!.notes" :key="note">{{ note }}</li>
+    </ul>
     <RowsPager :page="page" :pages="pages" :total="total" :page-size="pageSize" :loading="loading" @go="go" />
   </div>
 </template>

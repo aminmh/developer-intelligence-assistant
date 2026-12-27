@@ -5,6 +5,7 @@
  * A project the user cannot open is only counted. Changing how a repository is read needs operator access to it.
  */
 import type { Express, Response } from 'express';
+import { readableCallers } from '../utils/routeCallers';
 import { needs } from './modules';
 
 type User = { sub: string } | null | undefined;
@@ -128,6 +129,24 @@ export function registerLinkedProjectRoutes(app: Express, deps: LinkedProjectDep
       return res.status(upstream.status).json(upstream.ok ? { ...body, can_change: true } : body);
     } catch {
       return res.status(502).json({ detail: 'The live version could not be saved. Retry the request.' });
+    }
+  });
+
+  // The linked front ends that call these routes. It reads code and changes nothing, so any reader of the project may ask.
+  app.post('/api/projects/:projectId/route-callers', needs('frontend'), async (req, res) => {
+    const user = deps.getUser(res);
+    if (!user?.sub) return res.status(401).json({ detail: 'Sign in to view the callers of a route.' });
+    const projectId = req.params.projectId;
+    if (!PROJECT_ID.test(projectId)) return res.status(400).json({ detail: 'Invalid project identity.' });
+    if (!deps.canAccessProject(user, projectId)) return res.status(403).json({ detail: 'Project access denied.' });
+    try {
+      const upstream = await fetch(`${deps.apiUrl}/frontend/projects/${encodeURIComponent(projectId)}/route-callers`, {
+        method: 'POST', headers: { 'X-Internal-Secret': deps.internalSecret, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ routes: req.body?.routes }), signal: AbortSignal.timeout(240_000) });
+      const body: any = await upstream.json().catch(() => ({ detail: 'The project service returned an invalid response.' }));
+      return res.status(upstream.status).json(upstream.ok ? readableCallers(body, (id) => deps.canAccessProject(user, id)) : body);
+    } catch {
+      return res.status(502).json({ detail: 'The front-end callers could not be checked. Retry the request.' });
     }
   });
 }

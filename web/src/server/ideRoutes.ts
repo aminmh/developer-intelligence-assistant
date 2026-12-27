@@ -27,6 +27,7 @@
 import type { Express, NextFunction, Request, Response } from 'express';
 import { visibleCandidates, visibleChanges, visibleStatus } from './liveSetupAccess';
 import { needs } from './modules';
+import { readableCallers } from '../utils/routeCallers';
 
 type User = { sub: string; email?: string; name?: string; projects?: string[]; issued_by?: User; ci?: boolean };
 type TokenRow = { token_id: string; name: string; created_at: string; expires_at: string; last_used_at: string | null;
@@ -759,6 +760,16 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
       body: JSON.stringify({ revision, symbols, paths }),
     }, 90_000);
     return res.status(response.status).json(data);
+  }));
+
+  // The linked front ends that call these routes, in the live and in the newest code (spec linked-repositories).
+  app.post('/api/ide/projects/:projectId/route-callers', needs('frontend'), guard('The front-end callers could not be checked.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const { response, data } = await python(`/frontend/projects/${encodeURIComponent(projectId)}/route-callers`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ routes: req.body?.routes }),
+    }, 90_000);
+    return res.status(response.status).json(response.ok ? readableCallers(data, (id) => deps.canAccessProject(userOf(res), id)) : data);
   }));
 
   // Live events for up to MAX_STREAM_PROJECTS projects, as server-sent events.

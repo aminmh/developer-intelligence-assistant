@@ -58,6 +58,8 @@ class Stub:
 
     def __init__(self):
         self.requests: list[dict] = []
+        self.impacted_routes: list[dict] = []
+        self.route_callers: tuple[dict, int] = ({"front_ends": []}, 200)
         self.reply: dict | None = None      # a test tool's answer, when a test sets one
         self.handoff: tuple | None = None   # (body, status) for handoff and work-log routes
         self.states = ["pending", "running", "done"]
@@ -94,8 +96,10 @@ class Stub:
                     body, status = stub.reply or {"state": "done", "tool": url.path.rsplit("/", 1)[1], "project_id": "shop"}, 200
                 elif url.path.endswith("/impact-predictions"):
                     body, status = {"prediction_id": "prd_1", "revision_id": "rev_wt", "seeds": ["A::b"],
-                                    "impacted": [{"fqn": f"C{i}::d"} for i in range(60)], "routes": [],
+                                    "impacted": [{"fqn": f"C{i}::d"} for i in range(60)], "routes": stub.impacted_routes,
                                     "tests": [{"fqn": "T::t"}], "coverage": "complete"}, 201
+                elif url.path.endswith("/route-callers"):
+                    body, status = stub.route_callers
                 elif url.path.endswith("/test-results"):
                     body, status = {**stub.verification("done"), "tests": {"state": "failed"}}, 200
                 elif url.path.endswith("/verifications") and self.command == "POST":
@@ -526,6 +530,21 @@ class RouteRequestsTest(unittest.TestCase):
 
 class ComponentImpactTest(unittest.TestCase):
     setUp, call, data = McpServerTest.setUp, McpServerTest.call, McpServerTest.data
+
+    def test_get_impact_names_the_front_ends_that_call_the_routes(self):
+        caller = {"project_id": "shop-web", "route": "GET /cart/total", "request": "GET /api/cart/total", "when": "now", "gone_in_newest": True,
+                  "possible": False, "found_by": "parser", "files": [], "components": [], "screens": [{"path": "/cart", "app": None}]}
+        self.stub.impacted_routes = [{"method": "GET", "path": "/cart/total"}, {"method": "GET", "path": "/old"}, {"method": "GET", "path": "/x"}]
+        self.stub.route_callers = ({"front_ends": [{"project_id": "shop-web"}], "hidden": 0, "notes": ["n"], "routes": [
+            {"route": "GET /cart/total", "status": "called", "callers": [caller]}, {"route": "GET /old", "status": "none", "callers": []},
+            {"route": "GET /x", "status": "unchecked", "callers": []}]}, 200)
+        found = self.data("get_impact", {"paths": ["src/Cart.php"]})["front_end_callers"]
+        self.assertEqual((found["called"][0]["callers"][0]["when"], found["no_caller_found"], found["could_not_check"]), ("now", ["GET /old"], ["GET /x"]))
+        self.stub.route_callers = ({"detail": "Module off."}, 404)
+        impact = self.data("get_impact", {"paths": ["src/Cart.php"]})                      # an older server still gives the impact
+        self.assertEqual((impact["prediction_id"], "Module off." in impact["front_end_callers"]["could_not_check"]), ("prd_1", True))
+        self.stub.route_callers = ({"front_ends": [], "hidden": 0, "routes": []}, 200)
+        self.assertNotIn("front_end_callers", self.data("get_impact", {"paths": ["src/Cart.php"]}))
 
     def test_component_impact_names_its_source(self):
         impact = self.data("get_component_impact", {"component": "OrderRow"})
