@@ -11,7 +11,7 @@ route analysis does not see them. So it catches a removed or re-pathed endpoint,
 Path parameter names are normalized (``/users/{id}`` and ``/users/{user}`` are the same operation):
 a client builds the URL by position, so renaming a placeholder changes nothing for it.
 
-The gate treats every item from this diff as inferred evidence: it needs a person's acceptance and
+Every item from this diff is inferred evidence: it needs a person's review and
 never blocks, because the contract was derived from code rather than saved by a person.
 """
 from __future__ import annotations

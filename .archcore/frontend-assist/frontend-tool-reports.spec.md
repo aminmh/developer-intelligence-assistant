@@ -8,7 +8,7 @@ tags:
 
 ## Purpose & Scope
 
-Normative for the reports a project's CI uploads per commit (ESLint, `tsc`, axe, `npm audit`, `npm outdated`, bundle stats), how they join the front-end checks of the revision built from that commit, how bundle size grows between two commits, and the module coupling the UI map measures. Dependents: the front-end checks view and API, the release gate (Phase 5), coding agents, and the release-gate CI step (@ide/ci/release-gate/).
+Normative for the reports a project's CI uploads per commit (ESLint, `tsc`, axe, `npm audit`, `npm outdated`, bundle stats), how they join the front-end checks of the revision built from that commit, how bundle size grows between two commits, and the module coupling the UI map measures. Dependents: the front-end checks view and API, coding agents, and the tool reports CI step (@ide/ci/tool-reports/upload-reports.sh).
 
 Not covered: running any tool inside Developer Assistant, and source maps or per-module bundle attribution.
 
@@ -32,7 +32,7 @@ Not covered: running any tool inside Developer Assistant, and source maps or per
 8. WHEN a bundle report arrives, the service MUST record each asset's bytes from webpack `stats.json` or `{assets: [{name, size}]}`.
 9. WHEN bundle growth is asked for two commits, the service MUST return both totals, the change, and added, removed and changed assets.
 10. WHEN the service compares bundle assets, it MUST match their names with content hashes removed.
-11. WHEN the release-gate CI step is given report paths, it MUST upload each existing file with the commit, skipping missing files.
+11. WHEN the tool reports CI step is given report paths, it MUST upload each existing file with the commit, skipping missing files.
 
 ## Constraints & Invariants
 
@@ -61,4 +61,4 @@ Check map (web: `npx tsx --test`; pytest in the `python_api` container; CI step 
 - 4-6: `tests/test_frontend_reports.py` `checks_include_uploads`
 - 7: `tests/test_frontend_ui_map.py` `module_coupling`
 - 9-10, F3: `tests/test_frontend_reports.py` `bundle_growth`
-- 11: `ide/ci/release-gate/test_release_gate_step.py` `ToolReportUploadTest`
+- 11: `ide/ci/tool-reports/test_upload_reports.py` `ToolReportUploadTest`

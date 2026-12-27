@@ -70,7 +70,6 @@ Every tool takes an optional `project`; without it, the project is matched from 
 | `get_api_handler` | The back-end code that answers an endpoint (`method`, `path`), also one the front end does not call yet: handler, file, line, commit and where the route is declared, per back end you can read. `path` may be the template or an address, with or without the contract's base path. Up to three handlers are marked `possible` when it is not certain which one answers. `source: true` adds the handler's own lines, at most 200, with detected secrets removed; it needs a personal IDE token. Back ends you cannot read are counted, not named. Only Laravel and Symfony routes can be read; for others the answer says so. |
 | `generate_api_client` | Typed code from the contract: `models`, `angular`, `react`, `vue` or `mocks`. Pass `search` for part of a large contract, and `contract` when the project has several. |
 | `get_quality_report` | The newest code quality assessment (or one by `report` id): each category's score and reason, and the 20 most severe findings with file and line. Read-only; running an assessment is the user's action. |
-| `get_release_gate` | Whether a commit (`candidate`) or `branch` may replace what runs in an `environment`: the outcome, its reason, the `blocking` findings and those that `needs_acceptance`. An agent cannot accept findings. |
 | `find_existing_implementation` | Before building a feature: the routes, components, stores, requests and API operations matching its `description`, ranked, each with the words it `matched`. |
 | `setup_live_screens` | The changes that set up Live screen views for a front end and the back end that relays them, built from their indexed code: per repository a diff to apply with `git apply --3way`, the commands to run after, and the local `.env` lines. Pass `backend` when no API contract names it. The back end's part appears only when your account can open that project. |
 | `get_live_screens_status` | Whether screen views arrive, and which setup step is missing if not: nothing arriving, a back end sending views without naming this front end, unnamed screens, or no FCP and TTFB. `ready` turns true once views arrive. |
@@ -97,13 +96,13 @@ They take the same arguments as the tools in Developer Assistant's chat, plus `p
 | `upload_test_report` | Uploads a report from your run (`report_path`, or `content`): JUnit XML, Cobertura, Clover or lcov, or a Stryker, Infection or mutmut JSON, with `role` `base` or `candidate`. Needs a personal IDE token of a project operator. Developer Assistant never runs tests itself. |
 | `api_fixtures` | For a front end: an MSW handler file (`mocks/handlers.ts`) and JSON fixtures built from the linked back end's newest recorded baseline, for the requests this commit makes. Only `Content-Type` is kept from recorded headers; requests with no recording are listed in `missing`. Pass `write_to` (for example `src`) to have the files written there. Needs read access to both projects; give `provider_project_id` when more than one back end is linked. |
 
-Weakened tests go to the release gate. A person accepts each confirmed one there, in the browser; an agent's token cannot.
+Weakened tests show on **Code Quality → Tests**. A person should look at each confirmed one before the change is merged.
 
 ### Project handoff and work log
 
 | Tool | What it does |
 |---|---|
-| `get_project_context` | What a newcomer needs: the stack, the busiest routes of the last 14 days, business rules, API contracts, open P0/P1 tasks, the release gate and owners per area, each with its source. A section that cannot be read says why. |
+| `get_project_context` | What a newcomer needs: the stack, the busiest routes of the last 14 days, business rules, API contracts, open P0/P1 tasks and owners per area, each with its source. A section that cannot be read says why. |
 | `get_reentry_brief` | Catch up: what changed since you last looked (commits with agent attribution, changed code, contracts, rules, check-ins, roadmap, agent activity), handoff notes addressed to you first, and the open items waiting for you. Always the token owner's own brief. `coverage` names what could not be seen. `prose: true` adds a short summary from DIA's model. |
 | `get_handoff_notes` | Published handoff notes, newest first, and your own drafts. |
 | `save_handoff_draft` | Saves `sections` (`in_progress`, `decisions`, `dead_ends`, `next_steps`, `open_questions`, `other`) as your draft. Needs a personal IDE token. You review and publish it in the app; agents cannot publish, withdraw or transfer work. |

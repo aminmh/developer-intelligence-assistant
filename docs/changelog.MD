@@ -18,6 +18,13 @@
 - A project admin can switch on reasons written by the external model. This is off by default and never changes the order.
 - Planning appears after the upgrade in installs that don't set `DIA_MODULES`, and in the `developer` and `team` bundles. Developer measures appears the same way, but isn't part of these bundles.
 
+**Release gate removed**
+
+- The Release gate tab, its API, its commit statuses, the coding-agent tool `get_release_gate` and the CI step `ide/ci/release-gate` are gone. The Regression check and Tests tabs stay and show the same changes; you start a check there yourself.
+- **Before you upgrade:** delete the release gate job from your pipelines and its `release-gate/<environment>` status from branch protection, or merges will wait for it.
+- If that job uploaded tool reports (ESLint, coverage, npm audit and others), use the new step `ide/ci/tool-reports`. The report inputs have the same names, and existing CI tokens keep working.
+- An install whose `DIA_MODULES` still names `release-gate` starts normally and runs `regression` in its place.
+
 **Changes to existing tabs:**
 
 - **Extracted Definitions** gets the biggest upgrade. Next to each class and method you'll see how often it runs, when it last ran, how fast it is, and how often it fails. New filters let you find code that never runs (possibly dead) or runs a lot (hot). Opening a method shows who actually calls it, which pages or routes lead to it, and which database tables it uses.

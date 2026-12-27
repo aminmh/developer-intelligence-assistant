@@ -13,7 +13,6 @@ logger = logging.getLogger(__name__)
 
 _stored: dict[str, Callable[[str, str], Any]] = {}
 _ready: dict[str, Callable[[str, str], Any]] = {}
-_deployed: dict[str, Callable[[str], Any]] = {}
 _deployments_changed: dict[str, Callable[[], Any]] = {}
 
 
@@ -31,11 +30,6 @@ def on_ready(module: str, hook: Callable[[str, str], Any]) -> None:
     _ready[module] = hook
 
 
-def on_deployed(module: str, hook: Callable[[str], Any]) -> None:
-    """Call ``hook(project_id)`` when the commits a project runs have changed."""
-    _deployed[module] = hook
-
-
 def on_deployments_changed(module: str, hook: Callable[[], Any]) -> None:
     """Call ``hook()`` once for a report that changed anything, also when it lists no container any more."""
     _deployments_changed[module] = hook
@@ -47,10 +41,6 @@ def announce_stored(project_id: str, source_ref: str) -> None:
 
 def announce_ready(project_id: str, source_ref: str) -> None:
     _run("ready", _ready, project_id, source_ref)
-
-
-def announce_deployed(project_id: str) -> None:
-    _run("deployed", _deployed, project_id)
 
 
 def announce_deployments_changed() -> None:

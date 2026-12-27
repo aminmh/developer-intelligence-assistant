@@ -2,7 +2,6 @@ import type { Express, Response } from 'express';
 import { syncFields, type SignInToken } from './gitLoginRoutes';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { RAGService } from './rag';
-import { deployEventFromGitHub, forwardDeployEvent } from './releaseStatusPublisher';
 import { CHECKIN_WEBHOOK_EVENTS, mapWebhookEvent } from './githubCheckins';
 import { checkAccess, findHook, providerTarget, registerHook, registryNow, requestTestDelivery, step, waitForDelivery, WEBHOOK_EVENTS,
   type Step } from './gitHandshake';
@@ -64,7 +63,7 @@ export function createCredentialHelper(dependencies: { helperUrl: string; webOri
 
 export function registerCodeQualityRoutes(app: Express, dependencies: RouteDependencies): {
   syncGitTarget: (target: { project_id: string; user_id: string; credential_id: string; branch?: string }, pushedBy?: string) => Promise<boolean>;
-  /** The saved Git source token, for posting release gate statuses; null when none is saved or the helper is down. */
+  /** The saved Git source token, for reading GitHub check-in events; null when none is saved or the helper is down. */
   gitToken: (projectId: string, credentialId: string) => Promise<string | null>;
 } {
   const userFor = (res: Response) => dependencies.getUser(res);
@@ -256,11 +255,11 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     if (!token) {
       return { ...base, steps: [step('repository', 'failed', 'No token is saved for this source, or the desktop helper is not running.',
         'Start the desktop helper and save a token in the Access token field.'),
-      step('status_scope', 'skipped'), step('webhook', 'skipped'), step('delivery', 'skipped')] };
+      step('webhook', 'skipped'), step('delivery', 'skipped')] };
     }
     const access = await checkAccess(target, token, fetch);
-    if (access.steps[0].state !== 'passed') {
-      return { ...base, steps: [...access.steps, step('webhook', 'skipped'), step('delivery', 'skipped')] };
+    if (access.step.state !== 'passed') {
+      return { ...base, steps: [access.step, step('webhook', 'skipped'), step('delivery', 'skipped')] };
     }
     const manual = { webhook_url: webhookUrl, events: WEBHOOK_EVENTS[target.provider] };
     let webhook: Step;
@@ -277,7 +276,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
         'Add the webhook by hand with the address and events shown, and the secret from Generate secret.');
     }
     return { ...base, can_manage_webhooks: access.canManageHooks, ...(access.canManageHooks ? {} : { manual }),
-      steps: [...access.steps, webhook, await deliveryStep(projectId, user, context, hook, token, deliver)] };
+      steps: [access.step, webhook, await deliveryStep(projectId, user, context, hook, token, deliver)] };
   };
   // Clause 14 and F4: on request, have the provider send a test event and wait for the webhook route to record it;
   // otherwise report the last verified delivery.
@@ -547,17 +546,6 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
         .catch(() => undefined);
     }
     if (req.header('x-github-event') === 'ping') return res.status(202).json({ accepted: true });
-    if (req.header('x-github-event') === 'deployment_status') {
-      // A successful deploy records the environment's release baseline (release-gate-automation spec clause 5).
-      let event;
-      try { event = deployEventFromGitHub(JSON.parse(rawBody.toString('utf8'))); } catch { event = null; }
-      if (!event || !await moduleRunning(app, 'release-gate')) return res.status(202).json({ accepted: true, ignored: true });
-      try {
-        const forwarded = await forwardDeployEvent(dependencies.apiUrl, dependencies.internalSecret, event);
-        return res.status(forwarded.status).json(forwarded.status === 202 ? { accepted: true, ...(forwarded.body as object) }
-          : { detail: 'The release baseline could not be recorded.' });
-      } catch { return res.status(503).json({ detail: 'The release baseline could not be recorded.' }); }
-    }
     const githubEvent = req.header('x-github-event') || '';
     if (CHECKIN_WEBHOOK_EVENTS.has(githubEvent)) {
       if (!await moduleRunning(app, 'check-ins')) return res.status(202).json({ accepted: true, ignored: true });

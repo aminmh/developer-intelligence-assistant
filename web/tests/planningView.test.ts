@@ -24,7 +24,7 @@ test('the page says when a list may be out of date', () => {
 });
 
 test('what the list could not see is named', () => {
-  assert.deepEqual(coverageSentences({ evidence: { status: 'ok', unavailable: ['Release gate is off.'] } }), ['Not read: Release gate is off.']);
+  assert.deepEqual(coverageSentences({ evidence: { status: 'ok', unavailable: ['Regression check is off.'] } }), ['Not read: Regression check is off.']);
   assert.deepEqual(coverageSentences({ evidence: { status: 'unavailable', reason: 'It failed.' } }), ['Problems DIA found are not on the list. It failed.']);
   const base = { unit: 'points' as const, period: 'sprint' as const, periods: 6 };
   assert.equal(velocitySentence({ ...base, enough: true, low: 4, high: 9.5, finished: 12, cycle_days: 2 }), 'You usually finish 4 to 9.5 points a sprint. This rests on 12 finished issues in the last sprints. Half of your issues took 2 days or less from start to finish.');

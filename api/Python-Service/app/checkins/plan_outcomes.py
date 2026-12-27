@@ -31,8 +31,8 @@ METRICS: dict[str, tuple[str, str]] = {
     "dismiss_rate": ("lower", "Dismiss rate"),
     "cq_overall_score": ("higher", "Code quality score"),
     "cq_lowest_category": ("higher", "Lowest code quality category score"),
-    "gate_blocking": ("lower", "Release gate blocking findings"),
-    "gate_needs_acceptance": ("lower", "Release gate findings awaiting acceptance"),
+    "gate_blocking": ("lower", "Blocking regression findings"),
+    "gate_needs_acceptance": ("lower", "Regression findings that need a review"),
     "slow_routes": ("lower", "Routes with p95 up 15% or more"),
     "worst_p95_increase_pct": ("lower", "Largest route p95 increase (%)"),
     "untracked_sentry_issues": ("lower", "Sentry issues seen without a check-in"),
@@ -100,7 +100,7 @@ def source_metrics(sources: Sources, project_id: str, window: Period) -> dict[st
         result.update(_unavailable(("cq_overall_score", "cq_lowest_category"), exc))
     try:
         check = newest_done_check(sources, project_id)
-        findings = [f for f in sources.gate_findings(check) if not f.get("acceptance")] if check else None
+        findings = sources.gate_findings(check) if check else None
         result["gate_blocking"] = _metric("gate_blocking", None if findings is None else
                                           sum(1 for f in findings if f.get("effect") == "blocks"))
         result["gate_needs_acceptance"] = _metric("gate_needs_acceptance", None if findings is None else
@@ -284,8 +284,7 @@ def after_value(task: dict[str, Any], evidence: dict[str, dict[str, Any]], plan:
         if check is None or parse_time(check.get("updated_at") or check["created_at"]) <= parse_time(task["done_at"]):
             return {"kind": kind, "value": None}
         keys = {ref.removeprefix("gate:") for ref in task["evidence_ids"] if ref.startswith("gate:")}
-        return {"kind": kind, "value": sum(1 for f in sources.gate_findings(check)
-                                           if f["acceptance_key"] in keys and not f.get("acceptance")),
+        return {"kind": kind, "value": sum(1 for f in sources.gate_findings(check) if f["acceptance_key"] in keys),
                 "unit": "findings"}
     sources_of = {row["baseline"]["facts"].get("source_id") for row in _linked(task, evidence, "contracts")}
     events = [event for event in sources.contract_events(project_id) if event["source_id"] in sources_of

@@ -47,7 +47,7 @@ app/
   along the flow: `pipelines → {rag, index, projects, analysis, runtime}`;
   `projects`/`analysis` never import `main`; nothing imports `pipelines`.
 - **The core imports no module.** `api/Python-Service/app/config/modules.yml` lists the core and the optional
-  modules (Chat, Runtime, Release gate, Assessment and others) and which files each owns. A module may import the
+  modules (Chat, Runtime, Planning, Assessment and others) and which files each owns. A module may import the
   core and the modules it `requires`. A file of another module that it reads only when that module is on is listed
   by exact name under `uses`, and imported inside a function that first asks `modules/registry.py` (`why_off` or
   `require_on`): with that module off, the reader reports the part as off, by name. Each module has one entry file (`entry` in the

@@ -16,7 +16,7 @@ export function compact(value: number) {
   return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
 }
 
-/** The non-Sentry evidence of a task in one phrase: "3 code-quality findings, 1 release gate finding". */
+/** The non-Sentry evidence of a task in one phrase: "3 code-quality findings, 1 regression finding". */
 export function otherEvidence(summary?: EvidenceSummary) {
   return (summary?.others ?? []).map((other) => `${other.count} ${other.label}${other.count === 1 ? '' : 's'}`).join(', ');
 }

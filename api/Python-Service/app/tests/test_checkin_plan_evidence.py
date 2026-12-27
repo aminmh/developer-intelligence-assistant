@@ -57,12 +57,12 @@ def test_ids_are_stable_across_new_reports_and_checks(sources):
     sources.checks = [{"check_id": "chk_2", "state": "done", "report": {"check_id": "chk_2"}, "updated_at": ago(1), "created_at": ago(1)}]
     sources.findings = {"chk_2": [{"acceptance_key": "acc_1", "finding_id": "fnd_new", "category": "static_rules",
                                    "severity": "blocker", "effect": "blocks", "origin": "confirmed_source",
-                                   "summary": "Introduced finding", "acceptance": None}]}
+                                   "summary": "Introduced finding"}]}
     pack = collect_pack("pizza", _period(), sources, now=NOW)
     by_id = {item["id"]: item for item in pack["items"]}
     # a moved line is the same finding: one id from rule and file, counted twice
     assert by_id[cq_id("no-eval", "a.py")]["facts"]["occurrences"] == 2
-    # the gate id is the acceptance key, which does not change with each check
+    # the finding's id is its acceptance key, which does not change with each check
     assert by_id["gate:acc_1"]["severity"] == "critical" and by_id["gate:acc_1"]["facts"]["effect"] == "blocks"
 
 
@@ -108,28 +108,27 @@ def test_priority_is_computed_and_the_same_for_the_same_input():
     assert [band(70), band(30), band(5)] == ["P0", "P1", "P2"]
 
 
-def test_a_contract_break_the_gate_reports_is_listed_once_as_the_gate_finding(sources):
+def test_a_contract_break_the_check_reports_is_listed_once_as_its_finding(sources):
     sources.events = [{"event_id": "ce_1", "source_id": "orders-api", "max_severity": "breaking", "created_at": ago(2)},
                       {"event_id": "ce_2", "source_id": "users-api", "max_severity": "breaking", "created_at": ago(2)}]
     sources.checks = [{"check_id": "chk_1", "state": "done", "report": {"check_id": "chk_1"}, "updated_at": ago(1),
                        "created_at": ago(1)}]
     sources.findings = {"chk_1": [{"acceptance_key": "acc_c", "category": "api_compatibility", "severity": "blocker",
                                    "effect": "blocks", "origin": "confirmed_source", "summary": "GET /orders: removed",
-                                   "acceptance": None,
                                    "evidence": [{"type": "contract_diff", "source_id": "orders-api", "code": "removed"}]}]}
     pack = collect_pack("pizza", _period(), sources, now=NOW)
     ids = {item["id"] for item in pack["items"]}
     assert "gate:acc_c" in ids and "contract:ce_1" not in ids
-    assert "contract:ce_2" in ids  # a contract the gate did not compare still counts on its own
+    assert "contract:ce_2" in ids  # a contract the check did not compare still counts on its own
     assert pack["coverage"]["contracts"] == {"status": "ok", "count": 1, "total": 2, "covered_by_gate": 1}
 
 
-def test_contracts_covered_only_by_the_gate_are_not_reported_as_empty(sources):
+def test_contracts_covered_only_by_the_check_are_not_reported_as_empty(sources):
     sources.events = [{"event_id": "ce_1", "source_id": "orders-api", "max_severity": "breaking", "created_at": ago(2)}]
     sources.checks = [{"check_id": "chk_1", "state": "done", "report": {"check_id": "chk_1"}, "updated_at": ago(1),
                        "created_at": ago(1)}]
     sources.findings = {"chk_1": [{"acceptance_key": "acc_c", "category": "api_compatibility", "severity": "blocker",
-                                   "effect": "blocks", "summary": "removed", "acceptance": None,
+                                   "effect": "blocks", "summary": "removed",
                                    "evidence": [{"type": "contract_diff", "source_id": "orders-api"}]}]}
     coverage = collect_pack("pizza", _period(), sources, now=NOW)["coverage"]["contracts"]
     assert coverage["status"] == "ok" and coverage["count"] == 0 and coverage["covered_by_gate"] == 1

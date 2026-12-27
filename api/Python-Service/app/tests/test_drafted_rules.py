@@ -2,15 +2,12 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 
 from regression.drafted_rules import MAX_MATCHES_PER_RULE, draft_rules
 from regression.model import new_report
 from regression.structure_diff import suggest_rules
-from regression.findings import findings_from_report
-from release.gate import evaluate
+from regression.findings import checks_for, findings_from_report
 
-NOW = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
 
 
 class Revision:
@@ -94,17 +91,9 @@ def test_drafted_rules_find_only_new_matches_and_never_block():
     assert (finding["origin"], finding["effect"], finding["severity"]) == ("inferred", "needs_acceptance", "medium")
     assert finding["evidence"][0]["type"] == "drafted_rule_match"
 
-    class Store:
-        def acceptance(self, *a, **k):
-            return None
-
-        carried = acceptance
-
-    gate = evaluate({"check_id": "chk_9", "state": "done", "report": report}, store=Store(), now=NOW)
-    assert gate["outcome"] == "conditional"
-    [offered] = gate["drafted_rules"]  # clause 11: offered for a person to save as a project rule pack
-    assert offered["pack_id"] == "drafted-0" and offered["yaml"] and offered["request"].startswith("Find SQL")
-    rules = [c for c in gate["checks"] if c["name"] == "static_rules"][0]
+    [drafted] = result["rules"]
+    assert drafted["pack_id"] == "drafted-0" and drafted["yaml"] and drafted["request"].startswith("Find SQL")
+    rules = [c for c in checks_for(report, [finding]) if c["name"] == "static_rules"][0]
     assert rules["status"] == "failed" and "no rule pack" in rules["reason"]
 
 
@@ -161,7 +150,7 @@ def test_drafted_rules_skip_when_a_rule_pack_is_enabled(tmp_path):
 
 
 def test_boundary_suggestions_keep_the_base_direction():
-    """Clauses 7-8: one-way dependencies become forbid suggestions for the reverse; they never change the outcome."""
+    """Clauses 7-8: one-way dependencies become forbid suggestions for the reverse; they are never findings."""
     base = {("ctl", "svc"): {"from": "ctl", "to": "svc", "from_layer": "Controller", "to_layer": "Service", "count": 4},
             ("svc", "repo"): {"from": "svc", "to": "repo", "from_layer": "Service", "to_layer": "Repository", "count": 3},
             ("a", "b"): {"from": "src/A", "to": "src/B", "from_layer": "", "to_layer": "", "count": 2},
@@ -176,21 +165,14 @@ def test_boundary_suggestions_keep_the_base_direction():
 
     assert len(validate(suggestions)) == 2  # a person can save them as they are
 
-    class Store:
-        def acceptance(self, *a, **k):
-            return None
-
-        carried = acceptance
-
     report = new_report("chk_9", "pizza", "rev_" + "1" * 32, "rev_" + "2" * 32)
     report["static_rule_changes"] = {"state": "done", "blocking": 0, "introduced": []}
     report["boundary_suggestions"] = suggestions
-    gate = evaluate({"check_id": "chk_9", "state": "done", "report": report}, store=Store(), now=NOW)
-    assert gate["suggestions"] == suggestions and gate["findings"] == [] and gate["outcome"] == "pass"
+    assert findings_from_report(report) == []
 
 
 def test_stored_drafts_are_reused_on_repeat_reads(tmp_path, monkeypatch):
-    """Clauses 12-13: drafts live in the stored report; reading the gate again never asks the model."""
+    """Clauses 12-13: drafts live in the stored report; reading the findings again never asks the model."""
     from regression import drafted_rules
     from regression.store import RegressionStore
 
@@ -207,18 +189,12 @@ def test_stored_drafts_are_reused_on_repeat_reads(tmp_path, monkeypatch):
     store.save("pizza", check["check_id"], state="done", report=report)
 
     def forbidden(*_a, **_k):
-        raise AssertionError("a gate read must not draft rules again")
+        raise AssertionError("a read must not draft rules again")
 
     monkeypatch.setattr(drafted_rules, "draft_rules", forbidden)
 
-    class Releases:
-        def acceptance(self, *a, **k):
-            return None
-
-        carried = acceptance
-
-    reads = [evaluate(store.get("pizza", check["check_id"]), store=Releases(), now=NOW) for _ in range(2)]
-    assert [f["finding_id"] for f in reads[0]["findings"]] == [f["finding_id"] for f in reads[1]["findings"]]
+    reads = [findings_from_report(store.get("pizza", check["check_id"])["report"]) for _ in range(2)]
+    assert [f["finding_id"] for f in reads[0]] == [f["finding_id"] for f in reads[1]]
     stored = store.get("pizza", check["check_id"])["report"]["drafted_rules"]["rules"][0]
-    assert stored["yaml"] and stored["request"] and stored["model"] == "gpt-test"  # an operator can read what was accepted
+    assert stored["yaml"] and stored["request"] and stored["model"] == "gpt-test"  # an operator can read what was drafted
     assert len(model.calls) == 1

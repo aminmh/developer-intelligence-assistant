@@ -75,7 +75,7 @@ class UninstallTest(unittest.TestCase):
 
     def test_checklist_names_projects_of_both_ci_token_kinds(self):
         line = next(item for item in self.u.collect_checklist() if item.startswith("CI tokens"))
-        self.assertIn("billing, shop", line)  # release-gate token (auth store), source-upload token (api/.env)
+        self.assertIn("billing, shop", line)  # tool-report token (auth store), source-upload token (api/.env)
 
     def test_hosts_block_removal_keeps_other_lines(self):
         original = "127.0.0.1 localhost\n# BEGIN DEVASSISTANT INSTALLER\n127.0.0.1 web.localhost.dev\n# END DEVASSISTANT INSTALLER\n::1 localhost\n"

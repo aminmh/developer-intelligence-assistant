@@ -25,7 +25,6 @@ Excluded: splitting the repository or services, Kubernetes packaging, the multi-
 - @web/server.ts and @web/src/server/: proxy `GET /api/modules`; answer `module_disabled` for disabled modules, IDE and CI routes included. Each web route names its module where it is registered; the check runs after sign-in or the token check. The answer holds `code`, `module`, `title` and `detail`.
 - @web/src/App.vue: builds navigation from `GET /api/modules`. The built-in list gives only labels, icons and order.
 - Settings, section Modules (`config/modules`): the page of clause 9.
-- @ide/ci/release-gate/release-gate.sh: the CI step of clauses 5 and 28.
 - @api/docker-compose.yml plus an overlay: Compose profiles per module.
 - @scripts/modules.py (new), @justfile (`up-modules`), @scripts/installer/config.py (`modules` choice): plan and start a selection.
 - @scripts/installer/cli.py: asks what the install is for and shows the resulting selection in the existing review step.
@@ -44,7 +43,6 @@ Module catalog. Modules, audiences and `requires` match the manifest; the other 
 | `regression` (regression check) | both | — | — | — | chat model (equivalence review) |
 | `test-checks` (test bootstrapper, checks for agent-written tests) | developer | `regression` | — | — | — |
 | `code-quality` (Assessment) | team | — | — | — | chat model; SonarQube worker; live scanner (live-scanner, live-egress) |
-| `release-gate` | team | `regression` | — | — | — |
 | `runtime` | developer | — | telemetry-clickhouse (local storage only), telemetry-clickhouse-router, runtime-ssh-tunnel, telemetry-collector-runtime, telemetry-collector-reloader | Docker host | chat model (request analysis) |
 | `business-rules` | both | — | — | — | Outline (the installer's existing `outline` choice); chat model (rule checks, test skeletons) |
 | `planning` (roadmap, ranking, assignment, next task) | both | — | — | — | chat model (reasons, items from text); Jira and GitLab, set per project |
@@ -54,7 +52,7 @@ Module catalog. Modules, audiences and `requires` match the manifest; the other 
 Bundles: `developer` and `team` each hold every module whose audience is theirs or `both`, except those with `bundled: false` (`runtime`, `developer-measures`); `all` = every module. Today that is:
 
 - `developer`: chat, frontend, schema, data-checks, check-ins, handoff, planning, regression, test-checks, business-rules
-- `team`: check-ins, handoff, planning, regression, release-gate, code-quality, business-rules
+- `team`: check-ins, handoff, planning, regression, code-quality, business-rules
 
 Installer question (fresh interactive installs):
 
@@ -71,7 +69,7 @@ Installer question (fresh interactive installs):
 2. WHEN `DIA_MODULES` is unset or empty, the registry MUST enable every module.
 3. WHEN a module is enabled, the API MUST mount its routers; WHEN a module is disabled, the API MUST NOT mount them.
 4. WHEN a request reaches an endpoint of a disabled module, the web API MUST answer 404 with code `module_disabled` and the module name.
-5. WHEN a CI or IDE token calls a disabled module's endpoint, the web API MUST answer as clause 4, so the release-gate CI step reports `incomplete`.
+5. WHEN a CI or IDE token calls a disabled module's endpoint, the web API MUST answer as clause 4.
 6. WHEN `GET /api/modules` is called, the API MUST list every manifest module with its status (`enabled`, `disabled`, `degraded`), reason, audience, views and required settings.
 7. WHEN the web app loads, it MUST show the views of every enabled module, whatever the signed-in user's role.
 8. WHEN a user opens a view of a disabled module by link, the web app MUST show the module's name, why it is off, and who can turn it on.
@@ -83,7 +81,7 @@ Installer question (fresh interactive installs):
 14. WHEN an external OIDC issuer is configured, the planner MUST NOT start the bundled Keycloak.
 15. WHEN the installer enables a module, it MUST run that module's setup and verification probes, and only those of enabled modules.
 16. WHEN a module is turned off, the install MUST keep the module's data; WHEN it is turned on again, the module MUST read that data.
-17. WHEN `release-gate` is enabled, developers MUST see gate outcomes and findings for their own commits, read-only, under My commits and in the IDE.
+17. (Removed with the release gate: @.archcore/release/release-gate-is-removed.adr.md.)
 18. WHEN a user without the operator role views a gate, the web app MUST NOT offer accepting findings or recording baselines.
 19. WHEN the import check runs, it MUST fail for:
     - an import from the core into a module;
@@ -98,7 +96,7 @@ Installer question (fresh interactive installs):
 25. WHEN an existing install has no saved selection, the installer MUST NOT ask and MUST keep every module on.
 26. WHEN a module is enabled, the registry MUST NOT enable another module because of a `uses` entry.
 27. WHEN a module would read a `uses` file of a disabled module, it MUST report that part as off, with the module's name, instead of reading it.
-28. WHEN the CI step records a deployed commit and `release-gate` is disabled, it MUST print that nothing was recorded and why, and exit 0.
+28. WHEN `DIA_MODULES` names a removed module, the registry MUST start the module that took its place (`release-gate`: `regression`).
 29. WHEN the address names no view, the web app MUST open the first enabled view in navigation order.
 30. WHEN an enabled view holds a part of a disabled module, the web app MUST show that part as off, with the module's name.
 31. WHEN a module is disabled, the web app MUST hide the buttons and links that lead from other views into it.
@@ -126,8 +124,8 @@ Installer question (fresh interactive installs):
 
 ## Conformance
 
-- Given `DIA_MODULES=release-gate` and an external OIDC issuer, When the stack starts, Then only python-api, web, neo4j, qdrant, minio and tusd run; `regression` is enabled; a chat request answers `module_disabled`; the CI gate step returns an outcome.
-- Given `DIA_MODULES=developer`, When a developer signs in, Then the sidebar shows no Assessment or Release gate view, and Modules lists both as disabled with a reason.
+- Given `DIA_MODULES=test-checks` and an external OIDC issuer, When the stack starts, Then only python-api, web, neo4j, qdrant, minio and tusd run; `regression` is enabled; a chat request answers `module_disabled`.
+- Given `DIA_MODULES=developer`, When a developer signs in, Then the sidebar shows no Assessment view, and Modules lists it as disabled with a reason.
 - Given a fresh interactive install, When the user answers "My own development work" and accepts the Runtime default, Then the review lists the nine modules of `developer`, no Runtime container starts, and `.install/choices.json` holds the selection.
 - Given an existing install with no saved selection, When the installer runs again, Then it asks no module question and every module stays on.
 - Given `DIA_MODULES` unset, When the stack starts, Then containers, routes and views match the install before this spec.
@@ -136,8 +134,8 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 
 - 1–2, 26, F1–F2: test_modules_registry.py::test_resolve_and_refuse
 - 3, 10, 16, F3: test_modules_registry.py::test_only_enabled_modules_start
-- 4–5, 32, F7: `npx tsx --test tests/modules.test.ts` in @web/ ("disabled module answers module_disabled for browser, IDE and CI")
-- 5, 28: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py` (test_module_that_is_off)
+- 4–5, 32, F7: `npx tsx --test tests/modules.test.ts` in @web/ ("disabled module answers module_disabled for browser and IDE")
+- 28: test_modules_registry.py
 - 6, 13, F4: test_modules_registry.py::test_status_reasons_and_degraded
 - 7–9, 17–18, 29–31, F5, F7: `npx tsx --test tests/modulesNav.test.ts` in @web/
 - 11–15: `python3 -m unittest scripts/installer/tests/test_modules_plan.py`
@@ -159,3 +157,4 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 2026-12-26: correction: the catalog named containers that @api/docker-compose.yml does not have (`docker-proxy`, `runtime-agent`); it now names the five of the Runtime profiles.
 - 2026-12-26: clause 7 hid views by role before. DIA's roles are viewer, operator and admin, none of which means developer or team, and hiding views would change existing installs. The user chose that a role hides no view.
 - 2026-12-26: the user chose that a deploy job which only records the commit passes with a warning while `release-gate` is off, because the deploy already happened (clause 28). Turned down: failing the job. The gate check itself still reports `incomplete` and fails.
+- 2026-12-27: the user asked to remove the release gate; 14 modules remain (@.archcore/release/release-gate-is-removed.adr.md).

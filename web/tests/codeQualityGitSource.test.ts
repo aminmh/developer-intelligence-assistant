@@ -315,7 +315,7 @@ test('re-indexing a revision needs project administrator access and forwards to 
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test('a verified successful GitHub deployment records the release baseline', async () => {
+test('a verified GitHub deployment event, which older webhooks still send, is accepted and ignored', async () => {
   const { handlers, response } = routeHarness();
   const originalFetch = globalThis.fetch;
   const originalSecret = process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET;
@@ -328,7 +328,6 @@ test('a verified successful GitHub deployment records the release baseline', asy
   const calls: Array<{ url: string; body: any }> = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input); calls.push({ url, body: JSON.parse(String(init?.body || '{}')) });
-    if (url === 'http://python-api/release/deploy-events') return new Response(JSON.stringify({ recorded: true }), { status: 201 });
     throw new Error(`Unexpected request: ${url}`);
   }) as typeof fetch;
   try {
@@ -340,8 +339,8 @@ test('a verified successful GitHub deployment records the release baseline', asy
     assert.equal(response.statusCode, 202);
     // The source lookup that picks the verifying secret comes first (git-source-handshake clause 6).
     assert.equal(calls[0].url, 'http://python-api/telemetry/git/webhook-target?repository=Owner%2FRepo');
-    assert.deepEqual(calls.slice(1), [{ url: 'http://python-api/release/deploy-events',
-      body: { repository: 'Owner/Repo', environment: 'production', commit_sha: sha } }]);
+    assert.equal(calls.length, 1, 'nothing is passed on');
+    assert.deepEqual(response.body, { accepted: true, ignored: true });
   } finally {
     globalThis.fetch = originalFetch;
     if (originalSecret === undefined) delete process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET;
@@ -419,7 +418,7 @@ test('the webhook secret route returns a new secret once, with the address to en
     assert.equal(response.statusCode, 200);
     assert.equal(response.body.secret, 'z'.repeat(43));
     assert.equal(response.body.webhook_url, 'https://dia.example.com/api/git/gitlab/webhook');
-    assert.deepEqual(response.body.events, ['Push events', 'Merge request events', 'Deployment events']);
+    assert.deepEqual(response.body.events, ['Push events', 'Merge request events']);
     assert.equal(headers['Cache-Control'], 'no-store');
     assert.deepEqual(calls, ['POST http://python-api/telemetry/git/projects/pizza/webhook-secret',
       'GET http://python-api/telemetry/git/webhook-address']);

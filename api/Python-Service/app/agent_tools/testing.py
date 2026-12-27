@@ -200,7 +200,7 @@ def test_changes(args: dict[str, Any], context: ToolContext, *, store: Any = Non
             "counts": section.get("counts"), "findings": findings[:MAX_ITEMS], "more": max(0, len(findings) - MAX_ITEMS),
             "gaps": section.get("gaps", []),
             "meaning": "Each finding is a change that can make a failing test pass without fixing the code. "
-                       "Confirmed ones need a person's acceptance in the release gate; agents cannot accept them."}
+                       "Confirmed ones need a person's review: name them to the user."}
 
 
 # --- test_verification (clause 25, Failure 3) ----------------------------------------------------------
@@ -336,7 +336,7 @@ TESTING_TOOLS = [
             "rewritten expected values, new mocks of changed code, rewritten snapshots, coverage exclusions and "
             "lowered thresholds, each with file, test, line, before and after. Found by comparing parsed tests, "
             "not by a model. Give check_id, or base_revision_id for this revision's check. Use it after changing "
-            "tests to see what a reviewer will be asked to accept."),
+            "tests to see what a reviewer will be asked to check."),
         input_schema={"type": "object", "properties": {"check_id": _ID, "base_revision_id": _ID},
                       "additionalProperties": False},
         effect=EFFECT_READ_ONLY, source=SOURCE_BUILTIN, workflows=WORKFLOWS, handler=test_changes,

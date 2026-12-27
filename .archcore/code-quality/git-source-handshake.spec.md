@@ -12,11 +12,11 @@ tags:
 
 Normative for connecting a Git source end to end from the Git source tab: a webhook secret per source, webhook verification with it, and a handshake that proves each link from the app to the provider and back. Decision: @.archcore/code-quality/git-webhook-secrets-are-per-source-and-set-up-by-a-handshake.adr.md.
 
-Dependents: operators connecting a repository; the release gate automation and contract change notifications, which act on verified webhooks.
+Dependents: operators connecting a repository; contract change notifications and planning, which act on verified webhooks.
 
 Covered: secret generation and storage, webhook verification, the webhook address setting, the handshake checks, webhook registration, the test delivery.
 
-Not covered: what a verified push or deployment event triggers (@.archcore/release/release-gate-automation.spec.md, @.archcore/frontend-assist/contract-change-notifications.spec.md), the Git token's storage, providers other than GitHub and GitLab.
+Not covered: what a verified push triggers (@.archcore/frontend-assist/contract-change-notifications.spec.md), the Git token's storage, providers other than GitHub and GitLab.
 
 ## Surface
 
@@ -26,7 +26,7 @@ Not covered: what a verified push or deployment event triggers (@.archcore/relea
 - Web session routes: `POST /api/code-quality/projects/:p/git-source/webhook-secret` (operators), `GET /api/code-quality/projects/:p/git-source/handshake` (project readers; sends nothing), `POST` of the same path (operators; sends a test delivery), `POST /api/code-quality/projects/:p/git-source/handshake/register` (operators), `GET` and `PUT /api/code-quality/git-webhook-address` (`PUT` for global administrators).
 - Python: `PUT /telemetry/git/projects/{p}/webhook-secret` (body `secret`, `hook_id`) keeps the secret the web server just registered; `GET` and `PUT /telemetry/git/webhook-address` keep the address setting.
 - Web: @web/src/server/gitWebhookRoutes.ts, @web/src/server/codeQualityRoutes.ts, @web/src/server/gitHandshake.ts [assumption: new], @web/src/components/code-quality/GitSourceSetup.vue.
-- Handshake step: `name` (`repository`, `status_scope`, `webhook`, `delivery`), `state` (`passed`, `failed`, `unknown`, `skipped`), `reason`, `fix`.
+- Handshake step: `name` (`repository`, `webhook`, `delivery`), `state` (`passed`, `failed`, `unknown`, `skipped`), `reason`, `fix`.
 - Provider calls [assumption]: GitLab `GET /projects/:id`, `GET /personal_access_tokens/self`, `GET|POST|PUT /projects/:id/hooks`, `POST /projects/:id/hooks/:hook_id/test/push_events`; GitHub `GET /repos/:o/:r`, `GET|POST|PATCH /repos/:o/:r/hooks`, `POST /repos/:o/:r/hooks/:id/pings`.
 
 ## Normative Behavior
@@ -40,9 +40,9 @@ Not covered: what a verified push or deployment event triggers (@.archcore/relea
 7. IF a source has no secret of its own, THEN the web server MUST verify with the provider's environment secret.
 8. WHEN a verified webhook arrives for a source, the source service MUST record its arrival time as `webhook_verified_at`.
 9. WHEN an operator starts the handshake, the web server MUST check repository access with the saved Git source token.
-10. WHEN the handshake checks the token, the web server MUST report whether it can post commit statuses, or `unknown` when the provider cannot tell.
+10. WHEN a verified deployment event arrives, the web server MUST accept and ignore it; webhooks registered before the release gate was removed still send them (@.archcore/release/release-gate-is-removed.adr.md).
 11. WHEN an operator requests registration and the token may manage webhooks, the web server MUST create or update the source's webhook.
-12. WHEN the web server registers a webhook, the web server MUST set the source's secret, the webhook address and the push and deployment events, and on GitLab the merge request events.
+12. WHEN the web server registers a webhook, the web server MUST set the source's secret, the webhook address and the push event, and on GitLab the merge request events.
 13. IF the token may not manage webhooks, THEN the web server MUST return the address, events and secret instructions for a manual setup.
 14. WHEN a webhook exists, the web server MUST request a provider test delivery and report whether it arrived.
 15. WHEN the Git source tab opens, the web view MUST show each handshake step with its state, reason and fix.
@@ -52,7 +52,7 @@ Not covered: what a verified push or deployment event triggers (@.archcore/relea
 
 - Only an explicit operator request registers or changes a webhook; saving a source never does.
 - One webhook per source: a provider hook with the same address is updated, never duplicated.
-- A secret never appears in logs, in later responses, or in gate and status data.
+- A secret never appears in logs, in later responses, or in status data.
 - The handshake stores no token; it reads the Git source token through the desktop helper per call, as sync does.
 - The handshake calls only the source's own provider host.
 

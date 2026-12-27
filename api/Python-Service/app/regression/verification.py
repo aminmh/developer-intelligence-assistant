@@ -2,9 +2,9 @@
 
 A coding agent asks DIA to judge its change: a candidate revision (a commit or a working tree)
 compared with its base, against the agent's declared intent. A verification stores only its inputs.
-Its verdict is computed on every read from the regression check report, with the release gate's
-finding rules (``regression.findings.findings_from_report`` and ``checks_for``), so DIA judges an agent's
-change exactly as it judges a release, and the same inputs always give the same verdict.
+Its verdict is computed on every read from the regression check report, with the
+finding rules of ``regression.findings`` (``findings_from_report`` and ``checks_for``), so the same inputs always
+give the same verdict.
 """
 
 from __future__ import annotations
@@ -192,7 +192,7 @@ def view(verification: dict[str, Any], check: dict[str, Any], registry: Any = No
     findings = list({f["finding_id"]: f for f in findings}.values())
     findings.sort(key=lambda f: (EFFECTS.index(f["effect"]), SEVERITIES.index(f["severity"]), f["category"],
                                  f["summary"], f["finding_id"]))
-    # The gate calls its weakened-test check "tests"; here that name belongs to the uploaded test results.
+    # ``checks_for`` calls the weakened-test check "tests"; here that name belongs to the uploaded test results.
     checks = [{**row, "name": "test_changes"} if row["name"] == "tests" else row for row in checks_for(report, findings)]
     status = {row["name"]: row["status"] for row in checks}
 

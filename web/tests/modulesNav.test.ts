@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { ref } from 'vue';
 import { APP_TABS, CONFIG_PANELS, KNOWLEDGE_PANELS, PLANNING_PANELS, QUALITY_PANELS, moduleViews, type ModuleInfo } from '../src/utils/modules';
-import { mayOperate } from '../src/utils/releaseGate';
 import { mountView, renderView } from './viewHarness';
 
 // The rows come from the real manifest, so a view that is renamed in only one place fails here.
@@ -30,10 +29,10 @@ test('navigation follows the modules of the API', () => {
   assert.deepEqual(tabs(ROWS), [...APP_TABS]);
   assert.deepEqual(tabs(null), [...APP_TABS], 'without a list every view shows');
   assert.deepEqual(tabs(only()), ['files', 'data', 'logs', 'config']);
-  // The gate needs the regression check; Code quality stays for both of them.
-  assert.deepEqual(tabs(only('release-gate', 'regression')), ['files', 'code-quality', 'data', 'logs', 'config']);
-  const quality = viewsOf(only('release-gate', 'regression'));
-  assert.deepEqual(QUALITY_PANELS.filter((panel) => quality.shown(`code-quality/${panel}`)), ['regression', 'release-gate']);
+  // Code quality stays for the regression check and the tests.
+  assert.deepEqual(tabs(only('regression', 'test-checks')), ['files', 'code-quality', 'data', 'logs', 'config']);
+  const quality = viewsOf(only('regression', 'test-checks'));
+  assert.deepEqual(QUALITY_PANELS.filter((panel) => quality.shown(`code-quality/${panel}`)), ['regression', 'tests']);
   assert.equal(quality.first(QUALITY_PANELS, 'code-quality'), 'regression');
   assert.equal(quality.first(APP_TABS), 'files', 'the address names no view and Chat is off');
   assert.equal(viewsOf(ROWS).first(APP_TABS), 'chat');
@@ -46,7 +45,7 @@ test('navigation follows the modules of the API', () => {
 
 test('every view of the manifest is a tab or panel of the app, and every tab belongs to a module', () => {
   const panels: Record<string, readonly string[]> = { 'code-quality': QUALITY_PANELS, files: KNOWLEDGE_PANELS, planning: PLANNING_PANELS, config: CONFIG_PANELS };
-  assert.equal(ROWS.length, 15);
+  assert.equal(ROWS.length, 14);
   for (const view of ROWS.flatMap((row) => row.views)) {
     const [tab, panel] = view.split('/');
     assert.ok((APP_TABS as readonly string[]).includes(tab) && (!panel || panels[tab]?.includes(panel)), view);
@@ -65,29 +64,31 @@ test('a module that failed to load keeps its place in navigation and says why it
 });
 
 test('the page of a view that is off names the module, the reason and who can switch it on', () => {
-  const page = mountView('components/ModuleOff.vue', { modules: only('regression'), props: { view: 'code-quality/release-gate' } });
-  assert.deepEqual([page.state.names.value, page.state.selection.value], [TITLES['release-gate'], ['release-gate']]);
+  const page = mountView('components/ModuleOff.vue', { modules: only('regression'), props: { view: 'code-quality/tests' } });
+  assert.deepEqual([page.state.names.value, page.state.selection.value], [TITLES['test-checks'], ['test-checks']]);
   page.props.view = 'code-quality';
   assert.equal(page.state.stopped.value.length, 0, 'the regression check still shows there');
   page.list.value = only();
   assert.match(page.state.names.value, / and /);
-  assert.equal(page.state.stopped.value.length, 4);
+  assert.equal(page.state.stopped.value.length, 3);
   const template = readFileSync(fileURLToPath(new URL('../src/components/ModuleOff.vue', import.meta.url)), 'utf8');
   assert.match(template, /switched off/); assert.match(template, /Whoever runs this install/); assert.match(template, /DIA_MODULES/);
 });
 
 test('Code quality, Knowledge base and Settings offer only the panels of modules that are on', async () => {
-  const modules = only('release-gate', 'regression');
+  const modules = only('regression', 'test-checks');
   const quality = mountView('components/CodeQualityView.vue', { modules, props: { files: [] }, address: '/?tab=code-quality' });
-  assert.deepEqual([...quality.state.visibleTabs.value].map((tab: any) => tab.id), ['regression', 'release-gate']);
+  assert.deepEqual([...quality.state.visibleTabs.value].map((tab: any) => tab.id), ['regression', 'tests']);
   assert.equal(quality.state.activeTab.value, 'regression', 'Assessment is off, so the first tab that is on opens');
   assert.equal(quality.state.panelOff.value, false);
-  quality.state.activeTab.value = 'release-gate';
-  assert.equal(quality.page.searchParams.get('panel'), 'release-gate');
+  quality.state.activeTab.value = 'tests';
+  assert.equal(quality.page.searchParams.get('panel'), 'tests');
   quality.state.activeTab.value = 'regression';
   assert.equal(quality.page.searchParams.get('panel'), null);
   const linked = mountView('components/CodeQualityView.vue', { modules, props: { files: [] }, address: '/?tab=code-quality&panel=rules' });
   assert.deepEqual([linked.state.activeTab.value, linked.state.panelOff.value], ['rules', true], 'a link is not redirected');
+  const removed = mountView('components/CodeQualityView.vue', { modules, props: { files: [] }, address: '/?tab=code-quality&panel=release-gate' });
+  assert.equal(removed.state.activeTab.value, 'regression', 'a link to the removed release gate opens the first tab');
   const settings = mountView('components/RAGConfig.vue', { modules, props: { config: {}, appearance: {} } });
   assert.equal(settings.state.visibleSections.value.some((section: any) => ['prompt', 'runtime'].includes(section.value)), false);
 });
@@ -135,7 +136,7 @@ test('a page makes no call to a module that is off', async () => {
   const files = [{ id: 'f', name: 'shop.zip', project_id: 'shop', revision_id: `rev_${'a'.repeat(32)}`, state: 'ready' }];
   const open = (view: ReturnType<typeof mountView>) => view.state.loadProjectsAndPreferences().then(view.settle);
   const respond = ({ url }: { url: string }) => (url.endsWith('/api/code-quality/projects') ? { projects: files } : {});
-  assert.deepEqual([...new Set(await asked('components/CodeQualityView.vue', { modules: only('release-gate', 'regression'), props: { files: [] }, respond }, open))],
+  assert.deepEqual([...new Set(await asked('components/CodeQualityView.vue', { modules: only('regression', 'test-checks'), props: { files: [] }, respond }, open))],
     ['/api/code-quality/projects'], 'the revision list is core; everything else on opening belongs to the assessment');
   assert.ok((await asked('components/CodeQualityView.vue', { modules: ROWS, props: { files: [] }, respond }, open)).some((url) => url.endsWith('/reports')));
 
@@ -152,25 +153,6 @@ test('a page makes no call to a module that is off', async () => {
   assert.equal((await asked('components/UiMapView.vue', { modules: ROWS }, (view) => view.state.openLive())).some((url) => /screens/.test(url)), true);
 });
 
-test('only operators are offered gate actions', async () => {
-  const roles = (role: string, project_id = 'shop') => [{ project_id: 'other', role: 'admin' }, { project_id, role }];
-  assert.deepEqual([roles('viewer'), roles('operator'), roles('admin'), roles('admin', '*'), []].map((projects) => mayOperate(projects, 'shop')),
-    [false, true, true, true, false], 'an administrator of every project has the project *');
-  assert.equal(mayOperate([{ project_id: 'shop', role: 'viewer' }, { project_id: '*', role: 'admin' }], 'shop'), true);
-
-  const held = { outcome: 'conditional', reason: 'needs_acceptance', check_id: 'rc_1', baseline: null, checks: [], acceptances: [], findings: [
-    { finding_id: 'f1', category: 'contract', severity: 'high', confidence: 'probable', effect: 'needs_acceptance', summary: 'A field became optional', evidence: [], acceptance: null }] };
-  const page = async (canOperate: boolean) => (await renderView('components/release/ReleaseGate.vue', {
-    modules: ROWS, props: { projectId: 'shop', candidateCommit: 'a'.repeat(40), canOperate }, state: { gate: held } })).replace(/<!--.*?-->/g, '');
-  const viewer = await page(false);
-  assert.match(viewer, /A field became optional/, 'a viewer still reads the gate');
-  assert.equal(/Accept…|Record baseline/.test(viewer), false);
-  const operator = await page(true);
-  assert.match(operator, /Accept…/); assert.match(operator, /Record baseline/);
-  assert.match(readFileSync(fileURLToPath(new URL('../src/components/CodeQualityView.vue', import.meta.url)), 'utf8'), /<ReleaseGate[^>]*:can-operate="mayOperate\(roles, /);
-  assert.match(readFileSync(fileURLToPath(new URL('../src/App.vue', import.meta.url)), 'utf8'), /<CodeQualityView[^>]*:roles="authProjects"/);
-});
-
 test('Modules lists every module with its status and reason', async () => {
   const setting = { name: 'live-scanner', title: 'Live scanner', required: false, features: ['Live checks'], configured: false, reason: 'LIVE_EGRESS_CONTROL_TOKEN is not set.' };
   const modules = only('chat', 'code-quality').map((row) => (row.name === 'chat' ? { ...row, status: 'degraded' as const, reason: 'setting_missing', detail: 'No external chat model is set.' }
@@ -180,7 +162,7 @@ test('Modules lists every module with its status and reason', async () => {
   assert.deepEqual(Object.keys(rows), ROWS.map((row) => row.name));
   for (const row of ROWS) assert.ok(rows[row.name].includes(row.title) && rows[row.name].includes(row.purpose), row.name);
   assert.match(rows.chat, /Developers Needs attention No external chat model is set\./);
-  assert.match(rows['release-gate'], /Also starts: Regression check Teams Off The module Release gate is switched off\. DIA_MODULES does not select it\./);
+  assert.match(rows['test-checks'], /Off The module .+ is switched off\. DIA_MODULES does not select it\./);
   assert.match(rows['code-quality'], /Teams On Live scanner: LIVE_EGRESS_CONTROL_TOKEN is not set\. Not available: Live checks\./);
   assert.equal(rows['code-quality'].includes('SonarQube worker'), false, 'a setting of each project is not missing here');
   assert.match(await renderView('components/config/ModulesCard.vue', { modules: null }), /could not be read/);

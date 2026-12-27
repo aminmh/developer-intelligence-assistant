@@ -8,7 +8,6 @@ GET /telemetry/git/credential-sources
 POST /telemetry/git/inspect
 GET /telemetry/git/projects/{project_id}
 PUT /telemetry/git/projects/{project_id}
-POST /telemetry/git/projects/{project_id}/branch-head
 POST /telemetry/git/projects/{project_id}/credential
 POST /telemetry/git/projects/{project_id}/sync
 POST /telemetry/git/projects/{project_id}/webhook-secret

@@ -221,10 +221,10 @@ def test_api_paths_are_matched_in_the_core():
             and pair[1] in ("api_contracts.breaking", "telemetry.sentry.spans")] == []
 
 
-def test_regression_imports_no_release_gate():
-    """A regression check judges its own report; the release gate and the test checks build on it."""
+def test_regression_imports_no_test_checks():
+    """A regression check judges its own report; the test checks build on it."""
     assert [pair for pair in sorted(_pairs(crossings())) if pair[0].startswith("regression/")
-            and pair[1] in ("release.gate", "testguard.compare")] == []
+            and pair[1] == "testguard.compare"] == []
 
 
 def test_assessment_routes_import_no_business_rules():

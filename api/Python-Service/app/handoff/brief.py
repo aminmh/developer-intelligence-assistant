@@ -112,16 +112,6 @@ def _rules(project_id: str, since: str, _member: str) -> list[dict[str, Any]]:
     return [{"events": events[-MAX_SECTION_ITEMS:], "drift": drift[:MAX_SECTION_ITEMS]}]
 
 
-def _release_gate(project_id: str, since: str, _member: str) -> list[dict[str, Any]]:
-    require_on("release-gate")
-    from release.store import default_store
-
-    return [{"environment": row["environment"], "commit_sha": row["commit_sha"], "recorded_at": row["recorded_at"],
-             "link": f"/release?project={project_id}&environment={row['environment']}",
-             "source": {"kind": "release_baseline", "id": row["environment"]}}
-            for row in default_store().baselines(project_id) if row["recorded_at"] > since]
-
-
 @dataclass
 class BriefSources:
     """Every outside source the brief reads; tests replace them."""
@@ -139,7 +129,7 @@ class BriefSources:
         if self.sections is not None:
             return self.sections
         return {"check_ins": _check_ins(self.stores), "roadmap": _roadmap(self.stores), "contracts": _contracts,
-                "rules": _rules, "release_gate": _release_gate, **_extra_sections}
+                "rules": _rules, **_extra_sections}
 
 
 _extra_sections: dict[str, ChangeSection] = {}

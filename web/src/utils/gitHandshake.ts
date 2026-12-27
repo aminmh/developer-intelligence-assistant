@@ -3,7 +3,7 @@
  * the Git source tab. The web server decides every state; these helpers only present it.
  */
 
-export type StepName = 'repository' | 'status_scope' | 'webhook' | 'delivery';
+export type StepName = 'repository' | 'webhook' | 'delivery';
 export type StepState = 'passed' | 'failed' | 'unknown' | 'skipped';
 export type HandshakeStep = { name: StepName; state: StepState; reason: string; fix: string };
 export type HandshakeView = {
@@ -13,7 +13,6 @@ export type HandshakeView = {
 
 export const STEP_LABEL: Record<StepName, string> = {
   repository: 'Repository reachable',
-  status_scope: 'Can post commit statuses',
   webhook: 'Webhook registered',
   delivery: 'Test delivery verified',
 };

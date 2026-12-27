@@ -80,7 +80,7 @@ def resolve_states(plan: dict[str, Any], evidence: list[dict[str, Any]], sources
             findings = gate.get()
             if findings is not None:
                 finding = findings.get(key)
-                state = "resolved" if finding is None else "accepted" if finding.get("acceptance") else "present"
+                state = "resolved" if finding is None else "present"
         elif source == "code_quality":
             present = report.get()
             if present is not None:

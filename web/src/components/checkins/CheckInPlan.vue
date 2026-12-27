@@ -41,7 +41,7 @@ const OUTCOME_LABELS: Record<string, string> = {
 };
 const OUTCOME_TONES: Record<string, string> = { improved: 'good', regressed: 'bad' };
 const SOURCE_LABELS: Record<string, string> = {
-  checkins: 'Check-ins', gate: 'Release gate', code_quality: 'Code quality', routes: 'Route latency', sentry: 'Sentry',
+  checkins: 'Check-ins', gate: 'Regression check', code_quality: 'Code quality', routes: 'Route latency', sentry: 'Sentry',
   contracts: 'API contracts',
 };
 const PRESETS = ['7', '14', '30', '90'] as const;
@@ -179,7 +179,7 @@ onBeforeUnmount(() => clearTimeout(poll));
       <h3 id="ci-plan-title" class="ci-day-title"><ListChecks aria-hidden="true" />Improvement plan</h3>
       <span class="rt-tag" data-tone="warn">AI plan — a hypothesis, review before acting</span>
     </div>
-    <p class="rt-hint rt-m0">The plan reads check-ins, Sentry, route latency, the release gate, code quality and API contracts
+    <p class="rt-hint rt-m0">The plan reads check-ins, Sentry, route latency, the regression check, code quality and API contracts
       from the period you choose, and ranks the work by computed priority. A task closes only when its evidence is gone; then its
       metric is compared before and after.</p>
 

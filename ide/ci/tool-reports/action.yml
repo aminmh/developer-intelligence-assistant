@@ -1,0 +1,60 @@
+name: Developer Assistant tool reports
+description: Upload the front-end tool reports your pipeline produced. Infers the project and commit from the run.
+branding:
+  icon: upload
+  color: blue
+inputs:
+  url:
+    description: Developer Assistant address, for example https://dia.example.com
+    required: true
+  token:
+    description: Project CI token, from a secret
+    required: true
+  project:
+    description: Project ID in Developer Assistant; matched from the repository when empty
+    required: false
+    default: ""
+  eslint-report:
+    description: Path to ESLint `--format json` output; uploaded for the commit when the file exists
+    required: false
+    default: ""
+  tsc-report:
+    description: Path to `tsc --noEmit` text output
+    required: false
+    default: ""
+  axe-report:
+    description: Path to axe-core results JSON
+    required: false
+    default: ""
+  npm-audit-report:
+    description: Path to `npm audit --json` output
+    required: false
+    default: ""
+  npm-outdated-report:
+    description: Path to `npm outdated --json` output
+    required: false
+    default: ""
+  coverage-report:
+    description: Path to lcov.info, Istanbul coverage-summary.json, or Cobertura XML
+    required: false
+    default: ""
+  bundle-stats:
+    description: Path to webpack stats.json, or {"assets":[{"name","size"}]}
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: bash "$GITHUB_ACTION_PATH/upload-reports.sh"
+      env:
+        DIA_URL: ${{ inputs.url }}
+        DIA_TOKEN: ${{ inputs.token }}
+        DIA_PROJECT: ${{ inputs.project }}
+        DIA_ESLINT_REPORT: ${{ inputs.eslint-report }}
+        DIA_TSC_REPORT: ${{ inputs.tsc-report }}
+        DIA_AXE_REPORT: ${{ inputs.axe-report }}
+        DIA_AUDIT_REPORT: ${{ inputs.npm-audit-report }}
+        DIA_OUTDATED_REPORT: ${{ inputs.npm-outdated-report }}
+        DIA_BUNDLE_STATS: ${{ inputs.bundle-stats }}
+        DIA_COVERAGE_REPORT: ${{ inputs.coverage-report }}

@@ -13,6 +13,8 @@ import yaml
 
 MANIFEST = Path(__file__).resolve().parents[1] / "config" / "modules.yml"
 CORE = "core"
+# Modules that no longer exist, and what a selection that still names one runs instead, so an upgrade starts.
+RETIRED = {"release-gate": "regression"}
 
 
 class ModuleSelectionError(ValueError):
@@ -40,7 +42,7 @@ def resolve(selection: str, modules: dict[str, dict]) -> tuple[str, ...]:
     """
     _refuse_broken_requires(modules)
     groups = bundles(modules)
-    listed = [name for item in selection.split(",") if (name := item.strip())]
+    listed = [RETIRED.get(name, name) for item in selection.split(",") if (name := item.strip())]
     if unknown := [name for name in listed if name not in modules and name not in groups]:
         raise ModuleSelectionError(
             f"DIA_MODULES names no module or bundle: {', '.join(unknown)}. "

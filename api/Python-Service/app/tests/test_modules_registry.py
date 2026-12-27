@@ -99,12 +99,13 @@ def test_resolve_and_refuse(monkeypatch):
     assert registry.enabled() == ("core", "chat"), "reading business rules does not switch them on"
     assert registry.is_enabled("chat") and not registry.is_enabled("business-rules")
     assert registry.resolve("core", modules) == ("core",)
-    assert registry.resolve("release-gate", modules) == ("core", "regression", "release-gate"), "with what it requires"
+    assert registry.resolve("test-checks", modules) == ("core", "regression", "test-checks"), "with what it requires"
+    assert registry.resolve("release-gate", modules) == ("core", "regression"), "a removed module never stops an upgrade"
     assert registry.resolve("developer", modules) == (
         "core", "chat", "frontend", "schema", "data-checks", "check-ins", "handoff", "planning", "regression",
         "test-checks", "business-rules")
     assert registry.resolve("team", modules) == (
-        "core", "check-ins", "handoff", "planning", "regression", "release-gate", "code-quality", "business-rules")
+        "core", "check-ins", "handoff", "planning", "regression", "code-quality", "business-rules")
     assert "runtime" in registry.resolve("team, runtime", modules)
 
     with pytest.raises(registry.ModuleSelectionError, match="no module or bundle: chatt, devloper"):
@@ -128,7 +129,7 @@ def unregistered(monkeypatch):
     from telemetry import http as telemetry_http, retention
 
     places = {"tools": (builtins, "_module_tools"), "stored": (revision_hooks, "_stored"), "ready": (revision_hooks, "_ready"),
-              "deployed": (revision_hooks, "_deployed"), "deployments_changed": (revision_hooks, "_deployments_changed"), "removers": (revision_removal, "_removers"),
+              "deployments_changed": (revision_hooks, "_deployments_changed"), "removers": (revision_removal, "_removers"),
               "keepers": (retention, "_keepers"), "recovery": (runs_store, "_HANDLERS")}
     for target, name in places.values():
         monkeypatch.setattr(target, name, {})
@@ -139,7 +140,7 @@ def unregistered(monkeypatch):
         "impact": impact_service._symbol_errors is not None, "activity": telemetry_http._revision_activity is not None}
 
 
-KEPT_WHEN_OFF = {"removers": ["assessment"], "keepers": ["assessment", "handoff", "release-gate"],
+KEPT_WHEN_OFF = {"removers": ["assessment"], "keepers": ["assessment", "handoff"],
                  "recovery": ["performance", "regression_check", "regression_replay"]}
 
 
@@ -154,10 +155,10 @@ def _labels(host: startup.ModuleHost) -> set[str]:
 
 def test_only_enabled_modules_start(monkeypatch, unregistered):
     modules = load_modules()
-    monkeypatch.setenv("DIA_MODULES", "release-gate")
+    monkeypatch.setenv("DIA_MODULES", "regression")
     host = startup.start_modules(app := FastAPI())
-    assert _route_owners(app, modules) == {"release-gate", "regression"} and _labels(host) == set()
-    assert unregistered() == {"tools": ["regression"], "stored": [], "ready": ["release-gate"], "deployed": ["release-gate"],
+    assert _route_owners(app, modules) == {"regression"} and _labels(host) == set()
+    assert unregistered() == {"tools": ["regression"], "stored": [], "ready": [],
                               "deployments_changed": [], "impact": False, "activity": False, **KEPT_WHEN_OFF}
 
 
@@ -167,10 +168,8 @@ def test_every_module_starts_when_none_is_selected(monkeypatch, unregistered):
     host = startup.start_modules(app := FastAPI())
     assert _route_owners(app, modules) == set(modules) - {CORE}
     assert unregistered() == {"tools": ["code-quality", "frontend", "regression", "test-checks"],
-                              "stored": ["api-contracts"], "ready": ["api-contracts", "release-gate"], "deployed": ["release-gate"],
+                              "stored": ["api-contracts"], "ready": ["api-contracts"],
                               "deployments_changed": ["runtime"], "impact": True, "activity": True, **KEPT_WHEN_OFF}
-    from index import revision_hooks
-    assert list(revision_hooks._ready) == ["api-contracts", "release-gate"], "contracts are read before the gate checks them"
     assert _labels(host) == {"Chat conversation cleanup", "Benchmark script cleanup", "Runtime Collector target configuration",
                              "Continuing interrupted contract reviews", "Contract URL refresh", "Check-in digest round", "Improvement plan round",
                              "Runtime span schema check", "Runtime sampling policy refresh", "Runtime aggregation cycle", "Jira sync round",
@@ -182,13 +181,13 @@ def test_the_api_serves_no_route_of_a_module_that_is_off():
     script = ("import json, sys, main; from agent_tools.builtins import builtin_tools; print('RESULT' + json.dumps({"
               "'routes': sorted({(r.path, r.endpoint.__module__) for r in main.app.routes if hasattr(r, 'endpoint')}),"
               "'loaded': sorted(sys.modules), 'tools': [t.name for t in builtin_tools()]}))")
-    run = subprocess.run([sys.executable, "-c", script], cwd=APP, env={**os.environ, "DIA_MODULES": "release-gate"},
+    run = subprocess.run([sys.executable, "-c", script], cwd=APP, env={**os.environ, "DIA_MODULES": "regression"},
                          capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, run.stderr[-2000:]
     result = json.loads(next(line for line in run.stdout.splitlines() if line.startswith("RESULT"))[6:])
     modules, files = load_modules(), app_files()
     owners = {owner(module, modules) for _path, module in result["routes"] if module in files}
-    assert owners == {CORE, "regression", "release-gate"}
+    assert owners == {CORE, "regression"}
     paths = {path for path, _module in result["routes"]}
     assert "/answer" not in paths and {"/api/rag/upload", "/code-quality/projects/{project_id}/performance/targets"} <= paths
     assert "regression_check" in result["tools"] and "ui_map" not in result["tools"]
@@ -198,21 +197,21 @@ def test_the_api_serves_no_route_of_a_module_that_is_off():
 
 
 def test_an_unknown_module_stops_the_api():
-    run = subprocess.run([sys.executable, "-c", "import main"], cwd=APP, env={**os.environ, "DIA_MODULES": "relese-gate"},
+    run = subprocess.run([sys.executable, "-c", "import main"], cwd=APP, env={**os.environ, "DIA_MODULES": "regresion"},
                          capture_output=True, text=True, timeout=120)
-    assert run.returncode != 0 and "DIA_MODULES names no module or bundle: relese-gate" in run.stderr
+    assert run.returncode != 0 and "DIA_MODULES names no module or bundle: regresion" in run.stderr
 
 
 def test_a_module_that_cannot_be_loaded_leaves_the_others_running(monkeypatch, unregistered):
     modules = load_modules()
     monkeypatch.setenv("DIA_MODULES", "")
-    monkeypatch.setitem(sys.modules, "release.auto", None)   # importing it now fails
+    monkeypatch.setitem(sys.modules, "handoff.http", None)   # importing it now fails
     startup.start_modules(app := FastAPI())
-    assert _route_owners(app, modules) == set(modules) - {CORE, "release-gate"}
-    assert [name for name in modules if registry.failed_to_load(name)] == ["release-gate"]
+    assert _route_owners(app, modules) == set(modules) - {CORE, "handoff"}
+    assert [name for name in modules if registry.failed_to_load(name)] == ["handoff"]
     state = unregistered()
-    assert state["ready"] == ["api-contracts"] and state["deployed"] == []
-    assert state["keepers"] == KEPT_WHEN_OFF["keepers"], "its baselines still keep their revisions"
+    assert state["ready"] == ["api-contracts"]
+    assert state["keepers"] == KEPT_WHEN_OFF["keepers"], "its holds still keep their revisions"
 
 
 def test_cleanup_removes_nothing_while_a_module_cannot_say_what_it_needs(monkeypatch, unregistered):
@@ -220,12 +219,11 @@ def test_cleanup_removes_nothing_while_a_module_cannot_say_what_it_needs(monkeyp
 
     monkeypatch.setenv("DIA_MODULES", "chat")
     startup.start_modules(FastAPI())
-    monkeypatch.setattr("handoff.holds.held_revisions", lambda _project: set())
+    monkeypatch.setattr("handoff.holds.held_revisions", lambda _project: {"rev_1"})
     monkeypatch.setattr("code_quality.service.reported_revisions", lambda _project: {"rev_1"})
-    monkeypatch.setattr("release.baseline.recorded_revisions", lambda _project: {"rev_1"})
     assert retention._kept_for_modules("shop") == {
-        "rev_1": ["Recorded release baseline of an environment.", "Has a Code Quality assessment report."]}
-    monkeypatch.setitem(sys.modules, "release.baseline", None)
+        "rev_1": ["Held for a project handoff.", "Has a Code Quality assessment report."]}
+    monkeypatch.setitem(sys.modules, "handoff.holds", None)
     with pytest.raises(ImportError):
         retention._kept_for_modules("shop")
 
@@ -334,7 +332,6 @@ def test_uses_of_a_disabled_module_is_reported_off_in_a_release_check(core_only,
     from regression import service
     from regression.findings import checks_for, findings_from_report
     from regression.store import RegressionStore
-    from release import gate
 
     core_only("regression")
     monkeypatch.setattr(impact_service, "_symbol_errors", None)   # what a start without Check-ins leaves
@@ -367,7 +364,7 @@ def test_uses_of_a_disabled_module_is_reported_off_in_a_release_check(core_only,
     assert (rows["tests"]["status"], rows["tests"]["reason"]) == ("unavailable", _off("test-checks"))
     assert rows["runtime"] == {"name": "runtime", "status": "unavailable", "reason": f"No Sentry evidence was read. {_off('check-ins')}"}
     assert f"No contract file was read. {_off('frontend')}" in done["report"]["notes"]
-    assert gate.evaluate(done, store=SimpleNamespace())["outcome"] == "pass", "a module that is off does not hold the gate"
+    assert not [f for f in findings_from_report(done["report"]) if f["effect"] != "advisory"], "a module that is off holds nothing up"
 
     done, rows = check(lambda revision_id: [route] if revision_id == "rev_a" else [])
     assert rows["contracts"]["status"] == "failed" and _off("frontend") in rows["contracts"]["reason"]
@@ -393,7 +390,7 @@ def test_uses_of_a_disabled_module_is_reported_off_in_plans_and_priorities(core_
         "gate": _off("regression"), "code_quality": _off("code-quality"), "routes": _off("runtime"), "contracts": _off("frontend")}
     metrics = plan_outcomes.source_metrics(sources, "shop", period)
     assert metrics["cq_overall_score"]["reason"] == _off("code-quality") and metrics["slow_routes"]["reason"] == _off("runtime")
-    with pytest.raises(registry.ModuleOff, match="Release gate is switched off"):
+    with pytest.raises(registry.ModuleOff, match="Regression check is switched off"):
         sources.gate_findings({})
     with pytest.raises(HTTPException) as refused:
         checkins_http._dry_run_routes("shop", {"when": {}}, sources.store)
@@ -423,19 +420,18 @@ def test_uses_of_a_disabled_module_is_reported_off_in_a_handoff(core_only, tmp_p
     store = HandoffStore(tmp_path / "handoff.sqlite")
     context.clear_cache()
     sections = context.project_context("shop", head={"revision_id": "rev_1"}, sections={
-        name: context.SECTIONS[name] for name in ("busiest_routes", "rules", "contracts", "plan_tasks", "release_gate")})["sections"]
+        name: context.SECTIONS[name] for name in ("busiest_routes", "rules", "contracts", "plan_tasks")})["sections"]
     context.clear_cache()
     assert {name: (row["status"], row["reason"]) for name, row in sections.items()} == {
         "busiest_routes": ("unavailable", _off("runtime")), "rules": ("unavailable", _off("business-rules")),
-        "contracts": ("unavailable", _off("frontend")), "plan_tasks": ("unavailable", _off("check-ins")),
-        "release_gate": ("unavailable", _off("release-gate"))}
+        "contracts": ("unavailable", _off("frontend")), "plan_tasks": ("unavailable", _off("check-ins"))}
 
     sources = brief.BriefSources(head=lambda _project: None, context=lambda _project: {})
     sources.sections = {**brief.BriefSources().change_sections(), "agent_activity": activity.brief_section}
     composed = brief.compose(store, "shop", "alice", sources=sources, record=False)
     assert composed["coverage"]["modules_off"] == {
         "your_open_items": _off("check-ins"), "check_ins": _off("check-ins"), "roadmap": _off("check-ins"),
-        "contracts": _off("frontend"), "rules": _off("business-rules"), "release_gate": _off("release-gate"),
+        "contracts": _off("frontend"), "rules": _off("business-rules"),
         "agent_activity": _off("regression")}
     assert set(composed["coverage"]["sections"].values()) == {"unavailable"}
     assert notes.start_draft(store, "shop", "alice")["refs_off"] == [_off("check-ins"), _off("regression")]
@@ -518,7 +514,7 @@ def _listed(host: startup.ModuleHost) -> dict[str, dict]:
 def test_status_reasons_and_degraded(monkeypatch, unregistered):
     """Every module is listed with a reason unless it works; what lacks a setting is named, the rest works."""
     modules = load_modules()
-    monkeypatch.setenv("DIA_MODULES", "runtime,code-quality,release-gate,handoff,chat")
+    monkeypatch.setenv("DIA_MODULES", "runtime,code-quality,test-checks,handoff,chat")
     monkeypatch.setitem(sys.modules, "handoff.http", None)   # importing it now fails
     host = startup.start_modules(FastAPI())
     checks = {"embedding-provider": None, "external-chat-model": "No external chat model is set.", "chat-model": "No model."}
@@ -531,7 +527,7 @@ def test_status_reasons_and_degraded(monkeypatch, unregistered):
     assert list(listed) == list(modules)
     assert {name: (item["status"], item["reason"]) for name, item in listed.items() if item["status"] != "disabled"} == {
         "core": ("enabled", None), "chat": ("degraded", "setting_missing"), "runtime": ("degraded", "unhealthy"),
-        "handoff": ("degraded", "failed_to_load"), "regression": ("enabled", None), "release-gate": ("enabled", None),
+        "handoff": ("degraded", "failed_to_load"), "regression": ("enabled", None), "test-checks": ("enabled", None),
         "code-quality": ("enabled", None)}
     assert listed["schema"]["reason"] == "not_selected"
     assert listed["schema"]["detail"] == "The module Database schema is switched off. DIA_MODULES does not select it."
@@ -551,7 +547,7 @@ def test_status_reasons_and_degraded(monkeypatch, unregistered):
 
 
 def test_status_reasons_and_degraded_when_a_required_module_or_a_check_fails(monkeypatch, unregistered):
-    monkeypatch.setenv("DIA_MODULES", "release-gate")
+    monkeypatch.setenv("DIA_MODULES", "test-checks")
     registry.mark_failed_to_load("regression")
     host = startup.ModuleHost(FastAPI())
 
@@ -560,7 +556,7 @@ def test_status_reasons_and_degraded_when_a_required_module_or_a_check_fails(mon
 
     monkeypatch.setattr(modules_http, "CORE_SETTINGS", dict.fromkeys(modules_http.CORE_SETTINGS, broken))
     listed = _listed(host)
-    assert (listed["release-gate"]["reason"], listed["release-gate"]["detail"]) == (
+    assert (listed["test-checks"]["reason"], listed["test-checks"]["detail"]) == (
         "requires_failed", "The module Regression check could not be loaded.")
     assert listed["core"]["detail"] == "Its state could not be checked (ValueError)."
 

@@ -94,11 +94,11 @@ def test_a_goal_link_counts_only_after_a_person_confirmed_it(store):
 
 
 def test_evidence_joins_the_list_and_a_missing_source_is_named(store):
-    evidence = pack(("sentry:1", "TypeError in cart", 60.0), coverage={"gate": {"status": "unavailable", "reason": "The module Release gate is switched off."}})
+    evidence = pack(("sentry:1", "TypeError in cart", 60.0), coverage={"gate": {"status": "unavailable", "reason": "The module Regression check is switched off."}})
     ranking = build(store, evidence)
     row = next(row for row in ranking["rows"] if row["source"] == "evidence")
     assert (row["id"], row["score"], row["origin"]) == ("evidence:sentry:1", 20.0, "sentry")
-    assert ranking["coverage"]["evidence"] == {"status": "ok", "count": 1, "unavailable": ["The module Release gate is switched off."]}
+    assert ranking["coverage"]["evidence"] == {"status": "ok", "count": 1, "unavailable": ["The module Regression check is switched off."]}
     assert "secret-owner" not in json.dumps(ranking)
 
     def broken(_project):

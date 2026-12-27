@@ -1206,6 +1206,36 @@
       "source": "planning/implement-planning.plan.md",
       "target": "planning/developer-measures.spec.md",
       "type": "implements"
+    },
+    {
+      "source": "release/release-gate-is-removed.adr.md",
+      "target": "release/release-readiness-gate.spec.md",
+      "type": "supersedes"
+    },
+    {
+      "source": "release/release-gate-is-removed.adr.md",
+      "target": "release/release-gate-automation.spec.md",
+      "type": "supersedes"
+    },
+    {
+      "source": "release/release-gate-is-removed.adr.md",
+      "target": "release/release-gate-branch-input.spec.md",
+      "type": "supersedes"
+    },
+    {
+      "source": "release/release-gate-is-removed.adr.md",
+      "target": "release/dia-posts-gate-statuses-with-the-git-source-token.adr.md",
+      "type": "supersedes"
+    },
+    {
+      "source": "release/release-gate-is-removed.adr.md",
+      "target": "release/projects-have-ci-tokens-that-never-accept.adr.md",
+      "type": "supersedes"
+    },
+    {
+      "source": "release/release-gate-is-removed.adr.md",
+      "target": "agent-test-checks/weakened-test-findings-need-a-person-in-the-release-gate.adr.md",
+      "type": "supersedes"
     }
   ]
 }

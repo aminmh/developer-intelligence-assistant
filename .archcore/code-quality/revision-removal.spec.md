@@ -31,8 +31,8 @@ Remove one immutable revision and its application-owned source and index data wh
 6a. A script outside the API process MUST remove a revision through the authorized route, because only the API process holds the features' registered removals.
 7. WHEN removal succeeds and no other revision has the same source archive checksum, the service MUST remove the archive's stored repo map, code-tools source cache and stored LSP export.
 8. WHEN retention selects ready revisions, it MUST remove only those beyond the project's `keep_latest` (default 3, minimum 1) newest non-working-tree revisions and beyond the newest working-tree revision.
-8a. WHEN a newer revision is ready, retention MUST remove an older failed or cancelled revision, unless it is pinned, has an assessment report, has a running deployment, has an active handoff hold or is a recorded release baseline.
-9. WHEN retention runs, it MUST NOT remove the project's latest ready revision, a revision with an assessment report, a revision with a running deployment, a revision pinned in Project access, a Git source's last synced revision, a revision held by an active handoff hold (project-handoff-and-re-entry spec, clause 34), or the revision of a commit recorded as an environment's release baseline.
+8a. WHEN a newer revision is ready, retention MUST remove an older failed or cancelled revision, unless it is pinned, has an assessment report, has a running deployment or has an active handoff hold.
+9. WHEN retention runs, it MUST NOT remove the project's latest ready revision, a revision with an assessment report, a revision with a running deployment, a revision pinned in Project access, a Git source's last synced revision, a revision held by an active handoff hold (project-handoff-and-re-entry spec, clause 34).
 9a. WHEN another commit replaces a recorded release baseline, retention MUST apply clause 8 to the replaced revision again.
 10. WHEN retention runs, it MUST run between index jobs and leave a busy or failing revision for the next pass.
 

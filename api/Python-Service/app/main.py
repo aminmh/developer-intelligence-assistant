@@ -301,7 +301,7 @@ for core_router in (
 ):
     app.include_router(core_router)
 
-# Chat, Runtime, Release gate and the other optional modules: the ones DIA_MODULES selects, or all of them.
+# Chat, Runtime, Regression check and the other optional modules: the ones DIA_MODULES selects, or all of them.
 module_host = start_modules(app)
 app.include_router(modules_router(module_host))
 

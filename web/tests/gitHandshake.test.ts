@@ -28,52 +28,50 @@ test('provider targets come from the stored repository identity', () => {
   assert.equal(providerTarget({ repository: 'not a repo' }), null);
 });
 
-test('checks repository and status scope on GitLab with the saved token', async () => {
+test('checks the repository on GitLab with the saved token', async () => {
   const { fetchFn, calls } = fakeProvider({
     [`GET ${GL}`]: () => ({ body: { permissions: { project_access: { access_level: 40 }, group_access: null } } }),
     'GET https://gitlab.example.com/api/v4/personal_access_tokens/self': () => ({ body: { scopes: ['api'] } }),
   });
   const result = await checkAccess(providerTarget(GITLAB)!, 'glpat-token', fetchFn);
-  assert.deepEqual(result.steps.map((step) => [step.name, step.state]), [['repository', 'passed'], ['status_scope', 'passed']]);
+  assert.deepEqual([result.step.name, result.step.state], ['repository', 'passed']);
   assert.equal(result.canManageHooks, true);
   assert.ok(calls.every((call) => call.headers['PRIVATE-TOKEN'] === 'glpat-token'));
   assert.ok(calls.every((call) => call.url.startsWith('https://gitlab.example.com/')), 'only the source host is called');
 });
 
-test('checks repository and status scope: a read-only GitLab token fails with the fix', async () => {
+test('a read-only GitLab token reads the repository but cannot manage webhooks', async () => {
   const { fetchFn } = fakeProvider({
-    [`GET ${GL}`]: () => ({ body: { permissions: { project_access: { access_level: 30 } } } }),
+    [`GET ${GL}`]: () => ({ body: { permissions: { project_access: { access_level: 40 } } } }),
     'GET https://gitlab.example.com/api/v4/personal_access_tokens/self': () => ({ body: { scopes: ['read_api', 'read_repository'] } }),
   });
   const result = await checkAccess(providerTarget(GITLAB)!, 'glpat-token', fetchFn);
-  const scope = result.steps.find((step) => step.name === 'status_scope')!;
-  assert.equal(scope.state, 'failed');
-  assert.match(scope.fix, /api scope/);
-  assert.equal(result.canManageHooks, false, 'Developer access with read scopes cannot manage webhooks');
+  assert.equal(result.step.state, 'passed');
+  assert.equal(result.canManageHooks, false, 'managing webhooks needs the api scope');
 });
 
-test('checks repository and status scope: an unknown scope list is unknown, a rejected token fails', async () => {
+test('a GitLab token with an unknown scope list is judged by its access level, and a rejected token fails', async () => {
   const unknown = fakeProvider({ [`GET ${GL}`]: () => ({ body: { permissions: { group_access: { access_level: 50 } } } }) });
   const scopes = await checkAccess(providerTarget(GITLAB)!, 'project-token', unknown.fetchFn);
-  assert.equal(scopes.steps[1].state, 'unknown');
+  assert.deepEqual([scopes.step.state, scopes.canManageHooks], ['passed', true]);
 
   const rejected = fakeProvider({ [`GET ${GL}`]: () => ({ status: 401, body: { message: '401 Unauthorized' } }) });
   const failed = await checkAccess(providerTarget(GITLAB)!, 'bad', rejected.fetchFn);
-  assert.deepEqual(failed.steps.map((step) => [step.name, step.state]), [['repository', 'failed'], ['status_scope', 'skipped']]);
-  assert.match(failed.steps[0].reason, /rejected/i);
+  assert.deepEqual([failed.step.state, failed.canManageHooks], ['failed', false]);
+  assert.match(failed.step.reason, /rejected/i);
 });
 
-test('checks repository and status scope on GitHub from classic scopes, or unknown for fine-grained tokens', async () => {
+test('webhook access on GitHub comes from the repository role and, for classic tokens, the scopes', async () => {
   const classic = fakeProvider({ 'GET https://api.github.com/repos/acme/shop': () => ({
     body: { permissions: { admin: true } }, headers: { 'x-oauth-scopes': 'repo, admin:repo_hook' } }) });
   const ok = await checkAccess(providerTarget(GITHUB)!, 'ghp-token', classic.fetchFn);
-  assert.deepEqual(ok.steps.map((step) => step.state), ['passed', 'passed']);
+  assert.equal(ok.step.state, 'passed');
   assert.equal(ok.canManageHooks, true);
   assert.equal(classic.calls[0].headers.Authorization, 'Bearer ghp-token');
 
   const fine = fakeProvider({ 'GET https://api.github.com/repos/acme/shop': () => ({ body: { permissions: { admin: false, push: true } } }) });
   const unknown = await checkAccess(providerTarget(GITHUB)!, 'github_pat_x', fine.fetchFn);
-  assert.equal(unknown.steps[1].state, 'unknown');
+  assert.equal(unknown.step.state, 'passed');
   assert.equal(unknown.canManageHooks, false);
 });
 
@@ -113,7 +111,7 @@ export const SOURCE = { project_id: 'shop', repository: 'gitlab.example.com/team
   branch: 'main', credential_id: '12345678-1234-5678-1234-567812345678', webhook_verified_at: null };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
-test('checks repository and status scope: without a saved token the handshake stops at the repository', async () => {
+test('without a saved token the handshake stops at the repository', async () => {
   const h = routeHarness((url) => {
     if (url.endsWith('/telemetry/git/projects/shop')) return json({ source: SOURCE });
     if (url.endsWith('/telemetry/git/webhook-address')) return json({ url: null });
@@ -124,7 +122,7 @@ test('checks repository and status scope: without a saved token the handshake st
     const result = await h.run('GET /api/code-quality/projects/:projectId/git-source/handshake', { params: { projectId: 'shop' } });
     assert.equal(result.statusCode, 200);
     assert.deepEqual(result.body.steps.map((item: any) => [item.name, item.state]),
-      [['repository', 'failed'], ['status_scope', 'skipped'], ['webhook', 'skipped'], ['delivery', 'skipped']]);
+      [['repository', 'failed'], ['webhook', 'skipped'], ['delivery', 'skipped']]);
     assert.match(result.body.steps[0].reason, /token|helper/i);
     assert.ok(!h.calls.some((call) => call.url.includes('gitlab.example.com')), 'no provider call without a token');
   } finally { h.restore(); }
@@ -167,7 +165,7 @@ test('registers one webhook per source: a new GitLab hook carries the secret, ev
     const created = h.calls.find((call) => call.method === 'POST' && call.url === `${GL_PROJECT}/hooks`)!;
     assert.equal(created.body.url, HOOK_URL);
     assert.equal(created.body.push_events, true);
-    assert.equal(created.body.deployment_events, true);
+    assert.equal(created.body.deployment_events, false);
     assert.equal(created.body.merge_requests_events, true);
     assert.equal(created.body.enable_ssl_verification, true);
     const stored = h.calls.find((call) => call.method === 'PUT' && call.url.endsWith('/webhook-secret'))!;
@@ -204,7 +202,7 @@ test('registers one webhook per source: a token that cannot manage webhooks gets
   try {
     const result = await h.run(REGISTER, { params: { projectId: 'shop' } });
     assert.equal(result.statusCode, 422);
-    assert.deepEqual(result.body.manual, { webhook_url: HOOK_URL, events: ['Push events', 'Merge request events', 'Deployment events'] });
+    assert.deepEqual(result.body.manual, { webhook_url: HOOK_URL, events: ['Push events', 'Merge request events'] });
     const read = await h.run('GET /api/code-quality/projects/:projectId/git-source/handshake', { params: { projectId: 'shop' } });
     const webhook = read.body.steps.find((item: any) => item.name === 'webhook');
     assert.equal(webhook.state, 'failed');
@@ -214,7 +212,7 @@ test('registers one webhook per source: a token that cannot manage webhooks gets
   } finally { h.restore(); }
 });
 
-test('registers one webhook per source: GitHub hooks use JSON delivery and the push and deployment_status events', async () => {
+test('registers one webhook per source: GitHub hooks use JSON delivery and the push event', async () => {
   const github = { ...SOURCE, repository: 'acme/shop', remote_url: null };
   const h = routeHarness((url, init) => {
     const method = init.method || 'GET';
@@ -235,7 +233,7 @@ test('registers one webhook per source: GitHub hooks use JSON delivery and the p
     const result = await h.run(REGISTER, { params: { projectId: 'shop' } });
     assert.equal(result.statusCode, 200, JSON.stringify(result.body));
     const created = h.calls.find((call) => call.method === 'POST' && call.url === 'https://api.github.com/repos/acme/shop/hooks')!;
-    assert.deepEqual(created.body.events, ['push', 'deployment_status']);
+    assert.deepEqual(created.body.events, ['push']);
     assert.equal(created.body.config.url, 'https://dia.example.com/api/code-quality/github/webhook');
     assert.equal(created.body.config.content_type, 'json');
     assert.equal(h.calls.find((call) => call.url.endsWith('/webhook-secret'))!.body.secret, created.body.config.secret);
@@ -266,7 +264,7 @@ test('waits for the test delivery and passes when it arrives', async () => {
   try {
     const result = await h.run(HANDSHAKE, { params: { projectId: 'shop' } });
     assert.equal(result.statusCode, 200, JSON.stringify(result.body));
-    assert.deepEqual(result.body.steps.map((item: any) => item.state), ['passed', 'passed', 'passed', 'passed']);
+    assert.deepEqual(result.body.steps.map((item: any) => item.state), ['passed', 'passed', 'passed']);
     assert.ok(h.calls.some((call) => call.method === 'POST' && call.url === `${GL_PROJECT}/hooks/7/test/push_events`));
   } finally { h.restore(); }
 });
