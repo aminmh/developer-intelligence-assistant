@@ -188,14 +188,22 @@ def _certain(address: str, template: str) -> bool:
     return not any(is_parameter(a) and not is_parameter(b) for a, b in zip(mine[len(mine) - len(theirs):], theirs))
 
 
-def match_handlers(method: str, url: str, routes: list[dict[str, Any]], *, with_symbols: bool = False, with_span: bool = False) -> list[dict[str, Any]]:
-    """The routes that answer one request. One certain route is given alone; otherwise up to three, marked ``possible``."""
+def request_method(call: dict[str, Any]) -> str:
+    """The method of a request in a UI map; "ANY" when the code decides it at run time."""
+    return "ANY" if call.get("method_unknown") or call["method"] == "*" else call["method"]
+
+
+def match_handlers(method: str, url: str, routes: list[dict[str, Any]], *, with_symbols: bool = False, with_span: bool = False,
+                   limit: int | None = MAX_POSSIBLE) -> list[dict[str, Any]]:
+    """The routes that answer one request. One certain route is given alone; otherwise up to ``limit``, marked ``possible``.
+    A method of "", "*" or "ANY" is not known, so routes of every method fit."""
     external = re.match(r"^[a-z][a-z0-9+.-]*://[^/]*", url, re.IGNORECASE)
     address = re.split(r"[?#]", url[external.end():] if external else url, maxsplit=1)[0] or "/"
     wanted = (method or "").upper()
+    wanted = "" if wanted in ("*", "ANY") else wanted
     certain, others = [], []
     for route in routes:
-        if wanted not in ("", "*") and route["method"] not in (wanted, "ANY", "*"):
+        if wanted and route["method"] not in (wanted, "ANY", "*"):
             continue
         fits = [(route_fit(address, path), _certain(address, path)) for path in _variants(route["path"]) if path_matches(address, path)
                 or (address == "/" and path == "/")]
@@ -212,8 +220,8 @@ def match_handlers(method: str, url: str, routes: list[dict[str, Any]], *, with_
             found.append({key: route[key] for key in ("handler", "file", "line", "declared")} | {"route": f"{route['method']} {route['path']}"}
                          | ({"symbols": route["symbols"]} if with_symbols else {})
                          | ({"span": route.get("span")} if with_span else {}))
-    sure = bool(certain) and len(found) == 1 and wanted not in ("", "*") and not external
-    return [item if sure else {**item, "possible": True} for item in found[:MAX_POSSIBLE]]
+    sure = bool(certain) and len(found) == 1 and bool(wanted) and not external
+    return [item if sure else {**item, "possible": True} for item in found[:limit]]
 
 
 def defaults(store: Any, registry: Any, source_resolver: Any, cache_dir: Path | None) -> tuple[Any, Any, Any, Path]:

@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from projects.api_paths import partners
-from projects.frontend.handlers import back_ends, match_handlers
+from projects.frontend.handlers import back_ends, match_handlers, request_method
 from projects.frontend.linked_code import FOUND_BY_AI, LinkedCode, LinkedCodeUnavailable
 
 
@@ -47,7 +47,7 @@ def match_summary(consumer: str, provider: str, *, store: Any = None, code: Link
     except LinkedCodeUnavailable as exc:
         return {**summary, "reason": str(exc), "unread_project_id": consumer}
     calls = [call for ui_map in front["maps"] for call in ui_map["http_calls"]]
-    requests = sorted({(call["method"], call["url"]) for call in calls if call.get("url")})
+    requests = sorted({(request_method(call), call["url"]) for call in calls if call.get("url")})
     summary |= {"requests": len(requests), "unresolved_requests": sum(not call.get("url") for call in calls),
                 "consumer_revision_id": front["revision_id"]}
     try:

@@ -15,6 +15,13 @@ class StackUnavailable(LookupError):
     """The stack is not known; the message is safe to show and says what to do."""
 
 
+class AnswerUnreadable(StackUnavailable):
+    """The model answered, but not in the asked form, for example because its answer was cut at the length limit."""
+
+    def __init__(self) -> None:
+        super().__init__("The external model gave no readable answer about this project. Try again.")
+
+
 def require_model(project_id: str, model_call: Callable[..., Any] | None = None) -> None:
     from infra.remote_consent import RemoteSourceNotAllowed, require_remote_source_allowed
 
@@ -44,10 +51,10 @@ def ask(prompt: str, model_call: Callable[..., Any] | None = None, *, max_tokens
                                                    timeout=MODEL_SECONDS, fallback_to_local=False, max_retries=1)
         answer = parse_model_json(content)
     except AnalysisError as exc:
-        raise StackUnavailable("The external model gave no readable answer about this project. Try again.") from exc
+        raise AnswerUnreadable from exc
     except Exception as exc:  # noqa: BLE001 — the error text can hold the prompt, so only its type is kept
         logger.warning("stack_model_failed error_type=%s", type(exc).__name__)
         raise StackUnavailable("The external model did not answer. Try again.") from exc
     if not isinstance(answer, dict):
-        raise StackUnavailable("The external model gave no readable answer about this project. Try again.")
+        raise AnswerUnreadable
     return answer, content, model

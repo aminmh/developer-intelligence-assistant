@@ -39,9 +39,9 @@ Not covered: links between two back ends, automatic link suggestions, and the ID
 
 6. The callers check MUST match each request against all routes of the back end before it keeps the asked ones.
 7. The callers check MUST label each caller as live now, from the next release, or with live unknown, and mark a possible match as possible.
-8. The callers check MUST keep "no caller found" apart from "could not check".
+8. The callers check MUST keep "no caller found" apart from "could not check". Code that was read only in part, or an answer of the model that was cut off, counts as "could not check".
 9. The callers check MUST report how many requests build their address at run time.
-10. Revision cleanup MUST keep the live revision of every linked project.
+10. Revision cleanup MUST keep the live revision of every linked project. "Newest" follows the time of the commit, and a commit belongs to every branch it was synced from.
 
 ### Chat
 

@@ -74,10 +74,10 @@ def _callers(args: dict[str, Any], context: ToolContext) -> dict[str, Any]:
                 {**caller, "files": [_cite(context, end["project_id"], place["file"], place["line"]) or place for place in caller["files"]]}
                 for caller in end["callers"][:_MAX_CALLERS]],
                             **({"callers_total": end["callers_total"]} if end.get("callers_total", 0) > _MAX_CALLERS else {}),
-                            **({} if end["checked"] else {"could_not_check": end["reason"]}),
+                            **({} if end["checked"] and not end.get("incomplete") else {"could_not_check": end["reason"] or end["incomplete"]}),
                             **({"live_version": "unknown: " + end["live_unknown"]} if end.get("live_unknown") else {}),
                             **({"note": ("The newest code does not call it, but the live version is unknown, so users may still depend on it."
-                                          if end.get("live_unknown") else "No caller was found.") + _unmatched(end)} if end["checked"] and not end["callers"] else {})})
+                                          if end.get("live_unknown") else "No caller was found.") + _unmatched(end)} if end["checked"] and not end.get("incomplete") and not end["callers"] else {})})
     return {"route": f"{route['method']} {route['path']}", "front_ends": results,
             "meaning": "when=now: the live front end calls it. when=next_release: only the newest front end does. when=live_unknown: the live version is not known."}
 
@@ -90,7 +90,7 @@ _REQUEST = {"type": "object", "required": ["method", "path"], "additionalPropert
 def _definition(name: str, description: str, handler: Any) -> ToolDefinition:
     # Reading a repository of a new revision for the first time takes longer than a search.
     return ToolDefinition(name=name, description=description, input_schema=_REQUEST, effect=EFFECT_READ_ONLY, source=SOURCE_BUILTIN,
-                          workflows=USER_WORKFLOWS, handler=handler, timeout_seconds=120, needs_links=True)
+                          workflows=USER_WORKFLOWS, handler=handler, slow=True, needs_links=True)
 
 
 LINKED_API_TOOLS = [

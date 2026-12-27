@@ -172,3 +172,80 @@ def test_contract_pairs_are_checked_too_and_bad_input_is_refused(tmp_path, stack
     for bad in (None, [], [{}], [{"method": "GET", "path": ""}], [{"path": "/x"}] * 51):
         with pytest.raises(ValueError):
             callers_of_routes("api", bad, store=store, code=code)
+
+
+def test_code_that_was_not_read_is_no_evidence_of_an_unused_route(contracts, stacks):
+    choose_live("web", "main", None, store=stacks)
+    cut = "1 file(s) could not be read this time."
+    live, newest = ui_map(("GET", "/cart/summary")), ui_map(("POST", "/orders"))
+    found = ask(contracts, stacks, {"rev_m": live, "rev_n": {**newest, "incomplete": [cut]}}, "GET /cart/summary")
+    assert found["checked"] and cut in found["incomplete"]
+    assert [(caller["when"], caller["gone_in_newest"]) for caller in found["callers"]] == [("now", False)]      # it may only be unread
+    found = ask(contracts, stacks, {"rev_m": {**live, "incomplete": [cut]}, "rev_n": newest}, "POST /orders")
+    assert [caller["when"] for caller in found["callers"]] == ["live_unknown"] and cut in found["incomplete"]
+    assert ask(contracts, stacks, {"rev_m": live, "rev_n": newest}, "GET /cart/summary")["incomplete"] is None
+
+
+def test_every_asked_route_a_request_may_reach_gets_it(contracts, stacks):
+    names = ["orders", "carts", "users", "items", "pays"]
+    back = [{**ROUTES[0], "path": f"/api/{name}/{{id}}", "handler": name} for name in names]
+    maps = {"rev_n": ui_map(("GET", "/api/{resource}/{id}"))}
+    found = ask(contracts, stacks, maps, *(f"GET /api/{name}/{{id}}" for name in names), back=back)["callers"]
+    assert {(caller["route"], caller["possible"]) for caller in found} == {(f"GET /api/{name}/{{id}}", True) for name in names}
+
+
+def test_a_request_whose_method_is_decided_at_run_time_may_call_any_method(contracts, stacks):
+    unknown = ui_map(("GET", "/orders"))
+    unknown["http_calls"][0]["method_unknown"] = True
+    [caller] = ask(contracts, stacks, {"rev_n": unknown}, "POST /orders")["callers"]
+    assert (caller["request"], caller["possible"]) == ("ANY /orders", True)
+
+
+def test_a_request_no_component_of_a_workspace_makes_is_still_a_caller(contracts, stacks):
+    apart = {**ui_map(), "unreached_calls": [{"id": 7, "method": "POST", "url": "/orders", "file": "libs/api.ts", "line": 3}]}
+    [caller] = ask(contracts, stacks, {"rev_n": apart}, "POST /orders")["callers"]
+    assert (caller["files"], caller["components"]) == ([{"file": "libs/api.ts", "line": 3}], [])
+
+
+# ── which commit is newest ───────────────────────────────────────────────────
+
+def dated(name, branch, committed_at, created_at="2026-12-27 10:00:00.000000", **more):
+    return {**revision(name, branch), "commit": {"branch": branch, "committed_at": committed_at}, "created_at": created_at, **more}
+
+
+def test_an_old_commit_indexed_late_is_neither_newest_nor_live(stacks):
+    rows = [dated("a", "main", "2026-12-01T09:00:00+03:30"), dated("b", "main", "2026-12-26T01:00:00+03:30"), dated("c", "main", "2026-12-25T23:00:00Z")]
+    choose_live("web", "main", None, store=stacks)
+    registry = Registry({"web": rows})
+    assert shown(registry, stacks) == (["rev_c", "rev_c"], None)                            # 23:00Z is after 01:00+03:30
+    assert kept_revisions("web", registry=registry, store=stacks) == {"rev_c"}
+    rows.insert(0, dated("d", "main", None, created_at="2026-12-26 08:00:00.000000"))       # no commit time: when it was indexed
+    assert shown(registry, stacks)[0] == ["rev_d", "rev_d"]
+
+
+def test_a_commit_fast_forwarded_to_the_live_branch_is_live(tmp_path, stacks):
+    from telemetry.registry import SnapshotRegistry
+    from telemetry.snapshot import Snapshot
+
+    registry = SnapshotRegistry(tmp_path / "registry")
+    old, new = Snapshot("web", "a" * 40, "1" * 64), Snapshot("web", "b" * 40, "2" * 64)
+    registry.register(old, commit={"branch": "main", "committed_at": "2026-12-01T00:00:00Z"})
+    registry.register(new, commit={"branch": "develop", "committed_at": "2026-12-02T00:00:00Z", "author": "Amin"})
+    for snapshot in (old, new):
+        registry.transition(snapshot, "ready")
+    choose_live("web", "main", None, store=stacks)
+    live = lambda: versions("web", registry=registry, store=stacks)["live"]["commit_sha"]   # noqa: E731
+    assert live() == "a" * 40
+    for branch in ("main", "main", "develop"):                                              # main was moved to it and synced
+        registry.register(new, commit={"branch": branch, "author": "Someone else"})
+    row = registry.get("web", "b" * 40)
+    assert (row["branches"], row["commit"]["author"], live()) == (["develop", "main"], "Amin", "b" * 40)
+    assert live_options("web", registry=registry, store=stacks)["branches"] == ["develop", "main"]
+
+
+def test_a_link_is_read_from_the_newest_commit_not_from_a_working_tree(tmp_path, stacks):
+    from projects.frontend.linked_code import LinkedCode
+
+    read = lambda rows: LinkedCode(registry=Registry({"web": rows}), source_resolver=object(), cache_dir=tmp_path, stack_store=stacks).revision("web")["revision_id"]   # noqa: E731
+    assert read(WEB) == "rev_n"
+    assert read(WEB[:1]) == "rev_t"                                                         # an uploaded project has nothing else

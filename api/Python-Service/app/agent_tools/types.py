@@ -78,6 +78,7 @@ class ToolDefinition:
     handler: Handler = field(compare=False, repr=False)
     tool_id: str | None = None
     timeout_seconds: float | None = None
+    slow: bool = False                # may use the longer limit for slow tools; for built-in tools only
     max_output_bytes: int | None = None
     needs_links: bool = False         # offered only when the chat may read a linked project
     # Recorded in the answer trace; built-in tools report their backing binary instead.

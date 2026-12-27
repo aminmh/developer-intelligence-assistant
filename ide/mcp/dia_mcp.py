@@ -39,6 +39,8 @@ PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MAX_FINDINGS = 20
 MAX_EXISTING = 20
 MAX_LISTED = 20
+ROUTES_PER_REQUEST = 50     # the server's limit for one callers check
+MAX_CHECKED_ROUTES = 200
 MAX_WAIT_SECONDS = 600
 MAX_JUNIT_BYTES = 5 * 1024 * 1024
 POLL_SECONDS = 5
@@ -1222,22 +1224,35 @@ def _handoff_tool(name: str, args: dict[str, Any], client: Client, project: str)
 
 def _front_end_callers(client: Any, base_path: str, routes: list[dict[str, Any]]) -> dict[str, Any]:
     """The linked front ends that call the impacted routes; {} when none is linked. It never fails the impact itself."""
-    asked = [{"method": route.get("method") or "ANY", "path": route["path"]} for route in routes[:MAX_LISTED * 2] if route.get("path")]
+    asked = [{"method": route.get("method") or "ANY", "path": route["path"]} for route in routes if route.get("path")]
     if not asked:
         return {}
-    try:
-        found = client.request("POST", f"{base_path}/route-callers", {"routes": asked}, timeout=100)
-    except (ToolError, OSError) as exc:
-        return {"front_end_callers": {"could_not_check": str(exc)}}
-    if not found.get("front_ends") and not found.get("hidden"):
-        return {}
+    rows, notes, failed, answered = [], [], "", 0
+    while answered < min(len(asked), MAX_CHECKED_ROUTES):
+        group = asked[answered:min(answered + ROUTES_PER_REQUEST, MAX_CHECKED_ROUTES)]
+        try:
+            found = client.request("POST", f"{base_path}/route-callers", {"routes": group}, timeout=100)
+        except (ToolError, OSError) as exc:
+            failed = str(exc)
+            break
+        if not found.get("front_ends") and not found.get("hidden"):
+            return {}
+        rows += found.get("routes") or []
+        notes += [note for note in found.get("notes") or [] if note not in notes]
+        answered += len(group)
+    if not answered:
+        return {"front_end_callers": {"could_not_check": failed}}
+    skipped = [f"{route['method'].upper()} {route['path']}" for route in asked[answered:]]
+    if skipped:
+        notes.append(f"{len(skipped)} of {len(asked)} routes were not checked: {failed or f'only the first {MAX_CHECKED_ROUTES} are checked at once.'}")
     called = [{"route": row["route"], "callers": [{key: caller.get(key) for key in (
         "project_id", "request", "when", "gone_in_newest", "possible", "found_by", "screens", "components", "files")} for caller in row["callers"][:MAX_LISTED]],
-        "callers_total": len(row["callers"])} for row in found.get("routes") or [] if row["status"] == "called"]
+        "callers_total": len(row["callers"])} for row in rows if row["status"] == "called"]
+    more = [row["route"] for row in called[MAX_LISTED * 2:]]
+    named = lambda status: [row["route"] for row in rows if row["status"] == status]  # noqa: E731
     return {"front_end_callers": {
-        "called": called, "no_caller_found": [row["route"] for row in found["routes"] if row["status"] == "none"],
-        "not_called_by_newest_live_unknown": [row["route"] for row in found["routes"] if row["status"] == "none_in_newest"],
-        "could_not_check": [row["route"] for row in found["routes"] if row["status"] == "unchecked"], "notes": found.get("notes") or [],
+        "called": called[:MAX_LISTED * 2], **({"also_called": more} if more else {}), "no_caller_found": named("none"),
+        "not_called_by_newest_live_unknown": named("none_in_newest"), "could_not_check": named("unchecked") + skipped, "notes": notes,
         "meaning": ("when=now: the live front end calls it, so a breaking change reaches users now. possible=true: the address may belong to this route. when=next_release: only the newest front end calls it. "
                     "when=live_unknown: the live version is not known. gone_in_newest: release the front end first. "
                     "could_not_check and not_called_by_newest_live_unknown are not the same as unused.")}}
@@ -1285,7 +1300,8 @@ def call_tool(name: str, args: dict[str, Any], client: Client, *, remote: Callab
                                                      "coverage", "truncated")} | _front_end_callers(client, base_path, prediction.get("routes") or []) | {
             "impacted": (prediction.get("impacted") or [])[:MAX_LISTED * 2],
             "impacted_total": len(prediction.get("impacted") or []),
-            "routes": (prediction.get("routes") or [])[:MAX_LISTED * 2], "tests": prediction.get("tests") or []}
+            "routes": (prediction.get("routes") or [])[:MAX_LISTED * 2], "routes_total": len(prediction.get("routes") or []),
+            "tests": prediction.get("tests") or []}
     if name == "submit_test_results":
         verification_id = args.get("verification_id")
         if not isinstance(verification_id, str) or not verification_id:

@@ -51,9 +51,11 @@ test('a route is said to be live, coming, unknown, unused or unchecked, never on
   assert.match(maybe(caller('GET /salaries', 'live_unknown', { possible: true })).text, /^Possibly called by the newest front end/);
   const none = readableCallers({ ...body, front_ends: [{ ...web, callers: [], callers_total: 0 }] }, () => true);
   assert.equal(callersOf(none, at('/salaries')).text, 'No caller found');
-  for (const end of [{ ...web, callers: [], checked: false, reason: 'No parser.' }, { ...web, callers: [], callers_total: 101 }]) {
+  for (const end of [{ ...web, callers: [], checked: false, reason: 'No parser.' }, { ...web, callers: [], callers_total: 101 },
+    { ...web, callers: [], callers_total: 0, incomplete: 'Its code was read only in part: 1 file(s) were skipped.' }]) {
     assert.equal(callersOf(readableCallers({ ...body, front_ends: [end] }, () => true), at('/salaries')).text, 'Could not check');
   }
+  assert.match(readableCallers({ ...body, front_ends: [{ ...web, incomplete: 'Its code was read only in part.' }] }, () => true).notes[0], /read only in part\.$/);
   const unknown = readableCallers({ ...body, front_ends: [{ ...web, live: null, live_unknown: 'No live branch was chosen.', unresolved_requests: 6, callers: [caller('GET /salaries', 'live_unknown')], callers_total: 1 }] }, () => true);
   assert.match(callersOf(unknown, at('/salaries')).text, /live version is unknown/);
   // The live front end may still call it: this is not "No caller found".

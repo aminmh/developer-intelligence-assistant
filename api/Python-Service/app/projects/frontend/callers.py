@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from projects.api_paths import path_key
-from projects.frontend.handlers import match_handlers
+from projects.frontend.handlers import match_handlers, request_method
 from projects.frontend.linked import linked_projects
 from projects.frontend.linked_code import LinkedCode, LinkedCodeUnavailable
 from projects.linked_versions import versions
@@ -51,19 +51,21 @@ def _callers(ui_maps: list[dict[str, Any]], asked: list[dict[str, str]], routes:
     unresolved = 0
     for ui_map in ui_maps:
         reach, by_key = Reach(ui_map), {}
-        for call in ui_map["http_calls"]:
+        apart = ui_map.get("unreached_calls") or []                # in a workspace: no component or route makes these
+        for number, call in enumerate([*ui_map["http_calls"], *apart]):
             if not call.get("url"):
                 unresolved += 1
                 continue
-            for match in match_handlers(call["method"], call["url"], routes):
+            method = request_method(call)
+            for match in match_handlers(method, call["url"], routes, limit=None):       # a cut would hide a caller of an asked route
                 if match["handler"].startswith("asked:") and match["file"] is None:
-                    key = (int(match["handler"].split(":")[1]), f"{call['method']} {call['url']}")
-                    calls, _ = by_key.setdefault(key, ([], bool(match.get("possible"))))
-                    calls.append(call)
-        for key, (calls, possible) in by_key.items():
+                    key = (int(match["handler"].split(":")[1]), f"{method} {call['url']}")
+                    calls, alone, _ = by_key.setdefault(key, ([], [], bool(match.get("possible"))))
+                    (calls if number < len(ui_map["http_calls"]) else alone).append(call)
+        for key, (calls, alone, possible) in by_key.items():
             reached = reach.of(calls)
             entry = found.setdefault(key, {"possible": possible, "found_by": ui_map.get("found_by"), "files": [], "components": [], "screens": []})
-            entry["files"] += [{"file": call["file"], "line": call["line"]} for call in reached["calls"]]
+            entry["files"] += [{"file": call["file"], "line": call["line"]} for call in [*reached["calls"], *alone]]
             entry["components"] += [{"name": item["name"], "file": item["file"], **({"through_imports": True} if item.get("through_imports") else {})}
                                     for item in reached["components"]]
             entry["screens"] += [{"path": path, "app": ui_map.get("app") or None} for path in sorted(reached["routes"])]
@@ -83,18 +85,21 @@ def _short(entry: dict[str, Any]) -> dict[str, Any]:
 def _front_end(project_id: str, asked: list[dict[str, str]], routes: list[dict[str, Any]], code: LinkedCode) -> dict[str, Any]:
     chosen = versions(project_id, registry=code.registry, store=code.stack_store)
     result: dict[str, Any] = {"project_id": project_id, "checked": False, "reason": None, "live": chosen["live"], "newest": chosen["newest"],
-                              "live_unknown": chosen["live_unknown"], "unresolved_requests": 0, "callers": [], "callers_total": 0}
+                              "live_unknown": chosen["live_unknown"], "incomplete": None, "unresolved_requests": 0, "callers": [], "callers_total": 0}
     if not chosen["newest"]:
         return {**result, "reason": "It has no indexed revision yet."}
     read: dict[str, dict[tuple[int, str], dict[str, Any]]] = {}
+    unread: dict[str, list[str]] = {}                   # version -> which part of its code was not read
     for version in ("newest", "live"):
         if not chosen[version]:
             continue
         if version == "live" and "newest" in read and chosen["live"]["revision_id"] == chosen["newest"]["revision_id"]:
-            read["live"] = read["newest"]
+            read["live"], unread["live"] = read["newest"], unread["newest"]
             continue
         try:
-            read[version], unresolved = _callers(code.ui_maps(project_id, chosen[version]["revision_id"])["maps"], asked, routes)
+            maps = code.ui_maps(project_id, chosen[version]["revision_id"])["maps"]
+            read[version], unresolved = _callers(maps, asked, routes)
+            unread[version] = list(dict.fromkeys(reason for ui_map in maps for reason in ui_map.get("incomplete") or []))
             result["unresolved_requests"] = max(result["unresolved_requests"], unresolved)
         except LinkedCodeUnavailable as exc:
             if version == "newest":
@@ -103,13 +108,16 @@ def _front_end(project_id: str, asked: list[dict[str, str]], routes: list[dict[s
                 result |= {"live": None, "live_unknown": f"Its live code could not be read: {exc}"}
     live, newest = read.get("live"), read.get("newest", {})
     result["checked"] = "newest" in read
+    parts = list(dict.fromkeys(reason for reasons in unread.values() for reason in reasons))
+    result["incomplete"] = f"Its code was read only in part: {' '.join(parts)}" if parts else None
     still_called = {route for route, _request in newest}
     callers = []
     for key in sorted({*(live or {}), *newest}):
-        when = LIVE_UNKNOWN if live is None else NOW if key in live else NEXT_RELEASE
+        # Code that was not read may hold the call: its absence is then no evidence.
+        when = LIVE_UNKNOWN if live is None or (key not in live and unread["live"]) else NOW if key in live else NEXT_RELEASE
         callers.append({"route": f"{asked[key[0]]['method']} {asked[key[0]]['path']}", "request": key[1], "when": when,
                         # The live code calls it and the newest does not: releasing the front end first is enough.
-                        "gone_in_newest": "newest" in read and when == NOW and key[0] not in still_called,
+                        "gone_in_newest": "newest" in read and not unread["newest"] and when == NOW and key[0] not in still_called,
                         **_short((live or {}).get(key) or newest[key])})
     return {**result, "callers": callers[:MAX_CALLERS], "callers_total": len(callers)}
 

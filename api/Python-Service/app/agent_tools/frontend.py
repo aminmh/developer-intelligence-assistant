@@ -16,9 +16,11 @@ _MAX_APPS = 12
 
 
 def _requests(ui_map: dict[str, Any], component: dict[str, Any]) -> list[str]:
+    from projects.frontend.handlers import request_method
+
     ids = [*component.get("http_calls", []), *component.get("via_imports", [])]
     calls = [ui_map["http_calls"][index] for index in dict.fromkeys(ids) if index < len(ui_map["http_calls"])]
-    return [f"{call['method']} {call['url'] or '(dynamic: ' + call['raw'][:60] + ')'}" for call in calls[:_MAX_REQUESTS]]
+    return [f"{request_method(call)} {call['url'] or '(dynamic: ' + call['raw'][:60] + ')'}" for call in calls[:_MAX_REQUESTS]]
 
 
 def _ui_map(arguments: dict[str, Any], context: ToolContext) -> str:
@@ -34,17 +36,25 @@ def _ui_map(arguments: dict[str, Any], context: ToolContext) -> str:
         # A repository may hold several applications; the first one alone would hide most of it.
         workspaces = {app["workspace"] for app in first["apps"] if "workspace" in app}
         roots = [app["root"] for app in first["apps"] if app["root"] not in workspaces]   # its members show all of a workspace
-        maps = [first] if len(roots) < 2 else [ui_map_for_revision(context.project_id, context.revision_id, root) for root in roots[:_MAX_APPS]]
     except (UiMapUnavailable, ValueError) as exc:
         raise ToolCallRejected("no_ui_map", str(exc)) from exc
+    maps, unread = ([first] if len(roots) < 2 else []), []
+    for root in roots[:_MAX_APPS] if len(roots) > 1 else []:
+        try:
+            maps.append(ui_map_for_revision(context.project_id, context.revision_id, root))
+        except (UiMapUnavailable, ValueError) as exc:           # the other applications are still worth showing
+            unread.append(f"(application {root or '(repository root)'} could not be read: {exc})")
+    if not maps:
+        raise ToolCallRejected("no_ui_map", " ".join(unread))
     needle, seen, parts = str(arguments.get("search") or "").casefold(), set(), []
     for ui_map in maps:
         text, found = _one_map(from_repository_root(ui_map), needle, seen, _MAX_ROUTES // len(maps) if not needle else _MAX_ROUTES)
-        if found or not needle or len(maps) == 1:
-            parts.append((f"== Application {ui_map['app'] or '(repository root)'}\n" if len(maps) > 1 else "") + text)
+        if found or not needle or len(roots) < 2:
+            parts.append((f"== Application {ui_map['app'] or '(repository root)'}\n" if len(roots) > 1 else "") + text)
     if len(roots) > _MAX_APPS:
-        parts.append(f"(only the first {_MAX_APPS} of {len(roots)} applications were read)")
-    return "\n\n".join(parts) or f"Nothing in the {len(maps)} applications matches '{arguments['search']}': {', '.join(ui_map['app'] or '.' for ui_map in maps)}."
+        unread.append(f"(only the first {_MAX_APPS} of {len(roots)} applications were read)")
+    parts = parts or [f"Nothing in the {len(maps)} application{'' if len(maps) == 1 else 's'} matches '{arguments['search']}': {', '.join(ui_map['app'] or '.' for ui_map in maps)}."]
+    return "\n\n".join([*parts, *unread])
 
 
 def _one_map(ui_map: dict[str, Any], needle: str, seen: set[tuple[str, str]], max_routes: int) -> tuple[str, bool]:

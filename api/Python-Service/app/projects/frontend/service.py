@@ -25,7 +25,7 @@ from projects.ui_source.workspace import app_view
 from telemetry.snapshot import ui_graph_collection
 
 logger = logging.getLogger(__name__)
-_APP_ROOT = re.compile(r"^[A-Za-z0-9_.@-]+(/[A-Za-z0-9_.@-]+){0,3}$")
+MAX_APP_ROOT = 500
 
 
 class UiMapUnavailable(LookupError):
@@ -81,7 +81,8 @@ def ui_map_for_revision(project_id: str, revision_id: str | None = None, app_roo
         registry = default_registry()
     if source_resolver is None:
         from agent_tools.source import resolve_source as source_resolver
-    if app_root and (not _APP_ROOT.match(app_root) or ".." in app_root.split("/")):
+    # Any folder name an application was found under is fine: below it is only compared with those, never opened.
+    if app_root and (len(app_root) > MAX_APP_ROOT or not app_root.isprintable() or {"", ".", ".."} & set(app_root.split("/"))):
         raise ValueError("Invalid application folder.")
 
     revision = (registry.get_by_revision_id(project_id, revision_id) if revision_id

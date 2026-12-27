@@ -29,6 +29,8 @@ export interface FrontEnd {
   live_unknown?: string | null;
   newest?: Version | null;
   unresolved_requests?: number;
+  /** Which part of its code was not read, so a caller may be missing. */
+  incomplete?: string | null;
 }
 
 export interface RouteCallers {
@@ -56,7 +58,7 @@ function note(end: FrontEnd): string[] {
   const live = end.live ? `live = ${end.live.chosen_by}${end.live.commit_sha ? ` (${short(end.live.commit_sha)})` : ''}` : `live is unknown: ${end.live_unknown || 'it was not chosen.'}`;
   const newest = end.checked ? `newest = ${short(end.newest?.commit_sha) || 'newest indexed revision'}` : end.reason || 'its newest code could not be read.';
   const unread = end.unresolved_requests ? ` ${end.unresolved_requests} of its requests build their address at run time and could not be checked.` : '';
-  return [`${end.project_id}: ${live}${live.endsWith('.') ? '' : ';'} ${newest}${newest.endsWith('.') ? '' : '.'}${unread}`];
+  return [`${end.project_id}: ${live}${live.endsWith('.') ? '' : ';'} ${newest}${newest.endsWith('.') ? '' : '.'}${unread}${end.incomplete ? ` ${end.incomplete}` : ''}`];
 }
 
 /** Python's answer without the front ends `canRead` refuses, and one status per route. */
@@ -66,7 +68,7 @@ export function readableCallers(body: any, canRead: (projectId: string) => boole
   const hidden = all.length - readable.length;
   const callers: RouteCaller[] = readable.flatMap((end) => (end.callers || []).map((caller: any) => ({ ...caller, project_id: end.project_id })));
   const cut = readable.some((end) => (end.callers_total || 0) > (end.callers || []).length);
-  const complete = !hidden && !cut && readable.every((end) => end.checked);
+  const complete = !hidden && !cut && readable.every((end) => end.checked && !end.incomplete);
   const liveKnown = readable.every((end) => end.live && !end.live_unknown);
   return {
     project_id: String(body?.project_id || ''), hidden,

@@ -196,3 +196,19 @@ def test_the_two_api_tools_stay_inside_the_allowed_projects(tmp_path, monkeypatc
             handler({"method": "GET", "path": "/x"}, ToolContext(workflow="chat", project_id="web"))
     with pytest.raises(ToolCallRejected):
         linked_context(CONTEXT, "payroll")
+
+
+def test_api_tools_with_an_unknown_method_and_with_partly_read_code(monkeypatch, consents):
+    import agent_tools.linked_api as linked_api
+
+    route = {"method": "POST", "path": "/api/orders", "handler": "Orders::store", "file": "o.php", "line": 3, "declared": "", "symbols": [], "span": None, "found_by": "parser"}
+    code = SimpleNamespace(routes=lambda *_args: {"routes": [route]}, revision=lambda *_args: {}, source=lambda *_args: SimpleNamespace(path="/none"))
+    monkeypatch.setattr("projects.frontend.linked_code.LinkedCode", lambda: code)
+    monkeypatch.setattr("projects.frontend.handlers.handler_source", lambda *_args: {})
+    [row] = linked_api._handler({"method": "ANY", "path": "/api/orders"}, CONTEXT)["back_ends"]
+    assert [(item["handler"], item["possible"]) for item in row["handlers"]] == [("Orders::store", True)] and "note" not in row
+
+    end = {"project_id": "web", "checked": True, "reason": None, "incomplete": "Its code was read only in part: x", "live_unknown": None, "callers": []}
+    monkeypatch.setattr("projects.frontend.callers.callers_of_routes", lambda *_args, **_options: {"front_ends": [end]})
+    [found] = linked_api._callers({"method": "POST", "path": "/api/orders"}, CONTEXT)["front_ends"]
+    assert found["could_not_check"] == end["incomplete"] and "note" not in found

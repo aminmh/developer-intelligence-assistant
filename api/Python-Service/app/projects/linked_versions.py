@@ -7,6 +7,7 @@ and the newest is never shown as live. Spec: @.archcore/linked-repositories/link
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 MAX_NAME = 200
@@ -28,13 +29,35 @@ def _stores(registry: Any, store: Any) -> tuple[Any, Any]:
 
 
 def _committed(project_id: str, registry: Any) -> list[dict[str, Any]]:
-    """Ready revisions of a commit, newest first. A working tree is on a branch too, but nobody released it."""
-    return [row for row in registry.project_revisions(project_id)
+    """Ready revisions of a commit, newest commit first. A working tree is on a branch too, but nobody released it."""
+    rows = [row for row in registry.project_revisions(project_id)
             if row.get("state") == "ready" and row.get("source_kind") == "git" and not row.get("dirty")]
+    return sorted(rows, key=_when, reverse=True)
+
+
+def _when(row: dict[str, Any]) -> datetime:
+    """When it was committed. An old commit may be indexed late, so the time of indexing only stands in for it."""
+    for value in ((row.get("commit") or {}).get("committed_at"), row.get("created_at")):
+        try:
+            found = datetime.fromisoformat(value)
+        except (TypeError, ValueError):
+            continue
+        return found if found.tzinfo else found.replace(tzinfo=timezone.utc)
+    return datetime.min.replace(tzinfo=timezone.utc)
 
 
 def _branch(row: dict[str, Any]) -> str | None:
     return (row.get("commit") or {}).get("branch")
+
+
+def _branches(row: dict[str, Any]) -> list[str]:
+    """Every branch the commit was synced from: a fast-forward puts the same commit on a second one."""
+    return list(dict.fromkeys(name for name in (_branch(row), *(row.get("branches") or [])) if name))
+
+
+def newest_revision(project_id: str, registry: Any) -> dict[str, Any] | None:
+    """The newest commit, never somebody's working tree; an uploaded project has no commits, so its newest upload."""
+    return next(iter(_committed(project_id, registry)), None) or registry.latest_ready(project_id)
 
 
 def _running(project_id: str, environment: str, registry: Any) -> list[str]:
@@ -59,7 +82,7 @@ def live_revision(project_id: str, *, registry: Any = None, store: Any = None) -
             return found, f"running in {environment}"
         if not branch:
             raise LiveVersionUnknown(f"Runtime monitoring sees nothing running in {environment} now.")
-    found = next((row for row in rows if _branch(row) == branch), None)
+    found = next((row for row in rows if branch in _branches(row)), None)
     if found is None:
         raise LiveVersionUnknown(f"No commit of {branch} is indexed.")
     return found, f"newest indexed commit on {branch}"
@@ -73,8 +96,7 @@ def _shown(row: dict[str, Any], chosen_by: str) -> dict[str, Any]:
 def versions(project_id: str, *, registry: Any = None, store: Any = None) -> dict[str, Any]:
     """``live`` and ``newest``, each None when unknown; ``live_unknown`` says why there is no live version."""
     registry, store = _stores(registry, store)
-    committed = _committed(project_id, registry)
-    newest = committed[0] if committed else registry.latest_ready(project_id)      # an uploaded project has no commits
+    newest = newest_revision(project_id, registry)
     result = {"live": None, "live_unknown": None, "newest": _shown(newest, "newest indexed revision") if newest else None}
     try:
         result["live"] = _shown(*live_revision(project_id, registry=registry, store=store))
@@ -88,7 +110,7 @@ def live_options(project_id: str, *, registry: Any = None, store: Any = None) ->
     registry, store = _stores(registry, store)
     choice = store.live_choice(project_id) or {}
     return {"project_id": project_id, "choice": {"branch": choice.get("branch"), "environment": choice.get("environment")},
-            "branches": list(dict.fromkeys(name for row in _committed(project_id, registry) if (name := _branch(row)))),
+            "branches": list(dict.fromkeys(name for row in _committed(project_id, registry) for name in _branches(row))),
             "environments": sorted({row["environment"] for row in registry.running_deployments(project_id) if row["environment"]}),
             **versions(project_id, registry=registry, store=store)}
 
@@ -111,7 +133,7 @@ def kept_revisions(project_id: str, *, registry: Any = None, store: Any = None) 
     if not choice:
         return set()
     # The branch's newest too: it is live again as soon as monitoring stops reporting the environment.
-    kept = set([row["revision_id"] for row in _committed(project_id, registry) if choice["branch"] and _branch(row) == choice["branch"]][:1])
+    kept = set([row["revision_id"] for row in _committed(project_id, registry) if choice["branch"] in _branches(row)][:1])
     try:
         kept.add(live_revision(project_id, registry=registry, store=store)[0]["revision_id"])
     except LiveVersionUnknown:

@@ -195,3 +195,42 @@ def test_routes_are_read_from_the_manifest_above_a_decided_source_folder(tmp_pat
         "app/routers/orders.py": "from fastapi import APIRouter\nrouter = APIRouter(prefix='/orders')\n@router.get('/{id}')\ndef show(id: int): ...\n"})
     routes = backend_routes(tmp_path / "py", application=("app", "fastapi"))["routes"]
     assert [(route["method"], route["path"], route["file"]) for route in routes] == [("GET", "/api/orders/{id}", "app/routers/orders.py")]
+
+
+def test_a_reader_that_is_not_a_name_is_refused_and_asked_again(tmp_path, store):
+    model = Model({"applications": [{**BACK, "routes_reader": ["laravel"]}]}, {"applications": [BACK]})
+    found = service.stack_of("shop", source(tmp_path / "shop", SHOP), store=store, model_call=model)
+    assert found["applications"][0]["routes_reader"] == "laravel" and "not a routes_reader" in model.prompts[1]
+
+
+def test_an_answer_that_was_cut_off_is_never_stored_as_nothing(tmp_path, store):
+    """The JSON parser then returns the last whole object inside the answer: one item, without the list."""
+    ruby = source(tmp_path / "ruby", RUBY)
+    ask = lambda model: extract.extract("shop", ruby, APP, extract.ROUTES, store=store, model_call=model)   # noqa: E731
+    for cut in ({"file": "app.rb", "line": 4}, {"files": "app.rb"}):
+        with pytest.raises(StackUnavailable, match="no readable answer"):
+            ask(Model(cut))
+    with pytest.raises(StackUnavailable, match="no readable answer"):
+        ask(Model({"files": ["app.rb"]}, item()))
+    model = Model({"items": [item()]})
+    assert [route["path"] for route in ask(model)["items"]] == ["/api/orders/{id}"] and len(model.prompts) == 1
+
+
+def test_a_batch_that_was_cut_off_is_asked_in_halves(tmp_path, store):
+    two = source(tmp_path / "two", {"a.rb": "get '/orders' do\n", "b.rb": "get '/carts' do\n"})
+    route = lambda name, file: {"method": "GET", "path": name, "file": file, "line": 1}   # noqa: E731
+    ask = lambda model: extract.extract("shop", two, APP, extract.ROUTES, store=store, model_call=model)   # noqa: E731
+    model = Model({"files": ["a.rb", "b.rb"]}, route("/carts", "b.rb"), {"items": [route("/orders", "a.rb")]}, route("/carts", "b.rb"))
+    found = ask(model)
+    assert [entry["path"] for entry in found["items"]] == ["/orders"]
+    assert found["incomplete"] == found["notes"] and "1 file(s) could not be read this time" in found["notes"][0]
+    again = Model({"items": [route("/carts", "b.rb")]})                                     # only the half that is missing
+    found = ask(again)
+    assert ([entry["path"] for entry in found["items"]], found["incomplete"], len(again.prompts)) == (["/orders", "/carts"], [], 1)
+
+
+def test_files_beyond_the_limit_are_said_to_be_unread(tmp_path, store, monkeypatch):
+    monkeypatch.setattr(extract, "MAX_PICKED", 1)
+    two = source(tmp_path / "two", {"a.rb": "get '/orders' do\n", "b.rb": "get '/carts' do\n"})
+    model = Model({"files": ["a.rb", "b.rb"]}, {"items": []})
+    assert extract.extract("shop", two, APP, extract.ROUTES, store=store, model_call=model)["incomplete"] == ["Only the 1 most likely of 2 source files were read."]

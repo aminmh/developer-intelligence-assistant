@@ -46,7 +46,9 @@ class LinkedCode:
             self.stack_store = default_store()
 
     def revision(self, project_id: str, revision_id: str | None = None) -> dict[str, Any]:
-        found = self.registry.get_by_revision_id(project_id, revision_id) if revision_id else self.registry.latest_ready(project_id)
+        from projects.linked_versions import newest_revision
+
+        found = self.registry.get_by_revision_id(project_id, revision_id) if revision_id else newest_revision(project_id, self.registry)
         if not found or found.get("state") != "ready":
             raise LinkedCodeUnavailable("It has no indexed revision yet." if not revision_id else "The revision is not indexed.")
         return found
@@ -132,7 +134,7 @@ class LinkedCode:
                 calls = [{"id": number, "method": item["method"], "url": item["path"], "file": item["file"], "line": item["line"],
                           "symbol": item["name"]} for number, item in enumerate(found["items"])]
                 maps.append({"app": application["root"], "components": [], "routes": [], "http_calls": calls, "notes": found["notes"],
-                             "found_by": FOUND_BY_AI})
+                             "incomplete": found["incomplete"], "found_by": FOUND_BY_AI})
         return {"maps": maps, "revision_id": revision["revision_id"], "commit_sha": revision.get("commit_sha"), "framework": _named(applications)}
 
 
@@ -145,4 +147,4 @@ def from_repository_root(ui_map: dict[str, Any]) -> dict[str, Any]:
     if not root:
         return ui_map
     return {**ui_map, **{part: [{**item, "file": f"{root}/{item['file']}"} if item.get("file") else item for item in ui_map.get(part) or []]
-                         for part in ("components", "http_calls", "routes")}}
+                         for part in ("components", "http_calls", "unreached_calls", "routes")}}

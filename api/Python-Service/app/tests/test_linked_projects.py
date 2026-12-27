@@ -54,7 +54,7 @@ def linked_code(tmp_path, monkeypatch, *, web_calls, applications=None):
         choose_stack(name, sources[name], [application], store=stacks)
     revision = lambda name, revision_id=None: {"revision_id": f"rev_{name}", "state": "ready", "commit_sha": name * 8} if name in sources else None
     monkeypatch.setattr("projects.frontend.service.ui_map_for_revision", lambda name, *_args, **_options: {"http_calls": web_calls, "components": [], "routes": []})
-    return LinkedCode(registry=SimpleNamespace(latest_ready=revision, get_by_revision_id=revision), cache_dir=tmp_path / "cache", stack_store=stacks,
+    return LinkedCode(registry=SimpleNamespace(latest_ready=revision, project_revisions=lambda _name: [], get_by_revision_id=revision), cache_dir=tmp_path / "cache", stack_store=stacks,
                       source_resolver=lambda context: sources[context.project_id])
 
 

@@ -63,7 +63,7 @@ def check(applications: Any, *, folders: Iterable[str], files: Iterable[str] | N
         for name, serves in (("routes_reader", "backend"), ("requests_reader", "frontend")):
             if item.get(name) is None:
                 continue
-            if item[name] not in readers[name]:
+            if not isinstance(item[name], str) or item[name] not in readers[name]:
                 raise InvalidDecision(f"{item[name]!r} is not a {name}.")
             if role not in (serves, "both"):
                 raise InvalidDecision(f"A {role} has no {name}.")

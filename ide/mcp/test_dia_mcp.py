@@ -99,7 +99,7 @@ class Stub:
                                     "impacted": [{"fqn": f"C{i}::d"} for i in range(60)], "routes": stub.impacted_routes,
                                     "tests": [{"fqn": "T::t"}], "coverage": "complete"}, 201
                 elif url.path.endswith("/route-callers"):
-                    body, status = stub.route_callers
+                    body, status = stub.route_callers(stub.requests[-1]["body"]) if callable(stub.route_callers) else stub.route_callers
                 elif url.path.endswith("/test-results"):
                     body, status = {**stub.verification("done"), "tests": {"state": "failed"}}, 200
                 elif url.path.endswith("/verifications") and self.command == "POST":
@@ -546,6 +546,25 @@ class ComponentImpactTest(unittest.TestCase):
         self.assertEqual((impact["prediction_id"], "Module off." in impact["front_end_callers"]["could_not_check"]), ("prd_1", True))
         self.stub.route_callers = ({"front_ends": [], "hidden": 0, "routes": []}, 200)
         self.assertNotIn("front_end_callers", self.data("get_impact", {"paths": ["src/Cart.php"]}))
+
+    def test_get_impact_checks_every_route_or_names_the_rest(self):
+        self.stub.impacted_routes = [{"method": "get", "path": f"/r{number}"} for number in range(120)]
+        self.stub.route_callers = lambda body: ({"front_ends": [{"project_id": "web"}], "notes": ["n"], "routes": [
+            {"route": f"{route['method'].upper()} {route['path']}", "status": "none", "callers": []} for route in body["routes"]]}, 200)
+        impact = self.data("get_impact", {"paths": ["src/Base.php"]})
+        found = impact["front_end_callers"]
+        self.assertEqual([len(call["body"]["routes"]) for call in self.stub.requests if call["path"].endswith("/route-callers")], [50, 50, 20])
+        self.assertEqual((len(found["no_caller_found"]), found["could_not_check"], found["notes"]), (120, [], ["n"]))
+        self.assertEqual((len(impact["routes"]), impact["routes_total"]), (40, 120))
+        self.stub.impacted_routes = [{"method": "GET", "path": f"/r{number}"} for number in range(230)]
+        found = self.data("get_impact", {"paths": ["src/Base.php"]})["front_end_callers"]
+        self.assertEqual((len(found["no_caller_found"]), len(found["could_not_check"]), found["could_not_check"][0]), (200, 30, "GET /r200"))
+        self.assertIn("30 of 230 routes were not checked", found["notes"][-1])
+        answer = self.stub.route_callers
+        self.stub.route_callers = lambda body: ({"detail": "Too slow."}, 502) if body["routes"][0]["path"] == "/r50" else answer(body)
+        found = self.data("get_impact", {"paths": ["src/Base.php"]})["front_end_callers"]
+        self.assertEqual((len(found["no_caller_found"]), len(found["could_not_check"])), (50, 180))
+        self.assertIn("Too slow.", found["notes"][-1])
 
     def test_component_impact_names_its_source(self):
         impact = self.data("get_component_impact", {"component": "OrderRow"})
