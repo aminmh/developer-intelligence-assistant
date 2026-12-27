@@ -536,10 +536,11 @@ class ComponentImpactTest(unittest.TestCase):
                   "possible": False, "found_by": "parser", "files": [], "components": [], "screens": [{"path": "/cart", "app": None}]}
         self.stub.impacted_routes = [{"method": "GET", "path": "/cart/total"}, {"method": "GET", "path": "/old"}, {"method": "GET", "path": "/x"}]
         self.stub.route_callers = ({"front_ends": [{"project_id": "shop-web"}], "hidden": 0, "notes": ["n"], "routes": [
-            {"route": "GET /cart/total", "status": "called", "callers": [caller]}, {"route": "GET /old", "status": "none", "callers": []},
+            {"route": "GET /cart/total", "status": "called", "callers": [caller]}, {"route": "GET /old", "status": "none", "callers": []}, {"route": "GET /maybe", "status": "none_in_newest", "callers": []},
             {"route": "GET /x", "status": "unchecked", "callers": []}]}, 200)
         found = self.data("get_impact", {"paths": ["src/Cart.php"]})["front_end_callers"]
         self.assertEqual((found["called"][0]["callers"][0]["when"], found["no_caller_found"], found["could_not_check"]), ("now", ["GET /old"], ["GET /x"]))
+        self.assertEqual(found["not_called_by_newest_live_unknown"], ["GET /maybe"])
         self.stub.route_callers = ({"detail": "Module off."}, 404)
         impact = self.data("get_impact", {"paths": ["src/Cart.php"]})                      # an older server still gives the impact
         self.assertEqual((impact["prediction_id"], "Module off." in impact["front_end_callers"]["could_not_check"]), ("prd_1", True))

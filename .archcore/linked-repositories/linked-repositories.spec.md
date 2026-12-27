@@ -38,7 +38,7 @@ Not covered: links between two back ends, automatic link suggestions, and the ID
 ### Impact
 
 6. The callers check MUST match each request against all routes of the back end before it keeps the asked ones.
-7. The callers check MUST label each caller as breaking now, at the next release, or with live unknown.
+7. The callers check MUST label each caller as live now, from the next release, or with live unknown, and mark a possible match as possible.
 8. The callers check MUST keep "no caller found" apart from "could not check".
 9. The callers check MUST report how many requests build their address at run time.
 10. Revision cleanup MUST keep the live revision of every linked project.
@@ -63,7 +63,7 @@ Not covered: links between two back ends, automatic link suggestions, and the ID
 ## Failure Behavior
 
 1. IF a side cannot be read, THEN the check MUST give the reason instead of an empty result.
-2. IF the live version is unknown, THEN the chat MUST read the newest and say so.
+2. IF the live version is unknown, THEN the chat MUST read the newest and say so, and the callers check MUST NOT report "no caller found".
 3. IF a linked project's source may not go to the model, THEN the chat MUST name the project it left out.
 4. IF linked projects cannot be resolved, THEN the chat MUST still answer about its own project.
 5. IF the stack cannot be decided, THEN the screen MUST ask an operator to choose it.
@@ -74,6 +74,7 @@ Not covered: links between two back ends, automatic link suggestions, and the ID
 |---|---|
 | 1-5 | @api/Python-Service/app/tests/test_stack_detection.py |
 | 6-10 | @api/Python-Service/app/tests/test_linked_versions_and_callers.py, @api/Python-Service/app/tests/test_linked_projects.py |
+| 7, 8 as shown | @web/tests/routeCallers.test.ts, @web/tests/regressionRoutesCallers.test.ts |
 | 11, 16 | @web/tests/linkedProjects.test.ts |
 | 12-14, 17 | @api/Python-Service/app/tests/test_linked_chat.py |
 | 15 | @web/tests/agentTools.test.ts |

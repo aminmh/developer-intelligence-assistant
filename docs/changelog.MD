@@ -1,7 +1,7 @@
 **Linked repositories**
 
 - Link a front-end project to the back-end project it calls, under **API contracts**. DIA shows how many of the front end's requests match a back-end route.
-- Before you change a back-end route, the Regression check and the coding-agent tool `get_impact` show which screens call it, and whether that breaks users now or at the next release. Choose each repository's live branch or environment first.
+- Before you change a back-end route, the Regression check and the coding-agent tool `get_impact` show which screens call it, and whether a breaking change would reach users now or at the next release. Choose each repository's live branch or environment first.
 - Chat can follow a request from a screen into the back end, and from a route back to its screens. Each link in the answer opens the right repository.
 - The external model decides what each repository holds, and an operator can correct it. It works only for projects that allow their source to go to that model.
 - In a workspace with several front-end applications, Chat now reads the UI map of all of them, not just the first.

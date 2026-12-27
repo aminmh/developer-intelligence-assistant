@@ -182,6 +182,7 @@ def test_the_two_api_tools_stay_inside_the_allowed_projects(tmp_path, monkeypatc
     assert end["callers"][0]["files"] == [{"cite": "web:src/a.ts:4"}]         # a linked file is named only with its project
     found = []
     [end] = tools._callers({"method": "GET", "path": "/orders"}, back_end)["front_ends"]
+    assert "live version is unknown" in end["note"] and "No caller was found" not in end["note"]
     assert "6 requests" in end["note"] and "not evidence that it is used" in end["note"]
     asked.pop()
     assert asked == [("api", {"web"}), ("api", {"web"})]

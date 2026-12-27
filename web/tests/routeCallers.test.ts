@@ -41,9 +41,14 @@ test('the web application asks the same way', async () => {
 
 test('a route is said to be live, coming, unknown, unused or unchecked, never one for another', () => {
   const all = readableCallers(body, () => true);
-  assert.match(callersOf(all, at('/cart/total')).text, /^Breaks users now\. .*release that first/);
-  assert.deepEqual([callersOf(all, at('/salaries')).text, callersOf(all, at('/cart/summary')).text], ['Breaks users now', 'Breaks at the next release']);
+  assert.match(callersOf(all, at('/cart/total')).text, /^Would break users now\. .*release that first/);
+  assert.deepEqual([callersOf(all, at('/salaries')).text, callersOf(all, at('/cart/summary')).text], ['Would break users now', 'Would break at the next release']);
   assert.equal(callersOf(all, at('/other')).text, 'Could not check');                                  // it was not asked
+  const maybe = (...callers: any[]) => callersOf(readableCallers({ ...body, front_ends: [{ ...web, callers, callers_total: callers.length }] }, () => true), at('/salaries'));
+  const possible = caller('GET /salaries', 'now', { possible: true });
+  assert.deepEqual([maybe(possible).text, maybe(possible).tone], ['Might break users now', 'warn']);      // a possible match is never said as certain
+  assert.deepEqual([maybe(possible, caller('GET /salaries', 'now')).text, maybe(possible, caller('GET /salaries', 'now')).tone], ['Would break users now', 'bad']);
+  assert.match(maybe(caller('GET /salaries', 'live_unknown', { possible: true })).text, /^Possibly called by the newest front end/);
   const none = readableCallers({ ...body, front_ends: [{ ...web, callers: [], callers_total: 0 }] }, () => true);
   assert.equal(callersOf(none, at('/salaries')).text, 'No caller found');
   for (const end of [{ ...web, callers: [], checked: false, reason: 'No parser.' }, { ...web, callers: [], callers_total: 101 }]) {
@@ -51,5 +56,7 @@ test('a route is said to be live, coming, unknown, unused or unchecked, never on
   }
   const unknown = readableCallers({ ...body, front_ends: [{ ...web, live: null, live_unknown: 'No live branch was chosen.', unresolved_requests: 6, callers: [caller('GET /salaries', 'live_unknown')], callers_total: 1 }] }, () => true);
   assert.match(callersOf(unknown, at('/salaries')).text, /live version is unknown/);
+  // The live front end may still call it: this is not "No caller found".
+  assert.deepEqual([callersOf(unknown, at('/cart/total')).text, callersOf(unknown, at('/cart/total')).tone], ['Not called by the newest front end; the live version is unknown', 'warn']);
   assert.equal(unknown.notes[0], 'web: live is unknown: No live branch was chosen. newest = bbbbbbbb. 6 of its requests build their address at run time and could not be checked.');
 });

@@ -1236,10 +1236,11 @@ def _front_end_callers(client: Any, base_path: str, routes: list[dict[str, Any]]
         "callers_total": len(row["callers"])} for row in found.get("routes") or [] if row["status"] == "called"]
     return {"front_end_callers": {
         "called": called, "no_caller_found": [row["route"] for row in found["routes"] if row["status"] == "none"],
+        "not_called_by_newest_live_unknown": [row["route"] for row in found["routes"] if row["status"] == "none_in_newest"],
         "could_not_check": [row["route"] for row in found["routes"] if row["status"] == "unchecked"], "notes": found.get("notes") or [],
-        "meaning": ("when=now: the live front end calls it, so changing it breaks users now. when=next_release: only the newest front end calls it. "
+        "meaning": ("when=now: the live front end calls it, so a breaking change reaches users now. possible=true: the address may belong to this route. when=next_release: only the newest front end calls it. "
                     "when=live_unknown: the live version is not known. gone_in_newest: release the front end first. "
-                    "could_not_check is not the same as unused.")}}
+                    "could_not_check and not_called_by_newest_live_unknown are not the same as unused.")}}
 
 
 def _segment(value: str) -> str:

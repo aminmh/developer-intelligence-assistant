@@ -3,7 +3,8 @@
  * "Could not check" is never "not used". Spec: .archcore/linked-repositories/linked-repositories.spec.md
  */
 export type CallerWhen = 'now' | 'next_release' | 'live_unknown';
-export type RouteStatus = 'called' | 'none' | 'unchecked';
+/** `none_in_newest`: the newest code does not call it, but nobody knows what is live, so it may still be in use. */
+export type RouteStatus = 'called' | 'none' | 'none_in_newest' | 'unchecked';
 
 export interface RouteCaller {
   project_id: string;
@@ -39,9 +40,14 @@ export interface RouteCallers {
   notes: string[];
 }
 
-export const CALLER_LABEL: Record<CallerWhen, string> = {
-  now: 'Breaks users now', next_release: 'Breaks at the next release', live_unknown: 'Called by the newest front end; the live version is unknown',
+/** A caller says whom a break would reach, not that the route is broken: that is the route's verdict. */
+const CALLER_LABEL: Record<CallerWhen, string> = {
+  now: 'Would break users now', next_release: 'Would break at the next release', live_unknown: 'Called by the newest front end; the live version is unknown',
 };
+
+/** The label of one caller, or of several that are all only possible matches. */
+export const callerLabel = (when: CallerWhen, possible: boolean): string =>
+  possible ? (when === 'live_unknown' ? `Possibly c${CALLER_LABEL[when].slice(1)}` : CALLER_LABEL[when].replace('Would', 'Might')) : CALLER_LABEL[when];
 
 const short = (sha: string | null | undefined) => (sha || '').slice(0, 8);
 
@@ -61,12 +67,13 @@ export function readableCallers(body: any, canRead: (projectId: string) => boole
   const callers: RouteCaller[] = readable.flatMap((end) => (end.callers || []).map((caller: any) => ({ ...caller, project_id: end.project_id })));
   const cut = readable.some((end) => (end.callers_total || 0) > (end.callers || []).length);
   const complete = !hidden && !cut && readable.every((end) => end.checked);
+  const liveKnown = readable.every((end) => end.live && !end.live_unknown);
   return {
     project_id: String(body?.project_id || ''), hidden,
     front_ends: readable.map(({ callers: _callers, ...end }) => end),
     routes: (Array.isArray(body?.routes) ? body.routes : []).map((route: string) => {
       const found = callers.filter((caller) => caller.route === route);
-      return { route, status: found.length ? 'called' : complete ? 'none' : 'unchecked', callers: found };
+      return { route, status: found.length ? 'called' : !complete ? 'unchecked' : liveKnown ? 'none' : 'none_in_newest', callers: found };
     }),
     notes: [...readable.flatMap(note), ...(cut ? ['Only the first 100 callers of a front end are listed.'] : []),
       ...(hidden ? [`${hidden} linked front ${hidden === 1 ? 'end was' : 'ends were'} not checked, because you cannot open ${hidden === 1 ? 'it' : 'them'}.`] : [])],
@@ -77,12 +84,12 @@ export function readableCallers(body: any, canRead: (projectId: string) => boole
 export function callersOf(result: RouteCallers, route: { method: string; path: string }): { status: RouteStatus; callers: RouteCaller[]; text: string; tone: 'bad' | 'warn' | 'none' } {
   const found = result.routes.find((row) => row.route === `${(route.method || 'ANY').toUpperCase()} ${route.path}`);
   if (!found || found.status === 'unchecked') return { status: 'unchecked', callers: [], text: 'Could not check', tone: 'warn' };
+  if (found.status === 'none_in_newest') return { status: 'none_in_newest', callers: [], text: 'Not called by the newest front end; the live version is unknown', tone: 'warn' };
   if (found.status === 'none') return { status: 'none', callers: [], text: 'No caller found', tone: 'none' };
-  const live = found.callers.filter((caller) => caller.when === 'now');
-  if (live.length) {
-    const first = live.every((caller) => caller.gone_in_newest);
-    return { ...found, text: first ? `${CALLER_LABEL.now}. The newest front end no longer calls it, so release that first.` : CALLER_LABEL.now, tone: 'bad' };
-  }
-  const next = found.callers.some((caller) => caller.when === 'next_release');
-  return { ...found, text: CALLER_LABEL[next ? 'next_release' : 'live_unknown'], tone: 'warn' };
+  const when = (['now', 'next_release', 'live_unknown'] as const).find((value) => found.callers.some((caller) => caller.when === value))!;
+  const those = found.callers.filter((caller) => caller.when === when);
+  const possible = those.every((caller) => caller.possible);
+  const first = when === 'now' && those.every((caller) => caller.gone_in_newest);
+  return { ...found, text: `${callerLabel(when, possible)}${first ? '. The newest front end no longer calls it, so release that first.' : ''}`,
+    tone: when === 'now' && !possible ? 'bad' : 'warn' };
 }
