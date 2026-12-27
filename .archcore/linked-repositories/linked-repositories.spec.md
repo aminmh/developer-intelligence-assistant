@@ -56,7 +56,8 @@ Not covered: links between two back ends, automatic link suggestions, and the ID
 ## Constraints & Invariants
 
 - Cross-repository results are computed on request and are not stored in reports.
-- Projects a user cannot read appear only as a number.
+- Projects a user cannot read appear only as a number in linked repositories, callers and chat. An attached API contract still names both sides; see @.archcore/frontend-assist/contract-change-notifications.spec.md.
+- Anyone who can read a project may ask for the callers of its routes.
 - An answer reads at most five linked projects.
 - The core imports no optional module; see @api/Python-Service/app/config/modules.yml.
 
@@ -76,5 +77,6 @@ Not covered: links between two back ends, automatic link suggestions, and the ID
 | 6-10 | @api/Python-Service/app/tests/test_linked_versions_and_callers.py, @api/Python-Service/app/tests/test_linked_projects.py |
 | 7, 8 as shown | @web/tests/routeCallers.test.ts, @web/tests/regressionRoutesCallers.test.ts |
 | 11, 16 | @web/tests/linkedProjects.test.ts |
+| Access invariants | @web/tests/linkedAccess.test.ts, @web/tests/routeCallers.test.ts |
 | 12-14, 17 | @api/Python-Service/app/tests/test_linked_chat.py |
 | 15 | @web/tests/agentTools.test.ts |

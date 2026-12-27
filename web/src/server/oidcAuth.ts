@@ -354,7 +354,8 @@ export function installOidcAuth(app: express.Express): void {
     // Settings, logs and saved analyses cover the whole server. Naming one's own project must not open them.
     if (serverWide(req.method, req.path) && !isAdmin(user)) return res.status(403).json({ error: 'Administrator access required.' });
     const readOnlyPost = ['/query', '/query/stream', '/query/result', '/answer', '/code/read', '/code/impact'].includes(req.path)
-      || /^\/query\/[^/]+\/evaluate$/.test(req.path);
+      || /^\/query\/[^/]+\/evaluate$/.test(req.path)
+      || /^\/projects\/[^/]+\/route-callers\/?$/i.test(req.path);   // only a POST because it carries a list of routes
     if (req.method === 'POST' && req.path === '/runtime/setup-authorization') {
       if (!authCanRunRuntimeSetup(user)) return res.status(403).json({ error: 'Operator or administrator access is required to set up Runtime.' });
       return next();

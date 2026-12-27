@@ -129,7 +129,7 @@ const remove = (row: LinkedProject) => {
       </li>
     </ul>
     <p v-else-if="loading" class="kb-note"><LoaderCircle class="kb-spin" aria-hidden="true" /> Loading linked repositories…</p>
-    <p v-else class="kb-note">Nothing linked yet.</p>
+    <p v-else-if="!hidden" class="kb-note">Nothing linked yet.</p>
     <template v-if="repositories.length && !loading">
       <h3 class="lp-heading">How DIA reads these repositories</h3>
       <p class="kb-note">AI looks at the folders and manifests of a repository and decides what it holds. Correct it here if it is wrong. Name the live branch too, so an impact check can tell what breaks users now from what breaks at the next release.</p>
