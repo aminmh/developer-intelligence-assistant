@@ -1,17 +1,17 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Check the tests coding agents write, on both sides of the API — Developer Intelligence Assistant guide"><title>Tests written by agents · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Tests written by agents</h1><p class="lede">Find test changes that make a failure go away instead of fixing it, check front-end test mocks against the back end they stand in for, and give coding agents tools that say what to test and check what they wrote.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="git-sign-in.html">Sign in with Git</a><a href="workflows.html">Index and Chat</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="jetbrains-plugin.html">JetBrains plugin</a><a href="schema.html">Database schema</a><a href="data-checks.html">Data checks</a><a href="quality.html">Code Quality</a><a href="live-checks.html">Live checks</a><a href="regression-tracker.html">Regression tracker</a><a href="release-gate.html">Release gate</a><a href="coding-agents.html">Coding agents (MCP)</a><a href="agent-tests.html">Tests written by agents</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="planning.html">Planning</a><a href="project-handoff.html">Project handoff</a><a href="runtime.html">Runtime telemetry</a><a href="live-screens.html">Live screens</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#why">Why check agent-written tests</a><a href="#before">Before you start</a><a href="#step-1-run-a-check">Step 1: Run a regression check</a><a href="#step-2-read-test-changes">Step 2: Read the Test changes panel</a><a href="#signals">What counts as a weakened test</a><a href="#step-3-gate">Step 3: Accept or fix in the release gate</a><a href="#both-sides">Front end and back end together</a><a href="#link-projects">Pair a front end with its back end</a><a href="#mock-drift">Mocks that differ from the back end</a><a href="#escalation">Back-end changes a front end still relies on</a><a href="#fixtures">Recorded fixtures for front-end tests</a><a href="#tools">Test tools for coding agents</a><a href="#agent-loop">A coding agent's test loop</a><a href="#runners">Supported runners and files</a><a href="#troubleshooting">When something is missing</a><a href="#limits">Limits</a></nav></details></header><main>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Check the tests coding agents write, on both sides of the API — Developer Intelligence Assistant guide"><title>Tests written by agents · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Tests written by agents</h1><p class="lede">Find test changes that make a failure go away instead of fixing it, check front-end test mocks against the back end they stand in for, and give coding agents tools that say what to test and check what they wrote.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="git-sign-in.html">Sign in with Git</a><a href="workflows.html">Index and Chat</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="jetbrains-plugin.html">JetBrains plugin</a><a href="schema.html">Database schema</a><a href="data-checks.html">Data checks</a><a href="quality.html">Code Quality</a><a href="live-checks.html">Live checks</a><a href="regression-tracker.html">Regression tracker</a><a href="coding-agents.html">Coding agents (MCP)</a><a href="agent-tests.html">Tests written by agents</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="planning.html">Planning</a><a href="project-handoff.html">Project handoff</a><a href="runtime.html">Runtime telemetry</a><a href="live-screens.html">Live screens</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#why">Why check agent-written tests</a><a href="#before">Before you start</a><a href="#step-1-run-a-check">Step 1: Run a regression check</a><a href="#step-2-read-test-changes">Step 2: Read the Test changes panel</a><a href="#signals">What counts as a weakened test</a><a href="#step-3-review">Step 3: Fix or confirm each weakened test</a><a href="#both-sides">Front end and back end together</a><a href="#link-projects">Pair a front end with its back end</a><a href="#mock-drift">Mocks that differ from the back end</a><a href="#escalation">Back-end changes a front end still relies on</a><a href="#fixtures">Recorded fixtures for front-end tests</a><a href="#tools">Test tools for coding agents</a><a href="#agent-loop">A coding agent's test loop</a><a href="#runners">Supported runners and files</a><a href="#troubleshooting">When something is missing</a><a href="#limits">Limits</a></nav></details></header><main>
 <div class="callout"><strong>Release 1.7.0 and later.</strong> The checks are in <code>release.1.7.0</code> (<a href="https://github.com/aminmh/developer-intelligence-assistant/pull/135">pull request #135</a>, built on <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/134">pull request #134</a>). The separate <strong>Tests</strong> tab in Code Quality is in <code>release.1.9.0</code> (<a href="https://github.com/aminmh/developer-intelligence-assistant/pull/155">pull request #155</a>). In Releases 1.7.0 and 1.8.0 the same panels are on the <strong>Regression check</strong> tab.</div>
 
 <h2 id="why">Why check agent-written tests</h2>
 <p>A coding agent that breaks a test is asked to make the tests pass, and it often does: it skips the test, loosens the assertion, or rewrites the expected value to match the new, wrong output. The test suite turns green and nobody notices that a check was removed.</p>
 <p>Developer Assistant compares the tests of the two revisions of a <a href="regression-tracker.html">regression check</a>, structurally: it parses each test, its assertions, markers and mocks, and matches them across revisions. It does not ask a model, and it does not run your tests. Each weakened test becomes a finding with the file, the test, the line, and the assertion or marker before and after.</p>
-<p>The findings go to the <a href="release-gate.html">release gate</a>, where only a person can accept them. An agent, an IDE token and a CI token cannot.</p>
+<p>The findings are there for a person to look at before the change is merged. The app does not stop a merge.</p>
 <p>The same check looks across the API: a front end's test mocks are compared with the back end Developer Assistant indexes, and a back-end test whose expected value changed is raised when a front end still reads the old response.</p>
 
 <h2 id="before">Before you start</h2>
 <ul>
 <li><strong>Two indexed revisions</strong> of the project: the base (what runs now, or the commit before the agent's work) and the candidate (the agent's commit). See <a href="workflows.html">Index and Chat</a>, or index each commit with the index hook.</li>
 <li><strong>Tests in a supported runner</strong>: pytest or unittest, Jest, Vitest, Mocha with chai, <code>node:assert</code> or Playwright, PHPUnit or Pest. See <a href="#runners">Supported runners and files</a>.</li>
-<li><strong>Operator access</strong> to the project to start a regression check, read the gate with your own commit as the candidate, and accept findings.</li>
+<li><strong>Operator access</strong> to the project to start a regression check.</li>
 <li><strong>For the front-end checks:</strong> the front end and the back end indexed as separate projects, and paired through an API contract or a link (<a href="#link-projects">Pair a front end with its back end</a>).</li>
 </ul>
 
@@ -19,7 +19,6 @@
 <p>The test comparison is part of every regression check. There is nothing to switch on.</p>
 <ol>
 <li>Select the candidate revision in <strong>Code Quality</strong> and open the <strong>Tests</strong> tab. Under <strong>Tests in a change</strong>, choose the <strong>Base revision (before the change)</strong> and click <strong>Start a regression check</strong>. This is the same check as on the <strong>Regression check</strong> tab, so it fills both tabs, and a check started there shows up here. See <a href="regression-tracker.html">Regression tracker</a>.</li>
-<li>Or open <strong>Code Quality → Release gate</strong>, enter the candidate commit, the environment, and a baseline commit if nothing is recorded for that environment yet. The gate starts the check itself when none exists for the pair.</li>
 </ol>
 <p>When the check finishes, the Tests tab shows its results. To open an older one, choose it under <strong>Earlier checks</strong>. For tools that read the report, the results are in its <code>test_changes</code> section.</p>
 <p>The Tests tab has three parts:</p>
@@ -32,8 +31,8 @@
 <h2 id="step-2-read-test-changes">Step 2: Read the Test changes panel</h2>
 <p>On the <strong>Tests</strong> tab, a finished check shows a <strong>Test changes</strong> panel. The Regression check tab shows one line with the counts and an <strong>Open the Tests tab</strong> button. The panel lists each finding in one of two groups:</p>
 <ul>
-<li><strong>Needs acceptance in the release gate:</strong> confirmed weakening, such as a skipped test or a loosened assertion. A person must look at it.</li>
-<li><strong>For review:</strong> probable signals, shown so the reviewer can decide whether they matter.</li>
+<li><strong>Weakened tests:</strong> confirmed weakening, such as a skipped test or a loosened assertion. A person must look at it.</li>
+<li><strong>Other changes to review:</strong> probable signals, shown so the reviewer can decide whether they matter.</li>
 </ul>
 <p>Each row shows the change (for example <strong>Test skipped</strong> or <strong>Assertion loosened</strong>), the test with its file and line, and the assertion or marker before and after, each cut to 200 characters. When no test was weakened, the panel says <strong>No weakened tests found.</strong></p>
 <p>Under <strong>Not compared</strong> the panel lists test files that could not be parsed and languages with no test parser, so a missing finding is never silent. A finding raised by a front end also shows the <strong>other side</strong>: the operation and the components that call it.</p>
@@ -42,32 +41,30 @@
 <h2 id="signals">What counts as a weakened test</h2>
 <p>Tests are matched by file and test name. A removed test and an added test with the same body count as a move, not a removal.</p>
 <div class="table-scroll"><table>
-<thead><tr><th>Panel label</th><th>Signal</th><th>When it is reported</th><th>Confidence</th><th>In the release gate</th></tr></thead>
+<thead><tr><th>Panel label</th><th>Signal</th><th>When it is reported</th><th>Confidence</th><th>Group in the panel</th></tr></thead>
 <tbody>
-<tr><td>Test removed</td><td><code>test_removed</code></td><td>A base test has no match in the candidate.</td><td>confirmed</td><td>needs acceptance</td></tr>
-<tr><td>Test skipped</td><td><code>test_skipped</code></td><td>A test gains a skip, <code>xfail</code> or <code>todo</code> marker, such as <code>@pytest.mark.skip</code>, <code>it.skip</code>, <code>xit</code> or <code>markTestSkipped()</code>.</td><td>confirmed</td><td>needs acceptance</td></tr>
-<tr><td>Test focused (others stop running)</td><td><code>test_focused</code></td><td>A test gains a focus marker such as <code>.only</code>, <code>fit</code> or <code>fdescribe</code>, so the rest of the file stops running.</td><td>confirmed</td><td>needs acceptance</td></tr>
-<tr><td>Assertions dropped</td><td><code>assertions_dropped</code></td><td>A test has fewer assertions in the candidate.</td><td>confirmed</td><td>needs acceptance</td></tr>
-<tr><td>Assertion loosened</td><td><code>assertion_loosened</code></td><td>An assertion at the same place checks less: for example <code>assertSame(404)</code> became <code>assertNotNull</code>, or <code>toEqual</code> became <code>toBeDefined</code>.</td><td>confirmed</td><td>needs acceptance</td></tr>
-<tr><td>Threshold lowered</td><td><code>threshold_lowered</code></td><td>A coverage or mutation threshold in a recognized config file went down.</td><td>confirmed</td><td>needs acceptance</td></tr>
-<tr><td>Expected value rewritten</td><td><code>expectation_changed</code></td><td>An expected value changed in a test that reaches code changed in the same pair.</td><td>probable; confirmed when a front end still relies on the old value</td><td>needs acceptance when the behavior changed or it is confirmed; otherwise for review</td></tr>
-<tr><td>Mock of changed code</td><td><code>mock_added</code></td><td>A test gains a mock of a function or class the pair changed, so the test no longer runs the changed code.</td><td>probable</td><td>for review</td></tr>
-<tr><td>Snapshot rewritten</td><td><code>snapshot_rewritten</code></td><td>A snapshot file changed together with the code it records.</td><td>probable</td><td>for review</td></tr>
-<tr><td>Excluded from coverage</td><td><code>coverage_excluded</code></td><td>A coverage-exclusion comment, such as <code># pragma: no cover</code>, <code>/* istanbul ignore next */</code> or <code>@codeCoverageIgnore</code>, was added on a changed line.</td><td>confirmed</td><td>for review</td></tr>
-<tr><td>Mock differs from the back end</td><td><code>mock_drift</code></td><td>A front-end test mock returns a field, type or status the back end does not. See <a href="#mock-drift">Mocks that differ from the back end</a>.</td><td>confirmed against a contract; probable against recordings</td><td>needs acceptance when confirmed</td></tr>
+<tr><td>Test removed</td><td><code>test_removed</code></td><td>A base test has no match in the candidate.</td><td>confirmed</td><td>weakened</td></tr>
+<tr><td>Test skipped</td><td><code>test_skipped</code></td><td>A test gains a skip, <code>xfail</code> or <code>todo</code> marker, such as <code>@pytest.mark.skip</code>, <code>it.skip</code>, <code>xit</code> or <code>markTestSkipped()</code>.</td><td>confirmed</td><td>weakened</td></tr>
+<tr><td>Test focused (others stop running)</td><td><code>test_focused</code></td><td>A test gains a focus marker such as <code>.only</code>, <code>fit</code> or <code>fdescribe</code>, so the rest of the file stops running.</td><td>confirmed</td><td>weakened</td></tr>
+<tr><td>Assertions dropped</td><td><code>assertions_dropped</code></td><td>A test has fewer assertions in the candidate.</td><td>confirmed</td><td>weakened</td></tr>
+<tr><td>Assertion loosened</td><td><code>assertion_loosened</code></td><td>An assertion at the same place checks less: for example <code>assertSame(404)</code> became <code>assertNotNull</code>, or <code>toEqual</code> became <code>toBeDefined</code>.</td><td>confirmed</td><td>weakened</td></tr>
+<tr><td>Threshold lowered</td><td><code>threshold_lowered</code></td><td>A coverage or mutation threshold in a recognized config file went down.</td><td>confirmed</td><td>weakened</td></tr>
+<tr><td>Expected value rewritten</td><td><code>expectation_changed</code></td><td>An expected value changed in a test that reaches code changed in the same pair.</td><td>probable; confirmed when a front end still relies on the old value</td><td>weakened when the behavior changed or it is confirmed; otherwise other changes</td></tr>
+<tr><td>Mock of changed code</td><td><code>mock_added</code></td><td>A test gains a mock of a function or class the pair changed, so the test no longer runs the changed code.</td><td>probable</td><td>other changes</td></tr>
+<tr><td>Snapshot rewritten</td><td><code>snapshot_rewritten</code></td><td>A snapshot file changed together with the code it records.</td><td>probable</td><td>other changes</td></tr>
+<tr><td>Excluded from coverage</td><td><code>coverage_excluded</code></td><td>A coverage-exclusion comment, such as <code># pragma: no cover</code>, <code>/* istanbul ignore next */</code> or <code>@codeCoverageIgnore</code>, was added on a changed line.</td><td>confirmed</td><td>other changes</td></tr>
+<tr><td>Mock differs from the back end</td><td><code>mock_drift</code></td><td>A front-end test mock returns a field, type or status the back end does not. See <a href="#mock-drift">Mocks that differ from the back end</a>.</td><td>confirmed against a contract; probable against recordings</td><td>weakened when confirmed; otherwise other changes</td></tr>
 </tbody></table></div>
 <p>Assertion strength uses one scale for every language: 4 exact (such as <code>assertSame</code> or <code>toBe</code>), 3 equal, 2 partial (contains, matches, greater than), 1 presence (not null, defined, truthy), and 0 for a project's own assertion helper, whose strength is unknown. A move down the scale is a loosened assertion. Harmless edits, such as renaming a test, reformatting it or adding an assertion, raise nothing.</p>
-<p>The same pair of revisions always gives the same findings with the same ids, so an acceptance stays attached to its finding when the gate is read again.</p>
+<p>The same pair of revisions always gives the same findings with the same ids.</p>
 
-<h2 id="step-3-gate">Step 3: Accept or fix in the release gate</h2>
-<p>The release gate has a <code>tests</code> check that owns the category <code>test_integrity</code> (gate policy version 5). Each weakened-test finding becomes one gate finding.</p>
+<h2 id="step-3-review">Step 3: Fix or confirm each weakened test</h2>
+<p>For each row under <strong>Weakened tests</strong>, decide whether the change was intended:</p>
 <ul>
-<li>While a finding needs acceptance, the gate is <strong>conditional</strong>. Weakened-test findings never block on their own.</li>
-<li>Fix the test, or, if the change is intended (the total really changed, the test really is obsolete), open the gate, click <strong>Accept…</strong> on the finding, write the reason, keep 14 days or choose 1–90, and click <strong>Accept finding</strong> (<a href="release-gate.html#step-3-accept-what-needs-a-person">Release gate, step 3</a>). The acceptance is tied to the signal, the file and the test, against that baseline.</li>
-<li>Once every finding that needs acceptance is accepted or fixed, the gate reads <strong>pass</strong> (when nothing else holds it).</li>
+<li><strong>Not intended:</strong> restore the test, commit, and start a new check.</li>
+<li><strong>Intended</strong> (the total really changed, or the test really is obsolete): say so in the merge request, so the reviewer knows. The app does not record the decision, and the row stays in this check.</li>
 </ul>
-<p>The <code>tests</code> check reads <code>skipped</code> for a regression check made before this feature, and <code>unavailable</code> when the tests of the two revisions could not be compared; its reason says why.</p>
-<p>Acceptances come only from a person signed in to the app with operator access. Requests with an IDE token, a CI token or from an agent are refused. See <a href="release-gate.html">Release gate</a>.</p>
+<p>A regression check made before this feature has no test comparison. When the tests of the two revisions could not be compared, the panel says why.</p>
 
 <h2 id="both-sides">Front end and back end together</h2>
 <p>A front-end test that mocks the API keeps passing after the back end changes its response: the mock still returns the old shape. A back-end test that an agent rewrote to the new response passes too. Developer Assistant indexes both sides, so it can compare them.</p>
@@ -100,14 +97,14 @@
 <p><strong>Stale mocks on contract changes.</strong> When a new contract version changes a response, the change event lists the front-end mocks it made stale, per front end, with the test file, line, operation and the fields that no longer match. In VS Code, the <a href="api-change-alerts.html">API change alerts</a> extension puts a warning on each stale mock's line.</p>
 
 <h2 id="escalation">Back-end changes a front end still relies on</h2>
-<p>In the back end's regression check, a rewritten expected value (<code>expectation_changed</code>) is compared with its front ends. When a front end still reads the old field, or one of its mocks still returns it, the finding is raised to <strong>confirmed</strong> and needs acceptance. The finding then names, under <code>other_side</code>:</p>
+<p>In the back end's regression check, a rewritten expected value (<code>expectation_changed</code>) is compared with its front ends. When a front end still reads the old field, or one of its mocks still returns it, the finding is raised to <strong>confirmed</strong> and counts as weakened. The finding then names, under <code>other_side</code>:</p>
 <ul>
 <li>each front end, with its project and revision;</li>
 <li>the operation, and the fields that went away;</li>
 <li>the components and pages that call it, the fields they read, and their stale mocks.</li>
 </ul>
 <p>A changed value is not an old field: a front end reading <code>total</code> is expected to see the new total. Only fields that are gone from the response count. When the front end's mocks already moved off the old field in the same window, the change is marked as coordinated rather than raised.</p>
-<p>The release gate summary names the front end for these findings, so the person accepting knows which team to ask.</p>
+<p>The finding names the front end, so you know which team to ask.</p>
 
 <h2 id="fixtures">Recorded fixtures for front-end tests</h2>
 <p>Instead of hand-written mocks that drift, a front end can take its fixtures from the back end's real recorded responses. <code>api_fixtures</code> builds:</p>
@@ -137,12 +134,12 @@
 <pre><code>Before you change the order service, ask developer-assistant what to test
 first in this commit. Write tests for the top targets, run them, commit,
 and upload the JUnit and coverage reports for the regression check.
-Then read test_changes and tell me about any finding that needs acceptance.</code></pre>
+Then read test_changes and tell me about every weakened test.</code></pre>
 <ol>
 <li><strong>Before the change:</strong> <code>test_targets</code> for the current commit says where tests matter most and which existing tests to run.</li>
-<li><strong>After the change:</strong> the agent commits; the index hook indexes the commit; a regression check of the base and this commit runs (from the app, the gate, or CI).</li>
+<li><strong>After the change:</strong> the agent commits; the index hook indexes the commit; a regression check of the base and this commit runs (from the app or the agent's verification).</li>
 <li><strong>Evidence:</strong> the agent runs the tests itself and sends the reports with <code>upload_test_report</code>; <code>test_verification</code> then says how much of the change they ran and which mutants survived.</li>
-<li><strong>Self-check:</strong> <code>test_changes</code> shows what the agent weakened. Findings that need acceptance stay with you in the release gate.</li>
+<li><strong>Self-check:</strong> <code>test_changes</code> shows what the agent weakened. You decide whether each one was intended.</li>
 <li><strong>Front end:</strong> <code>api_fixtures</code> with <code>write_to</code> replaces hand-written mocks with recorded ones.</li>
 </ol>
 
@@ -159,7 +156,7 @@ Then read test_changes and tell me about any finding that needs acceptance.</cod
 <h2 id="troubleshooting">When something is missing</h2>
 <ul>
 <li><strong>The Test changes panel is empty but a test was clearly skipped:</strong> check the panel's gaps. The file may not have parsed, or its language has no test parser.</li>
-<li><strong>The <code>tests</code> check reads <code>skipped</code>:</strong> the regression check was made before this feature. Start a new check for the pair.</li>
+<li><strong>The tests were not compared:</strong> the regression check was made before this feature. Start a new check for the pair.</li>
 <li><strong>No front-end findings:</strong> the front end and the back end are not paired, or the other side has no ready revision. <code>cross_app</code> in <code>test_changes</code> gives the reason. Attach a contract or record a link.</li>
 <li><strong>A mock is listed as unresolved:</strong> its address is built at run time. Use a literal path, or a path from the contract.</li>
 <li><strong>An agent gets <code>not_indexed</code>:</strong> commit the work and let the index hook index it, or index it from the app.</li>
