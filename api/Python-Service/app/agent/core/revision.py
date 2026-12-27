@@ -67,8 +67,9 @@ class RevisionContext:
 
     @classmethod
     def from_directory(cls, root: str | Path, archive_sha256: str | None = None,
-                       facts_loader: Callable[[str], Any] | None = None) -> "RevisionContext":
-        app_root = application_root(root)
+                       facts_loader: Callable[[str], Any] | None = None, *, exact: bool = False) -> "RevisionContext":
+        """``exact`` when ``root`` is known to be the application's own folder, so it is not searched for."""
+        app_root = Path(root) if exact else application_root(root)
         files: list[str] = []
         for directory, dirnames, filenames in os.walk(app_root):
             dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)

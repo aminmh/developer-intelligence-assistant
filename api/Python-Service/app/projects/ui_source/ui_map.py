@@ -74,6 +74,9 @@ _TEMPLATE_TAG = re.compile(r"<([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)[\s/>]")
 _FRAMEWORK_PACKAGES = (("angular", "@angular/core"), ("vue", "nuxt"), ("vue", "vue"), ("react", "next"), ("react", "react"),
                        ("svelte", "@sveltejs/kit"), ("svelte", "svelte"))
 _META_FRAMEWORKS = {"nuxt": "nuxt", "next": "next", "@sveltejs/kit": "sveltekit"}
+# What a stack decision may pick: the name of a reader -> how this file reads such an application.
+READERS = {_META_FRAMEWORKS.get(package) or framework: (framework, _META_FRAMEWORKS.get(package))
+           for framework, package in _FRAMEWORK_PACKAGES}
 
 
 def _pascal(tag: str) -> str:
@@ -155,6 +158,14 @@ def detect_framework(package_dir: Path) -> dict[str, Any] | None:
                     "version": str(dependencies.get(core) or dependencies[package])[:40],
                     "inertia": any(name.startswith("@inertiajs/") for name in dependencies)}
     return None
+
+
+def app_for_reader(root: Path, folder: str, reader: str) -> dict[str, Any]:
+    """The application in ``folder`` as :func:`find_apps` describes one, when its reader is already decided."""
+    framework, meta_framework = READERS[reader]
+    found = detect_framework(root / folder) or {}
+    return {"root": folder, "framework": framework, "meta_framework": meta_framework,
+            "version": found.get("version") if found.get("framework") == framework else None, "inertia": bool(found.get("inertia"))}
 
 
 def find_apps(root: Path, max_depth: int = 3) -> list[dict[str, Any]]:
@@ -2178,13 +2189,14 @@ def unresolved_notes(http_calls: list[dict[str, Any]], routes: list[dict[str, An
     return notes
 
 
-def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[str, Any]:
+def build_ui_map(root: str | Path, app: dict[str, Any] | None = None, *, apps: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The UI map of one front-end application under ``root``.
 
     ``app`` is one entry from :func:`find_apps`; when omitted, the first application found is used.
+    ``apps`` replaces the search when the applications are already decided.
     """
     root = Path(root)
-    apps = find_apps(root)
+    apps = find_apps(root) if apps is None else apps
     app = app or (apps[0] if apps else None)
     if app is None:
         return {"extractor_version": EXTRACTOR_VERSION, "framework": None, "apps": [], "routes": [], "components": [],
