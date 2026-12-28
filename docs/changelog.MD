@@ -1,6 +1,7 @@
 **Installing on Linux**
 
 - A fresh installation on Ubuntu or Debian now finishes. It stopped at downloading the file storage images, at starting the services and at the final checks.
+- The container that opens SSH tunnels for Runtime starts again. It restarted in a loop.
 - The installer installs Node.js, when apt offers version 22 or later, and Ollama. The new Ollama listens on every network interface without a password, so block port 11434 with a firewall.
 - The installer no longer downloads `gemma3:4b`. To chat with a local model, run `ollama pull gemma3:4b`, or choose an external model in Settings.
 - File storage now runs on the community images `pgsty/silo` and `pgsty/mc`, because MinIO's own images were removed. They use the same data folder.

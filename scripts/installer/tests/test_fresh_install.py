@@ -39,6 +39,12 @@ class FreshInstallTests(unittest.TestCase):
         compose = (ROOT / "api/docker-compose.yml").read_text()
         self.assertNotRegex(compose, r"image:\s*(quay\.io/)?minio/")
 
+    def test_every_module_compose_runs_is_in_the_image(self):
+        compose = (ROOT / "api/docker-compose.yml").read_text()
+        app = ROOT / "api/Python-Service/app"  # the image copies its contents into the working directory
+        for module in re.findall(r'"python", "-m", "([\w.]+)"', compose):
+            self.assertTrue((app / (module.replace(".", "/") + ".py")).is_file(), module)
+
 
 class LinuxDependencyTests(unittest.TestCase):
     def install(self, present, candidate="22.22.1+dfsg-1"):
