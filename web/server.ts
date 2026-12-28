@@ -31,6 +31,7 @@ import { registerContractRoutes } from './src/server/contractRoutes';
 import { registerIdeApi, registerIdeTokenRoutes, type IdeDependencies } from './src/server/ideRoutes';
 import { registerGitLabWebhook, type GitTarget } from './src/server/gitWebhookRoutes';
 import { registerFrontendRoutes } from './src/server/frontendRoutes';
+import { registerBrowserExtensionRoutes } from './src/server/browserExtensionRoutes';
 import { readableLinkedProjects, registerLinkedProjectRoutes } from './src/server/linkedProjectRoutes';
 import { codeImpactBodyParser, registerCodeImpactRoutes } from './src/server/codeImpactRoutes';
 import { registerRegressionRoutes } from './src/server/regressionRoutes';
@@ -756,6 +757,10 @@ async function startServer() {
     removeProjectMemberships: (projectId) => authRemoveProjectMemberships(projectId),
   });
 
+  registerBrowserExtensionRoutes(app, {
+    directory: process.env.BROWSER_EXTENSION_DIR || path.resolve(process.cwd(), '../extension/live-screens'),
+    getUser: (res) => (res.locals as any).authUser,
+  });
   registerFrontendRoutes(app, {
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,

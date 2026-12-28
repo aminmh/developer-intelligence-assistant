@@ -40,7 +40,7 @@ test('navigation follows the modules of the API', () => {
   assert.equal(viewsOf(without('data-checks')).shown('schema'), true);
   assert.equal(viewsOf(without('data-checks', 'schema')).shown('schema'), false);
   assert.deepEqual(KNOWLEDGE_PANELS.filter((panel) => viewsOf(only()).shown(`files/${panel}`)), ['files', 'git-source']);
-  assert.deepEqual(CONFIG_PANELS.filter((panel) => !viewsOf(only()).shown(`config/${panel}`)), ['prompt', 'runtime']);
+  assert.deepEqual(CONFIG_PANELS.filter((panel) => !viewsOf(only()).shown(`config/${panel}`)), ['prompt', 'runtime', 'browser-extension']);
 });
 
 test('every view of the manifest is a tab or panel of the app, and every tab belongs to a module', () => {

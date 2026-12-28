@@ -74,7 +74,7 @@ modules:
     purpose: Maps the routes, components and requests of a front end, and checks them against API contracts.
     entry: projects.frontend.module
     audience: developer
-    views: [ui-map, files/api-contracts]
+    views: [ui-map, files/api-contracts, config/browser-extension]
     settings:
       - {name: chat-model, title: Chat model, features: [AI findings about contract drift]}
     requires: []
