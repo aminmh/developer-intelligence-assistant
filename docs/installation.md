@@ -176,6 +176,10 @@ change the answer later, or edit `DIA_MODULES` in `api/.env`.
 
 ## Commands and passwords
 
+When another program holds the app's HTTPS port, `just up-dev` moves the app to the first free port from 8443 and
+prints the new address. The app stays there until you change it with `just install`. Run `bash install.sh` before
+`just up` afterwards, so that the production web app is built with the new draw.io address.
+
 **Get update** in `just menu`, or `just update`, downloads the latest commits of the repository's default branch,
 rebuilds and restarts the services. It stops without changing anything when the folder has uncommitted changes or
 commits that branch lacks, and it never moves to an older version.

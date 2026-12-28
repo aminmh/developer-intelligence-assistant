@@ -94,7 +94,7 @@ up: _ensure-host-services _ensure-runtime-helper api-up _api-runtime-up _ensure-
 up-lite: _api-up-lite web-up-lite
 
 # Start the full stack with the hot-reload Web development service.
-up-dev: _ensure-host-services _ensure-runtime-helper api-up _api-runtime-up _ensure-sysmon _remove-web web-up-dev _start-installed-services
+up-dev: _free-ports _ensure-host-services _ensure-runtime-helper api-up _api-runtime-up _ensure-sysmon _remove-web web-up-dev _start-installed-services && _update-sign-in
 
 # Stop services while keeping their containers.
 stop: _stop-runtime-helper _stop-sysmon _stop-host-services web-stop api-stop
@@ -270,6 +270,15 @@ web-status:
 # Follow Web development logs.
 web-logs:
     @make -C "{{web_dir}}" dev-logs
+
+# An installed app moves to a free port when another program holds its own.
+[private]
+_free-ports:
+    @bash "{{root_dir}}/scripts/free-port.sh" ports
+
+[private]
+_update-sign-in:
+    @bash "{{root_dir}}/scripts/free-port.sh" sign-in
 
 # Only one of the two Web services runs: both use port 3000, and the HTTPS address serves whichever it is.
 [private]
