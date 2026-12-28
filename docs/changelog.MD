@@ -1,5 +1,6 @@
 **Linked repositories**
 
+- When another program holds the app's HTTPS port, `just up-dev` moves the app to a free one, such as 8443, updates sign-in and prints the new address.
 - `just menu` has a new entry, **Get update** (`just update`). It downloads the latest commits of the default branch, rebuilds and restarts the services. It never moves a checkout to an older version.
 - `just up-dev` serves the hot-reload app at the installed HTTPS address. Run `bash install.sh` once to apply it. `just up` and `just up-dev` now stop each other's Web service.
 - Link a front-end project to the back-end project it calls, under **API contracts**. DIA shows how many of the front end's requests match a back-end route.
