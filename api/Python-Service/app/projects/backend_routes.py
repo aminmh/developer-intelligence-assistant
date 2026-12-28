@@ -14,10 +14,12 @@ are not seen; the result says which framework was read.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any
 
+logger = logging.getLogger(__name__)
 MAX_ROUTES = 5000
 ANY_METHOD = "ANY"
 # Symfony inline requirements and defaults inside route placeholders: `{id<\d+>}`, `{page?1}`.
@@ -131,6 +133,9 @@ def _symfony_routes(root: Path, on_facts: Any = None) -> list[dict[str, Any]] | 
     return routes
 
 
+_PHP_READERS = {"laravel": _laravel_routes, "symfony": _symfony_routes}   # these also hand out the PHP facts
+
+
 # ── entry points ─────────────────────────────────────────────────────────────
 
 def _plugin_routes(root: Path) -> dict[str, Any] | None:
@@ -147,8 +152,33 @@ def _plugin_routes(root: Path) -> dict[str, Any] | None:
         return None
     if not collection.providers:
         return None
+    notes = [gap["reason"] for gap in collection.gaps] + _python_notes(context)
+    return {"framework": "+".join(collection.providers), "routes": _records_as_routes(collection.records), "notes": notes,
+            "root": str(context.root)}
+
+
+def _reader_routes(base: Path, reader: str) -> dict[str, Any]:
+    """Routes of the application in ``base`` from one named framework plugin; its own detection is not asked."""
+    from agent import default_registry
+    from agent.core.capability import Capability
+    from agent.core.revision import RevisionContext
+    from agent.interfaces.capabilities import CapabilityUnavailable
+
+    context = RevisionContext.from_directory(base, exact=True)
+    try:
+        records = default_registry().framework(reader).provide(Capability.ROUTE_ANALYSIS, context)
+        routes, notes = _records_as_routes(records), _python_notes(context)
+    except CapabilityUnavailable as exc:
+        routes, notes = [], [str(exc)]
+    except Exception:  # noqa: BLE001 — a failing reader is a reason to show, never fatal
+        logger.warning("route reader failed: %s", reader, exc_info=True)
+        routes, notes = [], [f"The {reader} reader failed on this project, so its routes could not be read."]
+    return {"framework": reader, "routes": routes, "notes": notes, "root": str(base)}
+
+
+def _records_as_routes(records: Any) -> list[dict[str, Any]]:
     routes = []
-    for record in collection.records:
+    for record in records:
         # A function handler has no ``Class::method`` form; the prefix tells the impact engine it is one.
         # ``symbol`` is the code graph's name where the display name differs (JavaScript modules).
         target = getattr(record, "symbol", None) or record.handler
@@ -158,20 +188,29 @@ def _plugin_routes(root: Path) -> dict[str, Any] | None:
                 continue
             routes.append({"method": method, "path": record.path or "/", "action": action, "file": record.file,
                            "line": record.line or None, "api": "/api" in record.path})
-    notes = [gap["reason"] for gap in collection.gaps]
+    return routes
+
+
+def _python_notes(context: Any) -> list[str]:
     facts = context.facts("python")
-    if facts is not None and facts.errors:
-        notes.append(f"{len(facts.errors)} Python file(s) did not parse, so routes in them were not read "
-                     f"(first: {facts.errors[0][0]}).")
-    return {"framework": "+".join(collection.providers), "routes": routes, "notes": notes, "root": str(context.root)}
+    if facts is None or not facts.errors:
+        return []
+    return [f"{len(facts.errors)} Python file(s) did not parse, so routes in them were not read (first: {facts.errors[0][0]})."]
 
 
-def backend_routes(root: str | Path, *, on_facts: Any = None) -> dict[str, Any]:
+def backend_routes(root: str | Path, *, on_facts: Any = None, application: tuple[str, str] | None = None) -> dict[str, Any]:
     """``{"framework", "routes", "notes", "root"}`` for the back-end application under ``root``. ``on_facts`` receives
-    the PHP facts the routes were read from, so a caller that needs both does not export them twice."""
-    found = find_backend(Path(root))
+    the PHP facts the routes were read from, so a caller that needs both does not export them twice. ``application`` is a
+    decided (folder, reader); without it the application is searched for."""
+    if application is None:
+        found = find_backend(Path(root))
+    else:
+        from projects.stack.evidence import manifest_folder
+
+        base, reader = Path(root) / manifest_folder(Path(root), application[0]), application[1]
+        found = (base, reader) if reader in _PHP_READERS else None
     if found is None:
-        result = _plugin_routes(Path(root))
+        result = _plugin_routes(Path(root)) if application is None else _reader_routes(base, reader)
         if result is None:
             return {"framework": None, "routes": [],
                     "notes": ["No supported back-end application was found, so the project's routes could not be read."]}
@@ -184,7 +223,7 @@ def backend_routes(root: str | Path, *, on_facts: Any = None) -> dict[str, Any]:
         return result
     base, framework = found
     notes: list[str] = []
-    found_routes = _laravel_routes(base, on_facts) if framework == "laravel" else _symfony_routes(base, on_facts)
+    found_routes = _PHP_READERS[framework](base, on_facts)
     if found_routes is None:
         notes.append("PHP facts could not be exported for this project, so its routes could not be read.")
     routes = found_routes or []

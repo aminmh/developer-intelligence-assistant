@@ -142,7 +142,7 @@ def unregistered(monkeypatch):
         "impact": impact_service._symbol_errors is not None, "activity": telemetry_http._revision_activity is not None}
 
 
-KEPT_WHEN_OFF = {"removers": ["assessment"], "keepers": ["assessment", "handoff"],
+KEPT_WHEN_OFF = {"removers": ["assessment"], "keepers": ["assessment", "handoff", "linked-repositories"],
                  "recovery": ["performance", "regression_check", "regression_replay"]}
 
 

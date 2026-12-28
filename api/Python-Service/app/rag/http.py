@@ -13,6 +13,7 @@ from infra.exception_logger import get_exception_logger
 from infra.settings import CONTEXT_PREVIEW_MODES, settings
 from rag.answer_service import AnswerService, InvalidAnswerRequest
 from rag.intent import extract_intent
+from rag.linked import with_linked_projects
 from rag.router import classify, submit_feedback as store_feedback
 
 router = APIRouter()
@@ -500,7 +501,7 @@ def answer_prompt(
     from index.revision_source import RevisionUnavailable, resolve_revision
 
     try:
-        body = resolve_revision(body)
+        body = with_linked_projects(resolve_revision(body), trusted=_request_owner(x_internal_secret, x_user_id) is not None)
         return _answer_service().answer(body, x_rag_trace_id, owner=_request_owner(x_internal_secret, x_user_id))
     except RevisionUnavailable as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -534,7 +535,7 @@ def answer_stream(
 
     try:
         # Resolved before streaming starts, so an unavailable revision is a clean 409, not a broken stream.
-        body = resolve_revision(body)
+        body = with_linked_projects(resolve_revision(body), trusted=_request_owner(x_internal_secret, x_user_id) is not None)
         stream = _answer_service().stream(body, x_rag_trace_id, owner=_request_owner(x_internal_secret, x_user_id))
     except RevisionUnavailable as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

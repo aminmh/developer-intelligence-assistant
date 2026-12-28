@@ -21,6 +21,12 @@ const notice = computed(() =>
   props.tools && !props.tools.available && NOTICE_CODES.has(props.tools.code) ? props.tools.reason : null,
 );
 
+/** Linked repositories the answer could not read as asked: silence would look like it did. */
+const linkedNotes = computed(() => [
+  ...(props.tools?.linked_left_out ?? []).map((item) => `${item.project_id} was not read. ${item.reason}`),
+  ...(props.tools?.linked_projects ?? []).filter((item) => item.note).map((item) => `${item.project_id}: ${item.note}`),
+]);
+
 // Open while the answer streams; a long finished list starts collapsed.
 const open = ref(true);
 watch(
@@ -34,7 +40,11 @@ const duration = (ms?: number | null) => (typeof ms === 'number' ? (ms >= 1000 ?
 </script>
 
 <template>
-  <div v-if="calls.length || notice" class="chat-steps-wrap">
+  <div v-if="calls.length || notice || linkedNotes.length" class="chat-steps-wrap">
+    <div v-for="note in linkedNotes" :key="note" class="chat-tag chat-steps-notice" data-tone="warn" role="status">
+      <AlertTriangle aria-hidden="true" />
+      <span>{{ note }}</span>
+    </div>
     <div v-if="notice" class="chat-tag chat-steps-notice" data-tone="warn" role="status">
       <AlertTriangle aria-hidden="true" />
       <span>Code tools unavailable: {{ notice }}</span>

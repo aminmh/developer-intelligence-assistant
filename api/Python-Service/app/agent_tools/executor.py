@@ -71,7 +71,7 @@ def execute_call(
     except ToolCallRejected as exc:
         return _error(definition.name, exc.code, exc.message, started)
 
-    timeout = effective_timeout(limits, definition.timeout_seconds)
+    timeout = effective_timeout(limits, definition.timeout_seconds, slow=definition.slow)
     future = _pool.submit(definition.handler, arguments, context)
     try:
         output = future.result(timeout=timeout)

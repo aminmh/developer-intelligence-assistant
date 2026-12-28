@@ -112,8 +112,7 @@ def nearest(candidates: list[dict[str, Any]], user: dict[str, Any], membership: 
     return [item for item in shared if common(item) == best][-1]
 
 
-def _unreached(ui_map: dict[str, Any], files: set[str], reached: set[int]) -> list[str]:
-    count = sum(1 for call in ui_map["http_calls"] if call["file"] in files and call["id"] not in reached)
+def _unreached(count: int) -> list[str]:
     return [f"{count} request(s) in its code are reached by none of its components or routes; they are listed under all applications."] if count else []
 
 
@@ -158,8 +157,9 @@ def app_view(ui_map: dict[str, Any], root: str, *, coupling: Callable[..., dict[
         cut_components.append(cut)
     imports = {path: targets for path, targets in (ui_map.get("imports") or {}).items() if path in files}
     http_calls = [{**call, "id": index} for index, call in enumerate(calls)]
+    unreached = [call for call in ui_map["http_calls"] if call["file"] in files and call["id"] not in reached]
     return {**ui_map, "app": root, "routes": routes, "components": cut_components, "stores": stores, "http_calls": http_calls,
             "models": [model for model in ui_map.get("models") or [] if model.get("file") in files],
             "imports": imports, "files_scanned": len(files), "coupling": coupling(imports, sorted(files)),
             "env_vars": [{**item, "files": own} for item in ui_map.get("env_vars") or [] if (own := [f for f in item["files"] if f in files])],
-            "notes": [*notes(http_calls, routes), *_unreached(ui_map, files, reached)]}
+            "unreached_calls": unreached, "notes": [*notes(http_calls, routes), *ui_map.get("incomplete", []), *_unreached(len(unreached))]}

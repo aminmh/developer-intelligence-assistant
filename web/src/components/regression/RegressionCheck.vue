@@ -113,7 +113,7 @@ watch(() => [props.projectId, props.candidateRevisionId], () => { tab.value = 'r
       </nav>
       <div :id="`regression-panel-${tab}`" role="tabpanel" :aria-labelledby="`regression-tab-${tab}`" class="pt-4">
         <KeepAlive>
-          <RegressionRoutes v-if="tab === 'routes'" :key="`routes-${checkUrl}`" :check-url="checkUrl" :focus="focus.routes" />
+          <RegressionRoutes v-if="tab === 'routes'" :key="`routes-${checkUrl}`" :project-id="projectId" :check-url="checkUrl" :focus="focus.routes" />
           <RegressionChangedCode v-else-if="tab === 'symbols'" :key="`symbols-${checkUrl}`" :check-url="checkUrl" :focus="focus.symbols" />
           <RegressionDependencies v-else-if="tab === 'packages'" :key="`packages-${checkUrl}`" :project-id="projectId" :check-url="checkUrl"
                                   :contract-changes="done.report.contract_changes" :focus="focus.packages" @ask-agent="(prompt: string) => emit('askAgent', prompt)" />

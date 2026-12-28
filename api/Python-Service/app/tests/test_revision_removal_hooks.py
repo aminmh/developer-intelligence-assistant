@@ -86,7 +86,8 @@ def test_retention_keeps_reported_and_held_revisions_through_their_features(shop
 
     monkeypatch.setattr("handoff.store.store_path", lambda: shop.registry.root / "none.sqlite")
     reported = "Has a Code Quality assessment report."
-    assert {reason for reason, _ in retention._keepers.values()} == {reported, "Held for a project handoff."}
+    assert {reason for reason, _ in retention._keepers.values()} == {reported, "Held for a project handoff.",
+                                                                         "The live version, chosen under Linked repositories."}
     assert retention._kept_for_modules("shop") == {revision: [reported] for revision in shop.revisions}
     assert retention._kept_for_modules("other") == {}
 

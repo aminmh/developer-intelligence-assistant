@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
@@ -16,6 +17,7 @@ from typing import Any
 
 from projects.api_paths import is_parameter, partners, path_matches, path_segments, route_fit
 
+logger = logging.getLogger(__name__)
 ROUTES_VERSION = 3                                     # raise when the stored route shape or the handler lookup changes
 MAX_POSSIBLE = 3
 MAX_SOURCE_LINES = 200
@@ -101,12 +103,13 @@ def _handler(route: dict[str, Any], facts: Any) -> dict[str, Any]:
     return {"handler": label, "file": place[0], "line": place[1], "symbols": symbols, "span": span}
 
 
-def handled_routes(root: str | Path) -> dict[str, Any]:
-    """Routes of the back end under ``root``, each with its handler; files are relative to ``root``."""
+def handled_routes(root: str | Path, application: tuple[str, str] | None = None) -> dict[str, Any]:
+    """Routes of the back end under ``root``, each with its handler; files are relative to ``root``. ``application`` is a
+    decided (folder, reader)."""
     from projects.backend_routes import backend_routes
 
     found: dict[str, Any] = {}
-    result = backend_routes(root, on_facts=lambda facts: found.update(facts=facts))
+    result = backend_routes(root, on_facts=lambda facts: found.update(facts=facts), application=application)
     base = os.path.relpath(result.get("root") or root, root)
     prefix = "" if base in (".", "") or base.startswith("..") else f"{Path(base).as_posix()}/"
     routes = []
@@ -118,12 +121,27 @@ def handled_routes(root: str | Path) -> dict[str, Any]:
     return {"framework": result["framework"], "routes": routes, "notes": result["notes"]}
 
 
-def routes_of(project_id: str, *, registry: Any, source_resolver: Any, cache_dir: Path) -> dict[str, Any]:
-    """:func:`handled_routes` of the project's newest ready revision, kept per source: reading PHP facts is slow."""
+def _saved_application(project_id: str, source: Any) -> tuple[str, str] | None:
+    """The back end of a stored stack decision, when there is exactly one and a reader for it."""
+    try:
+        from projects.stack.service import MIN_CONFIDENCE, saved_stack
+
+        found = [(item["root"], item["routes_reader"]) for item in (saved_stack(project_id, source) or {}).get("applications", [])
+                 if item["routes_reader"] and item.get("confidence", 1) >= MIN_CONFIDENCE]
+    except Exception:  # noqa: BLE001 — a stored decision only improves the answer
+        logger.warning("stored stack could not be read project=%s", project_id, exc_info=True)
+        return None
+    return found[0] if len(found) == 1 else None
+
+
+def routes_of(project_id: str, *, registry: Any, source_resolver: Any, cache_dir: Path, revision_id: str | None = None,
+              application: tuple[str, str] | None = None) -> dict[str, Any]:
+    """:func:`handled_routes` of one revision (default: the newest ready one), kept per source: reading PHP facts is slow.
+    ``application`` is a decided (folder, reader); without it a stored decision is used, else the back end is searched for."""
     from agent_tools.types import ToolCallRejected, ToolContext
     from projects.backend_routes import RoutesUnavailable
 
-    revision = registry.latest_ready(project_id)
+    revision = registry.get_by_revision_id(project_id, revision_id) if revision_id else registry.latest_ready(project_id)
     if not revision or revision.get("state") != "ready":
         raise RoutesUnavailable("It has no indexed revision yet.")
     try:
@@ -131,7 +149,8 @@ def routes_of(project_id: str, *, registry: Any, source_resolver: Any, cache_dir
     except ToolCallRejected as exc:
         raise RoutesUnavailable(exc.message) from exc
     checksum = source.archive_sha256 or revision.get("source_archive_sha256") or ""
-    key = hashlib.sha256(checksum.encode()).hexdigest()[:32]
+    application = application or _saved_application(project_id, source)
+    key = hashlib.sha256(":".join([checksum, *(application or ())]).encode()).hexdigest()[:32]
     cache = cache_dir / f"handlers-{key}-v{ROUTES_VERSION}.json"
     with _building_guard:
         lock = _building.setdefault(key, threading.Lock())
@@ -143,9 +162,9 @@ def routes_of(project_id: str, *, registry: Any, source_resolver: Any, cache_dir
             except (OSError, ValueError):
                 stored = None
         if stored is None:
-            stored = handled_routes(source.path)
+            stored = handled_routes(source.path, application) if application else handled_routes(source.path)
             if checksum and stored["routes"]:                     # an empty answer may be a parser that was not available
-                temporary = cache.with_suffix(f".{os.getpid()}.tmp")
+                temporary = cache.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
                 temporary.write_text(json.dumps(stored, separators=(",", ":")))
                 os.replace(temporary, cache)
     return {**stored, "revision_id": revision["revision_id"], "commit_sha": revision.get("commit_sha"),
@@ -169,14 +188,22 @@ def _certain(address: str, template: str) -> bool:
     return not any(is_parameter(a) and not is_parameter(b) for a, b in zip(mine[len(mine) - len(theirs):], theirs))
 
 
-def match_handlers(method: str, url: str, routes: list[dict[str, Any]], *, with_symbols: bool = False, with_span: bool = False) -> list[dict[str, Any]]:
-    """The routes that answer one request. One certain route is given alone; otherwise up to three, marked ``possible``."""
+def request_method(call: dict[str, Any]) -> str:
+    """The method of a request in a UI map; "ANY" when the code decides it at run time."""
+    return "ANY" if call.get("method_unknown") or call["method"] == "*" else call["method"]
+
+
+def match_handlers(method: str, url: str, routes: list[dict[str, Any]], *, with_symbols: bool = False, with_span: bool = False,
+                   limit: int | None = MAX_POSSIBLE) -> list[dict[str, Any]]:
+    """The routes that answer one request. One certain route is given alone; otherwise up to ``limit``, marked ``possible``.
+    A method of "", "*" or "ANY" is not known, so routes of every method fit."""
     external = re.match(r"^[a-z][a-z0-9+.-]*://[^/]*", url, re.IGNORECASE)
     address = re.split(r"[?#]", url[external.end():] if external else url, maxsplit=1)[0] or "/"
     wanted = (method or "").upper()
+    wanted = "" if wanted in ("*", "ANY") else wanted
     certain, others = [], []
     for route in routes:
-        if wanted not in ("", "*") and route["method"] not in (wanted, "ANY", "*"):
+        if wanted and route["method"] not in (wanted, "ANY", "*"):
             continue
         fits = [(route_fit(address, path), _certain(address, path)) for path in _variants(route["path"]) if path_matches(address, path)
                 or (address == "/" and path == "/")]
@@ -193,8 +220,8 @@ def match_handlers(method: str, url: str, routes: list[dict[str, Any]], *, with_
             found.append({key: route[key] for key in ("handler", "file", "line", "declared")} | {"route": f"{route['method']} {route['path']}"}
                          | ({"symbols": route["symbols"]} if with_symbols else {})
                          | ({"span": route.get("span")} if with_span else {}))
-    sure = bool(certain) and len(found) == 1 and wanted not in ("", "*") and not external
-    return [item if sure else {**item, "possible": True} for item in found[:MAX_POSSIBLE]]
+    sure = bool(certain) and len(found) == 1 and bool(wanted) and not external
+    return [item if sure else {**item, "possible": True} for item in found[:limit]]
 
 
 def defaults(store: Any, registry: Any, source_resolver: Any, cache_dir: Path | None) -> tuple[Any, Any, Any, Path]:

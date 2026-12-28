@@ -31,7 +31,7 @@ from projects.ui_source.parsing import (
 )
 from projects.ui_source.workspace import Membership, nearest, workspace_apps
 
-EXTRACTOR_VERSION = 20
+EXTRACTOR_VERSION = 21
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -74,6 +74,9 @@ _TEMPLATE_TAG = re.compile(r"<([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)[\s/>]")
 _FRAMEWORK_PACKAGES = (("angular", "@angular/core"), ("vue", "nuxt"), ("vue", "vue"), ("react", "next"), ("react", "react"),
                        ("svelte", "@sveltejs/kit"), ("svelte", "svelte"))
 _META_FRAMEWORKS = {"nuxt": "nuxt", "next": "next", "@sveltejs/kit": "sveltekit"}
+# What a stack decision may pick: the name of a reader -> how this file reads such an application.
+READERS = {_META_FRAMEWORKS.get(package) or framework: (framework, _META_FRAMEWORKS.get(package))
+           for framework, package in _FRAMEWORK_PACKAGES}
 
 
 def _pascal(tag: str) -> str:
@@ -155,6 +158,14 @@ def detect_framework(package_dir: Path) -> dict[str, Any] | None:
                     "version": str(dependencies.get(core) or dependencies[package])[:40],
                     "inertia": any(name.startswith("@inertiajs/") for name in dependencies)}
     return None
+
+
+def app_for_reader(root: Path, folder: str, reader: str) -> dict[str, Any]:
+    """The application in ``folder`` as :func:`find_apps` describes one, when its reader is already decided."""
+    framework, meta_framework = READERS[reader]
+    found = detect_framework(root / folder) or {}
+    return {"root": folder, "framework": framework, "meta_framework": meta_framework,
+            "version": found.get("version") if found.get("framework") == framework else None, "inertia": bool(found.get("inertia"))}
 
 
 def find_apps(root: Path, max_depth: int = 3) -> list[dict[str, Any]]:
@@ -707,6 +718,11 @@ def _store_call(target: str, name: str, facts: _File, uses_zustand: bool) -> tup
     return None, None
 
 
+def _has_spread(arguments: list[Any], parsed: Parsed) -> bool:
+    """Whether the first of these is an object literal with a spread, which may hold any option."""
+    return bool(arguments) and unwrap(arguments[0]).type == "object" and not object_keys(arguments[0], parsed.source)[1]
+
+
 def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
     target, name = call_name(node, parsed.source)
     arguments = call_arguments(node)
@@ -714,6 +730,7 @@ def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
     body_node, options = None, {}
     origin = "name"
     options_seen = True  # False when a config argument exists but is not an object literal
+    method_unknown = False  # the code decides the method at run time; `method` then only holds the usual default
     if not target and name in _HTTP_FUNCTIONS and arguments:
         traced = _import_origin(facts.bindings.get(name), facts, _CLIENT_EXPORTS)
         if traced == "other":
@@ -728,7 +745,10 @@ def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
                 options = object_pairs(arguments[1], parsed.source)
                 options_seen = unwrap(arguments[1]).type == "object"
         method_node = options.get("method")
-        method = (string_value(unwrap(method_node), parsed.source) or "GET") if method_node is not None else "GET"
+        written = string_value(unwrap(method_node), parsed.source) if method_node is not None else None
+        method = written or "GET"
+        given = arguments[:1] if config and "url" in config else arguments[1:]
+        method_unknown = written is None and (method_node is not None or not options_seen or _has_spread(given, parsed))
         body_node = options.get("body") or options.get("data")
     elif target and name.lower() in HTTP_METHODS and arguments:
         receiver = _receiver_origin(target, facts)
@@ -755,14 +775,15 @@ def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
             # this.request({path, method}) of a generated client, or axios.request({url, method})
             origin = "import" if receiver == "match" else "shape"
             url_node, options = address, config
-            method = string_value(unwrap(config.get("method")), parsed.source) or "GET"
+            written = string_value(unwrap(config.get("method")), parsed.source)
+            method, method_unknown = written or "GET", written is None
             body_node = config.get("data") or config.get("body")
         elif receiver != "match" and not named_client:
             return
         elif address is not None:                               # axios.request({url}): GET
             origin = "import" if receiver == "match" else "name"
             url_node, options = address, config
-            method = "GET"
+            method, method_unknown = "GET", _has_spread(arguments[:1], parsed)
             body_node = config.get("data") or config.get("body")
         elif first and first.lower() in HTTP_METHODS and len(arguments) > 1:  # http.request('GET', url, options)
             origin = "import" if receiver == "match" else "name"
@@ -794,7 +815,7 @@ def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
         query_complete = query_complete and keys is not None and complete
     body_keys, body_complete = _body_keys(body_node, parsed) if body_node is not None else (None, False)
     facts.http_calls.append({
-        "method": method.upper(), "url": url, "raw": text(url_node, parsed.source)[:200],
+        "method": method.upper(), **({"method_unknown": True} if method_unknown else {}), "url": url, "raw": text(url_node, parsed.source)[:200],
         "file": facts.path, "line": parsed.line(node), "symbol": enclosing_symbol(node, parsed.source),
         "client": client[:60], "origin": origin,
         # What the checker may rely on: names are trusted as complete only when every part was visible.
@@ -2178,13 +2199,14 @@ def unresolved_notes(http_calls: list[dict[str, Any]], routes: list[dict[str, An
     return notes
 
 
-def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[str, Any]:
+def build_ui_map(root: str | Path, app: dict[str, Any] | None = None, *, apps: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The UI map of one front-end application under ``root``.
 
     ``app`` is one entry from :func:`find_apps`; when omitted, the first application found is used.
+    ``apps`` replaces the search when the applications are already decided.
     """
     root = Path(root)
-    apps = find_apps(root)
+    apps = find_apps(root) if apps is None else apps
     app = app or (apps[0] if apps else None)
     if app is None:
         return {"extractor_version": EXTRACTOR_VERSION, "framework": None, "apps": [], "routes": [], "components": [],
@@ -2195,8 +2217,9 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
     paths, truncated = _list_files(app_root)
     known = set(paths)
     notes: list[str] = []
+    incomplete: list[str] = []                          # what was not read: a request there is missing from the map
     if truncated:
-        notes.append(f"Only the first {MAX_FILES} source files were read.")
+        incomplete.append(f"Only the first {MAX_FILES} source files were read.")
     facts: dict[str, _File] = {}
     parsed_blocks: dict[str, list[Parsed]] = {}
     templates: dict[str, str] = {}
@@ -2225,7 +2248,8 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
             _collect_imports(parsed, entry)
         parsed_blocks[path] = blocks
     if unparsed:
-        notes.append(f"{unparsed} file(s) were too large or unreadable and were skipped.")
+        incomplete.append(f"{unparsed} file(s) were too large or unreadable and were skipped.")
+    notes += incomplete
 
     resolver = _Resolver(app_root, known)
     values = _Values(facts, resolver)
@@ -2565,6 +2589,7 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         "version": app.get("version"), "app_root": app["root"], "apps": apps, "files_scanned": len(facts),
         "routes": routes[:MAX_ITEMS], "components": components, "stores": stores, "http_calls": http_calls,
         "models": models, "imports": {path: targets for path, targets in imports.items() if targets}, "notes": notes,
+        "incomplete": incomplete,
         **({"workspace_apps": membership.apps} if membership.apps else {}),
         **({"unused_note": unused_note} if unused_note else {}),
         "coupling": module_coupling(imports, list(facts)),

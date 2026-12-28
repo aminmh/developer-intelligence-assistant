@@ -8,6 +8,8 @@ defaults:
 # the hard ceilings in that module are capped.
 agent_tools:
   timeout_seconds: 30
+  # For tools that may read a whole linked repository first (api_handler, api_callers).
+  slow_timeout_seconds: 120
   max_output_bytes: 65536
   max_calls_per_run: 12
   # Largest single model request the remote provider accepts, in tokens; 0 = no

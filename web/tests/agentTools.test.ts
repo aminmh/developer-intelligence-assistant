@@ -12,6 +12,14 @@ test('citation code spans become links with the path and first line', () => {
   assert.match(html, /data-cite-path="app\/Models\/User\.php" data-cite-line="6"[^>]*><code>app\/Models\/User\.php:6-12<\/code>/);
 });
 
+test('a citation of a linked repository names it, and the chat\'s own project may be named too', () => {
+  const html = linkCitations(md.render('`skiplanner-web:src/cart.ts:12-14` calls `routes/api.php:3`.'));
+  assert.match(html, /data-cite-project="skiplanner-web" data-cite-path="src\/cart\.ts" data-cite-line="12"[^>]*><code>skiplanner-web:src\/cart\.ts:12-14<\/code>/);
+  assert.match(html, /class="code-citation" data-cite-path="routes\/api\.php"/);
+  assert.equal(describeToolCall({ name: 'code_read', arguments: { path: 'a.ts', project: 'web' } }), 'Read a.ts in web');
+  assert.equal(describeToolCall({ name: 'api_handler', arguments: { method: 'GET', path: '/orders' } }), 'Followed GET /orders');
+});
+
 test('ordinary code spans and urls stay untouched', () => {
   for (const source of ['`npm run dev`', '`localhost:8080`', 'http://example.com:80/x', '`a.b`', '`$x->y:3`']) {
     const html = md.render(source);

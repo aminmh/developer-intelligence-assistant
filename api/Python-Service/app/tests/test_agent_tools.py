@@ -106,7 +106,7 @@ def test_registry_exposes_builtins_and_valid_rest_tools():
 
     names = [t.name for t in registry.tools_for("search")]
 
-    assert names == ["api_contract_check", "api_contract_generate", "api_contract_operation", "api_contract_operations", "code_impact", "code_outline", "code_read", "code_repo_map",
+    assert names == ["api_callers", "api_contract_check", "api_contract_generate", "api_contract_operation", "api_contract_operations", "api_handler", "code_impact", "code_outline", "code_read", "code_repo_map",
                      "code_stats", "code_structural_search", "code_symbol_lookup",
                      "code_text_search", "evidence_files", "evidence_read", "frontend_ui_map", "get_item", "project_structure",
                      "semgrep_explain_pattern", "semgrep_fix_preview", "semgrep_save_rule", "semgrep_search",
@@ -206,6 +206,19 @@ def test_tool_timeout_cannot_exceed_global_limit():
     assert effective_timeout(ToolLimits(timeout_seconds=30), 120) == 30
     assert effective_timeout(ToolLimits(timeout_seconds=30), 5) == 5
     assert effective_timeout(ToolLimits(timeout_seconds=30), None) == 30
+    assert effective_timeout(ToolLimits(timeout_seconds=30, slow_timeout_seconds=120), None, slow=True) == 120
+
+
+def test_the_tools_that_read_a_linked_repository_get_the_longer_limit(tmp_path):
+    from agent_tools.linked_api import LINKED_API_TOOLS
+
+    limits = load_limits()                                            # the shipped configuration
+    assert [effective_timeout(limits, tool.timeout_seconds, slow=tool.slow) for tool in LINKED_API_TOOLS] == [120, 120]
+    path = tmp_path / "limits.yml"
+    path.write_text("agent_tools:\n  slow_timeout_seconds: 9999\n")
+    assert (load_limits(path).slow_timeout_seconds, load_limits(path).timeout_seconds) == (300, 30)
+    slow = _definition(handler=lambda a, c: time.sleep(0.2) or "read", slow=True)
+    assert execute_call(slow, {}, CTX, ToolLimits(timeout_seconds=0.05, slow_timeout_seconds=5))["ok"]
 
 
 def test_execute_call_returns_bounded_output():
