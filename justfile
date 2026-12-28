@@ -84,13 +84,13 @@ reset-password:
     @PYTHONDONTWRITEBYTECODE=1 python3 "{{root_dir}}/scripts/installer/reset_password.py"
 
 # Start the full stack with the production Web service.
-up: _ensure-host-services _ensure-runtime-helper api-up _api-runtime-up _ensure-sysmon web-up
+up: _ensure-host-services _ensure-runtime-helper api-up _api-runtime-up _ensure-sysmon web-up _start-installed-services
 
 # Start a lower-memory stack with production Web and externally configured OIDC.
 up-lite: _api-up-lite web-up-lite
 
 # Start the full stack with the hot-reload Web development service.
-up-dev: _ensure-host-services _ensure-runtime-helper api-up _api-runtime-up _ensure-sysmon web-up-dev
+up-dev: _ensure-host-services _ensure-runtime-helper api-up _api-runtime-up _ensure-sysmon web-up-dev _start-installed-services
 
 # Stop services while keeping their containers.
 stop: _stop-runtime-helper _stop-sysmon _stop-host-services web-stop api-stop
@@ -266,6 +266,10 @@ web-status:
 # Follow Web development logs.
 web-logs:
     @make -C "{{web_dir}}" dev-logs
+
+[private]
+_start-installed-services:
+    @bash "{{root_dir}}/scripts/start-installed-services.sh"
 
 [private]
 _ensure-ssh-agent:

@@ -44,7 +44,7 @@ down:
 	$(COMPOSE) --profile '*' down
 
 stop:
-	$(COMPOSE) stop
+	$(COMPOSE) --profile '*' stop
 
 restart:
 	$(COMPOSE) restart

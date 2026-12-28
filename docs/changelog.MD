@@ -1,5 +1,6 @@
 **Installing on Linux**
 
+- `just up` also starts the installer's HTTPS proxy and optional services, so the app is reachable after `just down`. `just stop` also stops the Runtime containers.
 - A fresh installation on Ubuntu or Debian now finishes. It stopped at downloading the file storage images, at starting the services and at the final checks.
 - The container that opens SSH tunnels for Runtime starts again. It restarted in a loop.
 - On Linux, `just up` and `just up-dev` start the app's SSH agent when it is gone. The API container could not start without it.
