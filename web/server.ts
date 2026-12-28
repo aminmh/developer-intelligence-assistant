@@ -3,6 +3,7 @@ import path from 'path';
 import * as fs from 'fs';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
+import { createServer as createHttpServer } from 'node:http';
 import dotenv from 'dotenv';
 import { RAGService } from './src/server/rag';
 import { UploadedFile } from './src/types';
@@ -287,6 +288,7 @@ function labelForExtension(filename: string): string {
 
 async function startServer() {
   const app = express();
+  const httpServer = createHttpServer(app);
   const PORT = parseInt(process.env.PORT || '3000', 10);
 
   // Set large JSON limit for uploading larger documents (including base64 PDF strings,
@@ -2497,7 +2499,12 @@ async function startServer() {
   // Mount Vite middleware for asset serving in Development
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        // The installed app is opened by its HTTPS name, and hot reload has to use that same address.
+        allowedHosts: [new URL(process.env.WEB_ORIGIN || 'http://localhost:3000').hostname],
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -2513,7 +2520,7 @@ async function startServer() {
 
   const listenHost = process.env.WEB_LISTEN_HOST || (process.env.NODE_ENV === 'development' ? '127.0.0.1' : '0.0.0.0');
   app.use(bugReporter.middleware);
-  app.listen(PORT, listenHost, () => {
+  httpServer.listen(PORT, listenHost, () => {
     console.log(`[RAG Server] Running on http://localhost:${PORT}`);
   });
   const cleanup = () => closeAllSessions();

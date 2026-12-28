@@ -1,5 +1,6 @@
 **Linked repositories**
 
+- `just up-dev` serves the hot-reload app at the installed HTTPS address. Run `bash install.sh` once to apply it. `just up` and `just up-dev` now stop each other's Web service.
 - Link a front-end project to the back-end project it calls, under **API contracts**. DIA shows how many of the front end's requests match a back-end route.
 - Before you change a back-end route, the Regression check and the coding-agent tool `get_impact` show which screens call it, and whether a breaking change would reach users now or at the next release. Choose each repository's live branch or environment first.
 - Chat can follow a request from a screen into the back end, and from a route back to its screens. Each link in the answer opens the right repository.

@@ -249,8 +249,8 @@ def generate() -> None:
     proxy = env_read(STATE / "proxy.env")
     proxy.setdefault("QDRANT_PUBLIC_API_KEY", secrets.token_hex(32))
     env_update(STATE / "proxy.env", proxy)
-    make_overrides(choices)
     make_caddy(choices)
+    make_overrides(choices)
     make_realm(choices, web)
 
 
@@ -331,6 +331,9 @@ exec /opt/keycloak/bin/kc.sh ''' + start + " --import-realm"]
         certificate = STATE / "certs" / name / "cert.pem"
         if certificate.is_file() and not is_server(c):
             service["labels"] = {"devassistant.local-tls": hashlib.sha256(certificate.read_bytes()).hexdigest()}
+    if (STATE / "Caddyfile").is_file():  # an edited proxy file is read only by a recreated container
+        labels = web["services"]["local-https"].setdefault("labels", {})
+        labels["devassistant.proxy-config"] = hashlib.sha256((STATE / "Caddyfile").read_bytes()).hexdigest()
     for folder, document in (("api", api), ("web", web)):
         # JSON values are YAML-compatible; only port lists need a custom tag.
         lines = ["services:"]
@@ -356,7 +359,12 @@ def make_caddy(c: dict) -> None:
         lines += [f"https://{host['hostname']}:{port} {{", f"  tls /certs/cert.pem /certs/key.pem"]
         if name.startswith("qdrant"):
             lines += ["  @denied not header api-key {$QDRANT_PUBLIC_API_KEY}", '  respond @denied "API key required" 401']
-        lines += [f"  reverse_proxy {target}", "}"]
+        if name == "app":
+            # `just up` runs web and `just up-dev` runs web-dev: the one that is running answers.
+            lines += [f"  reverse_proxy {target} web-dev:3000 {{", "    lb_policy first", "    lb_try_duration 5s",
+                      "    fail_duration 10s", "  }", "}"]
+        else:
+            lines += [f"  reverse_proxy {target}", "}"]
     atomic(STATE / "Caddyfile", "\n".join(lines) + "\n")
 
 
