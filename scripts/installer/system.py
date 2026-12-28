@@ -266,6 +266,31 @@ def mkcert_ca_record(caroot: str, key_exists: bool, issued_before: bool) -> dict
     return {"caroot": caroot, "created_by_installer": not key_exists}
 
 
+CHROME_TRUST_NAME = "devassistant local CA"
+
+
+def chrome_store() -> Path | None:
+    """The certificate database of newer Chrome on Linux, which mkcert 1.4 does not know."""
+    directory = Path.home() / ".local/share/pki/nssdb"
+    return directory if platform.system() == "Linux" and (directory / "cert9.db").exists() else None
+
+
+def trust_in_chrome(ca: str) -> None:
+    store = chrome_store()
+    if store and shutil.which("certutil"):
+        subprocess.run(["certutil", "-A", "-d", f"sql:{store}", "-t", "C,,", "-n", CHROME_TRUST_NAME, "-i", ca], check=True)
+        print("Chrome trusts the local certificate authority. Restart Chrome if it is open.")
+
+
+def distrust_in_chrome() -> None:
+    store = chrome_store()
+    if store and shutil.which("certutil"):
+        # One entry goes per call; certutil fails when none is left.
+        for _ in range(10):
+            if subprocess.run(["certutil", "-D", "-d", f"sql:{store}", "-n", CHROME_TRUST_NAME], capture_output=True).returncode:
+                break
+
+
 def certificates() -> None:
     c = validate(load(STATE / "choices.json"))
     if is_server(c):
@@ -279,6 +304,7 @@ def certificates() -> None:
         if record is not None:
             save(STATE / "mkcert-ca.json", record)
     subprocess.run(["mkcert", "-install"], check=True)
+    trust_in_chrome(caroot + "/rootCA.pem")
     for name, names in (("proxy", sorted({c['hosts'][n]['hostname'] for n in selected(c)})),
                         ("neo4j", [c["hosts"]["neo4j"]["hostname"]])):
         directory = STATE / "certs" / name
