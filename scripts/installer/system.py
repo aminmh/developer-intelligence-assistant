@@ -69,7 +69,9 @@ def report(strict: bool = False) -> bool:
         ok = version(detected) >= minimum
         print(f"{name} | {'.'.join(map(str, minimum))}+ | {detected or 'missing'} | {'OK' if ok else 'ACTION'} | {purpose} | {'none' if ok else action}")
         good &= ok
-    for utility in ("curl", "tar", "openssl", "make", "ssh", "ssh-agent", "sudo"):
+    # secret-tool saves Git and other tokens on a Linux desktop; macOS uses its Keychain, and a public server keeps them itself.
+    keyring = ("secret-tool",) if system == "Linux" and not server else ()
+    for utility in ("curl", "tar", "openssl", "make", "ssh", "ssh-agent", "sudo", *keyring):
         found = shutil.which(utility)
         print(f"{utility} | OS utility | {'present' if found else 'missing'} | {'OK' if found else 'ACTION'} | bootstrap/Runtime | {'none' if found else 'Install OS package'}")
         good &= bool(found)
