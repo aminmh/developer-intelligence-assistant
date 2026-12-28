@@ -18,6 +18,7 @@ import subprocess
 import sys
 
 from state import ROOT, STATE, env_read
+from system import distrust_in_chrome
 
 API = ROOT / "api"
 WEB = ROOT / "web"
@@ -326,6 +327,7 @@ def mkcert_decision(record: dict | None, ask) -> bool:
 def remove_mkcert_ca(ask) -> str:
     path = STATE / "mkcert-ca.json"
     record = json.loads(path.read_text()) if path.exists() else None
+    distrust_in_chrome()  # the installer added this entry itself, whoever created the CA
     if not shutil.which("mkcert"):
         return "mkcert not found; nothing removed"
     if not mkcert_decision(record, ask):

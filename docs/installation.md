@@ -89,7 +89,9 @@ only**. Runtime ingress retains its existing independent mTLS policy.
 
 The dedicated Caddy proxy terminates browser HTTPS. mkcert installs its local
 root into the host/NSS trust stores; the CA private key stays in mkcert's host
-CAROOT and is never mounted into containers. Containers receive only the
+CAROOT and is never mounted into containers. On Linux, the installer also adds the
+root to `~/.local/share/pki/nssdb`, which newer Chrome reads and mkcert does not;
+uninstall removes that entry. Containers receive only the
 certificates they need. The installer reuses valid certificates, checks their
 names, issuer, key and expiry, and renews them when necessary. It maintains one
 marked `/etc/hosts` block, preserving unrelated entries. Conflicting existing
