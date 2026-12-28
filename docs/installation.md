@@ -110,7 +110,8 @@ resume the installer reconciles persisted OIDC client addresses after checking
 their existing secrets. Existing account passwords and client secrets are never
 reset to repair a mismatch.
 
-Retrieve the private report:
+The installer prints this report when it finishes, as tables of addresses and
+logins. Retrieve it again at any time:
 
 ```bash
 bash install.sh info

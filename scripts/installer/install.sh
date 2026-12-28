@@ -127,3 +127,4 @@ stage services 6 services
 stage verification 7 run ctl verify
 progress 8 'Installation verified'
 ctl info
+printf '\nTo see these addresses and passwords again: bash install.sh info\nKeep them private.\n'
