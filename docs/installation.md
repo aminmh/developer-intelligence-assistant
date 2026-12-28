@@ -36,17 +36,31 @@ supported Python when prompted. Versioned Python executables are detected when
 the default macOS Python is too old.
 
 On Ubuntu/Debian the approved package step uses apt for utilities, Python/venv,
-mkcert and NSS. Docker Engine/Compose/Buildx, supported Node and Ollama may
-require distribution-specific setup. The installer pauses with ACTION items
-instead of executing downloaded shell installers or changing Docker groups.
-After a Docker group change, log out and back in before resuming.
+mkcert and NSS. It also installs Node.js when apt offers version 22 or later,
+and installs Ollama with its official script from `https://ollama.com/install.sh`,
+which runs with sudo. Both are listed in the review before you type `yes`.
+Docker Engine/Compose/Buildx, and Node.js on a distribution whose apt version is
+older than 22, need manual setup. The installer pauses with ACTION items and
+never changes Docker groups. After a Docker group change, log out and back in
+before resuming.
+
+**Network exposure:** an Ollama that the installer installs listens on
+`0.0.0.0:11434`, so the containers can reach it. Ollama has no password, so block
+port 11434 from your network with a firewall. To undo the setting, delete
+`/etc/systemd/system/ollama.service.d/devassistant.conf` and restart Ollama; the
+containers then cannot reach it. An Ollama that was already installed is left as
+it is.
 
 Start Ollama before the model stage: open Ollama or use
 `brew services start ollama` on macOS; use `sudo systemctl start ollama` or
 `ollama serve` on Linux. The container API must reach the host gateway on port
-11434. Depending on the Ollama installation, set `OLLAMA_HOST=0.0.0.0:11434`
+11434. For an Ollama you installed yourself, set `OLLAMA_HOST=0.0.0.0:11434`
 and restart Ollama; restrict host access using your firewall. The final model
 probe checks the connection from inside the API container.
+
+The installer downloads the embedding model only (`bge-m3`). It downloads no
+generation model. To chat with a local model, run `ollama pull gemma3:4b`
+yourself, or choose an external model in **Settings**.
 
 Python verification dependencies live in `.install/venv`, never system pip.
 Docker images provide the web/API runtimes, PHP/Composer, and the Semgrep and scc analyzers. SonarQube runs only on a remote worker; there is no local analyzer stack.
@@ -195,8 +209,8 @@ chmod 600 .install/choices.json
 
 Edit `optional` (`outline`, `drawio`), each `hosts` entry,
 `bolt_port`, `grpc_port`, and the model list before starting. The first model is
-the fresh embedding default; the last is the fresh generation/evaluation default.
-Existing model settings take precedence and are also downloaded and revalidated.
+the fresh embedding default and the only one downloaded from the list. An
+existing `OLLAMA_EMBED_MODEL` takes precedence and is also downloaded.
 
 ## Uninstall
 

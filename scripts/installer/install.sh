@@ -96,7 +96,6 @@ dependencies() {
 images() { retry ctl compose api pull --ignore-buildable; retry ctl compose web pull --ignore-buildable; }
 build() { retry ctl compose api build; retry ctl compose web build web; }
 services() {
-  run ctl prepare
   docker network inspect devassistant_net >/dev/null 2>&1 || run docker network create devassistant_net
   local server=0
   if ctl is-server; then server=1; fi

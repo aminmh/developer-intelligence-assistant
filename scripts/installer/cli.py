@@ -35,6 +35,13 @@ def image_probe(build: bool) -> bool:
     return True
 
 
+def embedding_models(c: dict) -> list[str]:
+    """What an installation downloads: the embedding models. A generation model is the operator's choice."""
+    from state import env_read
+    configured = env_read(ROOT / "api/.env").get("OLLAMA_EMBED_MODEL")
+    return sorted({c["models"][0], configured} - {None, ""})
+
+
 def main() -> int:
     private_dir(STATE)
     action, *args = sys.argv[1:]
@@ -79,21 +86,13 @@ def main() -> int:
         if args[0] in ("images", "build"):
             return 0 if image_probe(args[0] == "build") else 1
         if args[0] == "models":
-            c = load(STATE / "choices.json")
-            models = set(c["models"])
-            from state import env_read
-            models.update(v[k] for v in (env_read(ROOT / "api/.env"), env_read(ROOT / "web/.env"))
-                          for k in ("OLLAMA_EMBED_MODEL", "OLLAMA_MODEL", "OLLAMA_EVAL_MODEL") if v.get(k))
-            for model in models:
+            for model in embedding_models(load(STATE / "choices.json")):
                 if subprocess.run(["ollama", "show", model], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
                     return 1
     elif action == "models":
         if not system.run("curl", "--noproxy", "*", "-fsS", "--max-time", "5", "http://127.0.0.1:11434/api/tags", check=False):
             raise RuntimeError("Start Ollama before downloading models (macOS: open Ollama or brew services start ollama; Linux: sudo systemctl start ollama, or ollama serve). For Docker access, Ollama must listen on the host gateway, usually OLLAMA_HOST=0.0.0.0:11434; restrict it with the host firewall. Resume: bash install.sh")
-        from state import env_read
-        c = load(STATE / "choices.json")
-        values = env_read(ROOT / "api/.env"), env_read(ROOT / "web/.env")
-        for model in sorted(set(c["models"]) | {v[k] for v in values for k in ("OLLAMA_EMBED_MODEL", "OLLAMA_MODEL", "OLLAMA_EVAL_MODEL") if v.get(k)}):
+        for model in embedding_models(load(STATE / "choices.json")):
             subprocess.run(["ollama", "pull", model], check=True)
     elif action == "compose":
         compose(args[0], *args[1:])

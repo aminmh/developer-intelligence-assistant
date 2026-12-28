@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import base64
 import io
+from contextlib import closing
 from html.parser import HTMLParser
 from http.cookiejar import CookieJar
 import json
+import re
 import socket
 import ssl
 import subprocess
@@ -231,16 +233,16 @@ def verify() -> None:
     server = is_server(c)
     opener, cookies = browser(server)
 
-    def check(name, action):
-        for attempt in range(3):
+    def check(name, action, attempts=3):
+        for attempt in range(attempts):
             try:
                 action()
                 statuses[name] = "READY"
                 print(f"{name}: verified")
                 return
             except Exception as error:
-                if attempt < 2:
-                    time.sleep(2 * (attempt + 1))
+                if attempt < attempts - 1:
+                    time.sleep(min(2 * (attempt + 1), 10))
                     continue
                 statuses[name] = "FAILED"
                 failures.append(name)
@@ -266,7 +268,7 @@ def verify() -> None:
         require(result.returncode == 0 and result.stdout in allowed, "HTTPS trust or route failed")
 
     for name in selected(c):
-        check(name, lambda name=name: https(name))
+        check(name, lambda name=name: https(name), attempts=12)  # Keycloak answers well after its container starts
     web = env_read(ROOT / "web/.env")
     check("oidc-config", lambda: configure_oidc(opener, c, web))
     check("login", lambda: login(opener, cookies, c, web))
@@ -293,7 +295,7 @@ def verify() -> None:
     if not server:
         check("bolt", lambda: bolt_check(c))
         check("grpc", lambda: grpc_check(c))
-        check("runtime", lambda: require(json.loads(request(opener, "http://127.0.0.1:47831/health")[1]).get("api_version") == 28, "Runtime helper version mismatch"))
+        check("runtime", lambda: require(json.loads(request(opener, "http://127.0.0.1:47831/health")[1]).get("api_version") == helper_api_version(), "Runtime helper version mismatch"))
         check("sysmon", lambda: require(request(opener, "http://127.0.0.1:8765/stats")[0] == 200, "System monitor unavailable"))
     check("logout", lambda: logout(opener, c))
     if "login" in failures or "logout" in failures:
@@ -350,6 +352,12 @@ def bolt_check(c):
             require(session.run("RETURN 1 AS ready").single()["ready"] == 1, "Public encrypted Bolt authentication failed")
 
 
+def helper_api_version() -> int:
+    """The version the helper in this folder reports, read from its source so the two cannot drift apart."""
+    source = (ROOT / "api/telemetry-dev/runtime_setup.py").read_text()
+    return int(re.search(r"(?m)^HELPER_API_VERSION = (\d+)$", source)[1])
+
+
 def grpc_check(c):
     # The host client connects to the actual loopback proxy with CA verification.
     import os
@@ -358,14 +366,15 @@ def grpc_check(c):
     from qdrant_client import QdrantClient
     key = env_read(STATE / "proxy.env")["QDRANT_PUBLIC_API_KEY"]
     host = c["hosts"]["qdrant"]["hostname"]
-    with QdrantClient(host=host, port=c["hosts"]["qdrant"]["port"], grpc_port=c["grpc_port"],
-                      https=True, api_key=key, prefer_grpc=True, verify=ca, timeout=30) as client:
+    # QdrantClient is not a context manager; close it explicitly.
+    with closing(QdrantClient(host=host, port=c["hosts"]["qdrant"]["port"], grpc_port=c["grpc_port"],
+                              https=True, api_key=key, prefer_grpc=True, verify=ca, timeout=30)) as client:
         client.get_collections()
     import grpc
     denied = False
     try:
-        with QdrantClient(host=host, port=c["hosts"]["qdrant"]["port"], grpc_port=c["grpc_port"],
-                          https=True, prefer_grpc=True, verify=ca, timeout=30) as anonymous:
+        with closing(QdrantClient(host=host, port=c["hosts"]["qdrant"]["port"], grpc_port=c["grpc_port"],
+                                  https=True, prefer_grpc=True, verify=ca, timeout=30)) as anonymous:
             anonymous.get_collections()
     except grpc.RpcError as error:
         denied = error.code() == grpc.StatusCode.UNAUTHENTICATED

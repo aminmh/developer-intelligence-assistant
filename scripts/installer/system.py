@@ -10,6 +10,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from config import hosts_block, is_server, selected, url, validate
@@ -109,6 +110,46 @@ def desktop() -> bool:
     return platform.system() == "Darwin" or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
+def minimum_version(name: str) -> tuple[int, ...]:
+    return next(d[1] for d in DEPENDENCIES if d[0] == name)
+
+
+def satisfied(name: str) -> bool:
+    command = next(d[2] for d in DEPENDENCIES if d[0] == name)
+    detected = run(*command, check=False) if shutil.which(command[0]) else ""
+    return version(detected) >= minimum_version(name)
+
+
+def apt_candidate(package: str) -> str:
+    """The version apt would install, without its epoch; empty when the package is unknown."""
+    match = re.search(r"Candidate:\s*(?:\d+:)?(\S+)", run("env", "LC_ALL=C", "apt-cache", "policy", package, check=False))
+    return match[1] if match else ""
+
+
+# The containers reach Ollama through the Docker host gateway, which a loopback-only Ollama does not answer.
+OLLAMA_DROP_IN = Path("/etc/systemd/system/ollama.service.d/devassistant.conf")
+
+
+def install_ollama() -> None:
+    script = STATE / "downloads" / "ollama-install.sh"
+    private_dir(script.parent)
+    subprocess.run(["curl", "--fail", "--location", "--silent", "--show-error", "--proto", "=https", "--tlsv1.2",
+                    "--output", str(script), "https://ollama.com/install.sh"], check=True)
+    subprocess.run(["sh", str(script)], check=True)
+    if not shutil.which("systemctl"):
+        print("No systemd: start Ollama with OLLAMA_HOST=0.0.0.0:11434 ollama serve")
+        return
+    subprocess.run(["sudo", "mkdir", "-p", str(OLLAMA_DROP_IN.parent)], check=True)
+    subprocess.run(["sudo", "tee", str(OLLAMA_DROP_IN)], input='[Service]\nEnvironment="OLLAMA_HOST=0.0.0.0:11434"\n',
+                   text=True, stdout=subprocess.DEVNULL, check=True)
+    subprocess.run(["sudo", "systemctl", "daemon-reload"], check=True)
+    subprocess.run(["sudo", "systemctl", "restart", "ollama"], check=True)
+    for _ in range(30):
+        if run("curl", "--noproxy", "*", "-fsS", "--max-time", "2", "http://127.0.0.1:11434/api/tags", check=False):
+            return
+        time.sleep(1)
+
+
 def install_dependencies() -> None:
     if platform.system() == "Darwin":
         if not shutil.which("brew"):
@@ -123,7 +164,14 @@ def install_dependencies() -> None:
     elif platform.system() == "Linux":
         subprocess.run(["sudo", "apt-get", "update"], check=True)
         local = [] if server_install() else ["mkcert", "libnss3-tools"]
+        if local and not satisfied("node") and version(apt_candidate("nodejs")) >= minimum_version("node"):
+            local.append("nodejs")
+        ollama = not server_install() and not satisfied("ollama")
+        if ollama:
+            local.append("zstd")  # the Ollama installer unpacks with it
         subprocess.run(["sudo", "apt-get", "install", "-y", "ca-certificates", "curl", "openssl", "make", "openssh-client", "python3", "python3-venv", *local], check=True)
+        if ollama:
+            install_ollama()
     else:
         raise RuntimeError("Unsupported host OS")
     if not report(strict=True):
@@ -181,7 +229,9 @@ def review() -> None:
     print("\nINSTALLATION REVIEW")
     if is_server(c):
         return review_server(c)
-    print("Packages: macOS Homebrew mkcert/nss, Node 22 and Ollama if needed; Ubuntu/Debian apt utilities, Python/venv, mkcert/NSS. Docker and unsupported versions may need manual setup.")
+    print("Packages: macOS Homebrew mkcert/nss, Node 22 and Ollama if needed; Ubuntu/Debian apt utilities, Python/venv, mkcert/NSS, Node.js when apt offers 22+, and Ollama from its official install script (https://ollama.com/install.sh, run with sudo). Docker and unsupported versions may need manual setup.")
+    if platform.system() == "Linux" and not satisfied("ollama"):
+        print("Network exposure: the new Ollama listens on 0.0.0.0:11434 so containers can reach it. It has no password; block port 11434 from your network with a firewall.")
     print("Privileged changes: sudo apt on Linux; mkcert OS/NSS root trust; one marked /etc/hosts block. Existing hosts outside the block are preserved.")
     print("Application changes: back up existing env files privately; fill missing credentials; update public URLs and persisted OIDC client redirects/origins, preserving passwords and data.")
     print("Containers/images/models will be downloaded and built; package caches and volumes persist.")
