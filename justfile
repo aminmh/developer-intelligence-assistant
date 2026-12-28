@@ -75,6 +75,10 @@ framework-fixtures-expected framework:
 framework-watch *args:
     python3 "{{root_dir}}/scripts/framework-watch.py" {{args}}
 
+# Get the latest commits of the default branch, rebuild, and restart every service.
+update:
+    @bash "{{root_dir}}/scripts/update.sh"
+
 # Open the interactive service and action menu.
 menu:
     @bash "{{root_dir}}/scripts/devassistant-menu.sh"

@@ -176,6 +176,10 @@ change the answer later, or edit `DIA_MODULES` in `api/.env`.
 
 ## Commands and passwords
 
+**Get update** in `just menu`, or `just update`, downloads the latest commits of the repository's default branch,
+rebuilds and restarts the services. It stops without changing anything when the folder has uncommitted changes or
+commits that branch lacks, and it never moves to an older version.
+
 The installer installs `just` and `gum` with apt or Homebrew, so that `just menu`
 works. When apt has no `just` 1.40 or later, the installer copies its own to
 `~/.local/bin`. When apt has no `gum`, install it yourself.
