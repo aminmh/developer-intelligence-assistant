@@ -223,8 +223,11 @@ function parseTempLinux() {
         if (typeof adapter !== 'object' || adapter === null) continue;
         for (const [key, entry] of Object.entries(adapter)) {
           const m = key.match(/^Core (\d+)$/);
-          if (m && typeof entry === 'object' && entry !== null && Number.isFinite(entry.temp1_input)) {
-            cores.push({ adapter: adapterName, index: Number(m[1]), label: key, value: entry.temp1_input });
+          if (!m || typeof entry !== 'object' || entry === null) continue;
+          // Each core has its own number: temp2_input for Core 0, temp3_input for Core 1, …
+          const value = Object.entries(entry).find(([name]) => /^temp\d+_input$/.test(name))?.[1];
+          if (Number.isFinite(value)) {
+            cores.push({ adapter: adapterName, index: Number(m[1]), label: key, value });
           }
         }
       }
