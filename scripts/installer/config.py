@@ -137,9 +137,33 @@ def choose(edit: bool = False) -> dict:
             entry["port"] = int(input(f"{name} HTTPS port [{entry['port']}]: ").strip() or entry["port"])
         for key in ("bolt_port", "grpc_port"):
             choices[key] = int(input(f"{key} [{choices[key]}]: ").strip() or choices[key])
+        choose_modules(choices)
         validate(choices)
         save(path, choices)
     return choices
+
+
+def module_names() -> list[str]:
+    """The optional modules, read from the registry's own file; the installer's Python has no YAML reader."""
+    text = (Path(__file__).resolve().parents[2] / "api/Python-Service/app/config/modules.yml").read_text()
+    body = text.split("\nmodules:\n", 1)[1]
+    body = re.split(r"(?m)^(?=[a-z])", body)[0]
+    return [name for name in re.findall(r"(?m)^  ([a-z][a-z-]*):$", body) if name != "core"]
+
+
+def choose_modules(choices: dict) -> None:
+    """Ask which modules to run. The answer goes to api/.env when the configuration is written."""
+    current = choices.get("modules") or env_read(ROOT / "api/.env").get("DIA_MODULES") or "all"
+    names = module_names()
+    print("\nModules: all, developer, team, or a list such as developer,runtime.")
+    print("  Names: " + ", ".join(names))
+    while True:
+        answer = input(f"Modules to run [{current}]: ").strip().lower().replace(" ", "")
+        unknown = [part for part in answer.split(",") if part and part not in {*names, "developer", "team", "all"}]
+        if not unknown:
+            break
+        print("Unknown: " + ", ".join(unknown))
+    choices["modules"] = ",".join(part for part in answer.split(",") if part) or current
 
 
 def local_hosts(choices: dict) -> dict:
@@ -202,6 +226,10 @@ def generate() -> None:
         api["APP_DEPLOYMENT_MODE"] = web["APP_DEPLOYMENT_MODE"] = "production"
         # Runtime needs the desktop helper. Add developer-measures by name to turn it on.
         api["DIA_MODULES"] = api.get("DIA_MODULES") or "developer,team"
+    if "modules" in choices:
+        # Applied once, so that a later edit of api/.env is not undone by resuming.
+        api["DIA_MODULES"] = choices.pop("modules")
+        save(STATE / "choices.json", choices)
     api["MINIO_ROOT_USER"] = api.get("MINIO_ROOT_USER") or "devassistant"
     api["NEO4J_USER"] = api.get("NEO4J_USER") or "neo4j"
     models = choices.get("models") or defaults()["models"]
