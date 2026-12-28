@@ -150,7 +150,7 @@ services:
       - devassistant_net
 
   minio:
-    image: minio/minio:latest
+    image: pgsty/silo:RELEASE.2026-12-26T00-00-00Z
     restart: unless-stopped
     command: server /data --console-address ":9001"
     mem_limit: 1g
@@ -178,7 +178,7 @@ services:
   # running, so the "connection refused" race during minio's own startup
   # doesn't show up as noisy (though harmless/self-retrying) error output.
   minio-init:
-    image: minio/mc:latest
+    image: pgsty/mc:RELEASE.2026-12-26T00-00-00Z
     depends_on:
       minio:
         condition: service_healthy
@@ -281,7 +281,7 @@ services:
   runtime-ssh-tunnel:
     build: ./Python-Service
     profiles: [runtime]
-    command: ["python", "-m", "app.telemetry.ssh_tunnel"]
+    command: ["python", "-m", "telemetry.ssh_tunnel"]
     environment:
       TELEMETRY_RUNTIME_STATE_DIR: /var/lib/devassistant/runtime
       SSH_AUTH_SOCK: /run/devassistant/runtime-host/ssh-agent.sock

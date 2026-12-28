@@ -6,6 +6,22 @@
 - The external model decides what each repository holds, and an operator can correct it. It works only for projects that allow their source to go to that model.
 - In a workspace with several front-end applications, Chat now reads the UI map of all of them, not just the first.
 
+**Installing on Linux**
+
+- `just up` also starts the installer's HTTPS proxy and optional services, so the app is reachable after `just down`. `just stop` also stops the Runtime containers.
+- A fresh installation on Ubuntu or Debian now finishes. It stopped at downloading the file storage images, at starting the services and at the final checks.
+- The container that opens SSH tunnels for Runtime starts again. It restarted in a loop.
+- On Linux, `just up` and `just up-dev` start the app's SSH agent when it is gone. The API container could not start without it.
+- The `developer` bundle includes Runtime. In a developer-only install, roadmaps are read-only, and Planning's Inputs and Settings > Modules are hidden.
+- The installer asks which modules to run. Run `just install` to change the answer later.
+- The installer also installs `just` and `gum`, which `just menu` needs.
+- `just menu` has a new entry, **Reset app password** (`just reset-password`). The Runtime and PHP telemetry entries are gone from the menu; their `just` commands still work.
+- The installation report is now shown as tables, and the installer ends by naming the command that shows it again: `bash install.sh info`. Run `bash install.sh` once to get the new layout on an existing install.
+- On Linux, newer versions of Chrome now trust the app's local certificate. Quit and reopen Chrome after installing.
+- The installer installs Node.js, when apt offers version 22 or later, and Ollama. The new Ollama listens on every network interface without a password, so block port 11434 with a firewall.
+- The installer no longer downloads `gemma3:4b`. To chat with a local model, run `ollama pull gemma3:4b`, or choose an external model in Settings.
+- File storage now runs on the community images `pgsty/silo` and `pgsty/mc`, because MinIO's own images were removed. They use the same data folder.
+
 **DIA on a public server**
 
 - The installer can set up DIA on one public server for a team, with automatic HTTPS certificates. Only the app, sign-in and uploads are reachable from outside. See [DIA on a public server](server-installation.md).

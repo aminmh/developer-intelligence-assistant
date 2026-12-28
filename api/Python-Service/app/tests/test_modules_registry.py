@@ -102,11 +102,13 @@ def test_resolve_and_refuse(monkeypatch):
     assert registry.resolve("test-checks", modules) == ("core", "regression", "test-checks"), "with what it requires"
     assert registry.resolve("release-gate", modules) == ("core", "regression"), "a removed module never stops an upgrade"
     assert registry.resolve("developer", modules) == (
-        "core", "chat", "frontend", "schema", "data-checks", "check-ins", "handoff", "planning", "regression",
+        "core", "chat", "frontend", "schema", "data-checks", "runtime", "check-ins", "handoff", "planning", "regression",
         "test-checks", "business-rules")
     assert registry.resolve("team", modules) == (
         "core", "check-ins", "handoff", "planning", "regression", "code-quality", "business-rules")
     assert "runtime" in registry.resolve("team, runtime", modules)
+    assert registry.developer_only("developer") and registry.developer_only("developer, developer-measures")
+    assert not any(map(registry.developer_only, ("", "all", "team", "developer,team", "chat,planning")))
 
     with pytest.raises(registry.ModuleSelectionError, match="no module or bundle: chatt, devloper"):
         registry.resolve("chatt,frontend,devloper", modules)

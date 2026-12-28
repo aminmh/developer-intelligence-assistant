@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import base64
 import io
+from contextlib import closing
 from html.parser import HTMLParser
 from http.cookiejar import CookieJar
 import json
+import re
 import socket
 import ssl
 import subprocess
@@ -186,41 +188,71 @@ def report(statuses: dict, note: str) -> None:
         "outline": ("application OIDC user", "same application login", "OIDC"),
         "drawio": ("N/A", "N/A", "no standalone authentication; loopback only"),
     }
-    rows = [note, "Status is from this installation run, not a continuous monitor.", "", "Service | Status | Hostname | Full address | Published / internal ports | Username | Password / API key | Authentication"]
+    head = [note, "Status is from this installation run, not a continuous monitor."]
     if is_server(c):
-        report_server(c, credentials, statuses, rows[:3])
+        report_server(c, credentials, statuses, head)
         return
+
+    services, logins, access = [], [], []
+
+    def add(name, status, address, ports, user="N/A", password="N/A", method=""):
+        services.append((name, status, address, ports))
+        if (user, password) != ("N/A", "N/A"):
+            logins.append((name, user, password))
+        access.append((name, method))
+
     for name in selected(c):
         user, password, method = credentials[name]
-        rows.append(f"{name} | {statuses.get(name, 'PENDING')} | {c['hosts'][name]['hostname']} | {url(c, name)} | {c['hosts'][name]['port']} / {SERVICES[name][1]} | {user} | {password} | {method}")
-    rows += [f"neo4j-bolt | {statuses.get('bolt', 'PENDING')} | {c['hosts']['neo4j']['hostname']} | bolt+s://{c['hosts']['neo4j']['hostname']}:{c['bolt_port']} | {c['bolt_port']} / 7687 | {api.get('NEO4J_USER', 'neo4j')} | {api.get('NEO4J_PASSWORD', 'unknown')} | TLS + database password",
-             f"qdrant-grpc | {statuses.get('grpc', 'PENDING')} | {c['hosts']['qdrant']['hostname']} | https://{c['hosts']['qdrant']['hostname']}:{c['grpc_port']} | {c['grpc_port']} / 6334 | N/A | {proxy.get('QDRANT_PUBLIC_API_KEY', 'unknown')} | TLS + api-key metadata",
-             "python-api | " + statuses.get("api", "PENDING") + " | python-api | http://python-api:9002 | unpublished / 9002 | N/A | N/A | Internal only",
-             "Runtime ClickHouse | mode-dependent | telemetry-clickhouse | http://telemetry-clickhouse:8123 | unpublished / 8123 | " + api.get("TELEMETRY_CLICKHOUSE_USER", "telemetry") + " | " + api.get("TELEMETRY_CLICKHOUSE_PASSWORD", "unknown") + " | Internal only; password",
-             "Runtime router/tunnel/reloader | mode-dependent | telemetry-clickhouse-router / runtime-ssh-tunnel / telemetry-collector-reloader | private Compose network | unpublished | N/A | N/A | Internal only; existing Runtime policy",
-             "Runtime helper | " + statuses.get("runtime", "PENDING") + " | localhost | http://127.0.0.1:47831/health | 47831 / host | N/A | N/A | host approval helper",
-             "System monitor | " + statuses.get("sysmon", "PENDING") + " | localhost | http://127.0.0.1:8765/stats | 8765 / host | N/A | N/A | local metrics",
-             "Ollama | " + statuses.get("models", "PENDING") + " | host.docker.internal | http://host.docker.internal:11434 | 11434 / host | N/A | N/A | local model endpoint"]
+        add(name, statuses.get(name, "PENDING"), url(c, name), f"{c['hosts'][name]['port']} / {SERVICES[name][1]}", user, password, method)
+    add("neo4j-bolt", statuses.get("bolt", "PENDING"), f"bolt+s://{c['hosts']['neo4j']['hostname']}:{c['bolt_port']}", f"{c['bolt_port']} / 7687",
+        api.get("NEO4J_USER", "neo4j"), api.get("NEO4J_PASSWORD", "unknown"), "TLS + database password")
+    add("qdrant-grpc", statuses.get("grpc", "PENDING"), f"https://{c['hosts']['qdrant']['hostname']}:{c['grpc_port']}", f"{c['grpc_port']} / 6334",
+        password=proxy.get("QDRANT_PUBLIC_API_KEY", "unknown"), method="TLS + api-key metadata")
+    add("python-api", statuses.get("api", "PENDING"), "http://python-api:9002", "unpublished / 9002", method="Internal only")
+    add("Runtime ClickHouse", "mode-dependent", "http://telemetry-clickhouse:8123", "unpublished / 8123",
+        api.get("TELEMETRY_CLICKHOUSE_USER", "telemetry"), api.get("TELEMETRY_CLICKHOUSE_PASSWORD", "unknown"), "Internal only; password")
+    add("Runtime router/tunnel/reloader", "mode-dependent", "private Compose network", "unpublished", method="Internal only; existing Runtime policy")
+    add("Runtime helper", statuses.get("runtime", "PENDING"), "http://127.0.0.1:47831/health", "47831 / host", method="host approval helper")
+    add("System monitor", statuses.get("sysmon", "PENDING"), "http://127.0.0.1:8765/stats", "8765 / host", method="local metrics")
+    add("Ollama", statuses.get("models", "PENDING"), "http://host.docker.internal:11434", "11434 / host", method="local model endpoint")
     if "outline" in c["optional"]:
-        rows += [f"Outline PostgreSQL | container readiness | outline-postgres | postgres://outline-postgres:5432/outline | unpublished / 5432 | outline | {web['OUTLINE_DATABASE_PASSWORD']} | Internal only; password",
-                 "Outline Redis | container readiness | outline-redis | redis://outline-redis:6379 | unpublished / 6379 | N/A | N/A | Internal only; no authentication"]
-    rows += ["", "Stored bootstrap values may differ from existing database accounts; FAILED/PENDING authentication is never a verified credential.",
-             "Headless limitations: no native approval dialogs, browser launching or desktop credential store." if not desktop() else "Desktop integration is available; third-party browser trust may require mkcert -install in that browser's profile.",
-             'Recovery: bash install.sh. Credentials: bash install.sh info, or just install-info. If Just was installed locally, first run: export PATH="$PWD/.install/bin:$PATH"',
-             "Completed caches/layers/models are reusable; an interrupted individual operation may restart."]
+        add("Outline PostgreSQL", "container readiness", "postgres://outline-postgres:5432/outline", "unpublished / 5432",
+            "outline", web["OUTLINE_DATABASE_PASSWORD"], "Internal only; password")
+        add("Outline Redis", "container readiness", "redis://outline-redis:6379", "unpublished / 6379", method="Internal only; no authentication")
+
+    rows = head + ["", "SERVICES", *table(("Service", "Status", "Address", "Published / internal ports"), services),
+                   "", "LOGINS", *table(("Service", "Username", "Password / API key"), logins),
+                   "", "HOW EACH SERVICE IS ACCESSED", *table(("Service", "Access"), access),
+                   "", "Stored bootstrap values may differ from existing database accounts; FAILED/PENDING authentication is never a verified credential.",
+                   "Headless limitations: no native approval dialogs, browser launching or desktop credential store." if not desktop() else "Desktop integration is available; third-party browser trust may require mkcert -install in that browser's profile.",
+                   'Recovery: bash install.sh. This report: bash install.sh info, or just install-info. If Just was installed locally, first run: export PATH="$PWD/.install/bin:$PATH"',
+                   "Completed caches/layers/models are reusable; an interrupted individual operation may restart."]
     atomic(STATE / "services.txt", "\n".join(rows) + "\n")
 
 
+def table(headers: tuple[str, ...], rows: list[tuple]) -> list[str]:
+    """Aligned plain-text table. Values are never cut or wrapped, so a password can be copied whole."""
+    cells = [headers, *[tuple(str(value) for value in row) for row in rows]]
+    widths = [max(len(row[i]) for row in cells) for i in range(len(headers))]
+    line = "+" + "+".join("-" * (width + 2) for width in widths) + "+"
+    render = lambda row: "| " + " | ".join(value.ljust(width) for value, width in zip(row, widths)) + " |"
+    return [line, render(headers), line, *[render(row) for row in cells[1:]], line]
+
+
 def report_server(c: dict, credentials: dict, statuses: dict, head: list[str]) -> None:
-    rows = [*head, "Address | Status | Username | Password | Authentication"]
+    services, logins = [], []
     for name in selected(c):
         user, password, method = credentials["app" if name == "app" else name]
-        rows.append(f"{url(c, name)} | {statuses.get(name, 'PENDING')} | {user} | {password} | {method}")
-    rows += ["", "Accounts: ssh -L 8180:localhost:8180 this-server, then open",
-             f"  {KEYCLOAK_ADMIN}/admin/developer-assistant/console/ and sign in as developer-admin.",
-             "The keycloak row is the master account. It works only on this server, for example with kcadm.sh in the container.",
-             "Keep APP_SECRETS_KEY from api/.env in a password manager. Without it, saved tokens have to be entered again.",
-             "Guide: docs/server-installation.md. Recovery: bash install.sh"]
+        services.append((url(c, name), statuses.get(name, "PENDING"), method))
+        if (user, password) != ("N/A", "N/A"):
+            logins.append((url(c, name), user, password))
+    rows = [*head, "", "SERVICES", *table(("Address", "Status", "Authentication"), services),
+            "", "LOGINS", *table(("Address", "Username", "Password"), logins),
+            "", "Accounts: ssh -L 8180:localhost:8180 this-server, then open",
+            f"  {KEYCLOAK_ADMIN}/admin/developer-assistant/console/ and sign in as developer-admin.",
+            "The keycloak row is the master account. It works only on this server, for example with kcadm.sh in the container.",
+            "Keep APP_SECRETS_KEY from api/.env in a password manager. Without it, saved tokens have to be entered again.",
+            "Guide: docs/server-installation.md. Recovery: bash install.sh"]
     atomic(STATE / "services.txt", "\n".join(rows) + "\n")
 
 
@@ -231,16 +263,16 @@ def verify() -> None:
     server = is_server(c)
     opener, cookies = browser(server)
 
-    def check(name, action):
-        for attempt in range(3):
+    def check(name, action, attempts=3):
+        for attempt in range(attempts):
             try:
                 action()
                 statuses[name] = "READY"
                 print(f"{name}: verified")
                 return
             except Exception as error:
-                if attempt < 2:
-                    time.sleep(2 * (attempt + 1))
+                if attempt < attempts - 1:
+                    time.sleep(min(2 * (attempt + 1), 10))
                     continue
                 statuses[name] = "FAILED"
                 failures.append(name)
@@ -266,7 +298,7 @@ def verify() -> None:
         require(result.returncode == 0 and result.stdout in allowed, "HTTPS trust or route failed")
 
     for name in selected(c):
-        check(name, lambda name=name: https(name))
+        check(name, lambda name=name: https(name), attempts=12)  # Keycloak answers well after its container starts
     web = env_read(ROOT / "web/.env")
     check("oidc-config", lambda: configure_oidc(opener, c, web))
     check("login", lambda: login(opener, cookies, c, web))
@@ -293,7 +325,7 @@ def verify() -> None:
     if not server:
         check("bolt", lambda: bolt_check(c))
         check("grpc", lambda: grpc_check(c))
-        check("runtime", lambda: require(json.loads(request(opener, "http://127.0.0.1:47831/health")[1]).get("api_version") == 28, "Runtime helper version mismatch"))
+        check("runtime", lambda: require(json.loads(request(opener, "http://127.0.0.1:47831/health")[1]).get("api_version") == helper_api_version(), "Runtime helper version mismatch"))
         check("sysmon", lambda: require(request(opener, "http://127.0.0.1:8765/stats")[0] == 200, "System monitor unavailable"))
     check("logout", lambda: logout(opener, c))
     if "login" in failures or "logout" in failures:
@@ -350,6 +382,12 @@ def bolt_check(c):
             require(session.run("RETURN 1 AS ready").single()["ready"] == 1, "Public encrypted Bolt authentication failed")
 
 
+def helper_api_version() -> int:
+    """The version the helper in this folder reports, read from its source so the two cannot drift apart."""
+    source = (ROOT / "api/telemetry-dev/runtime_setup.py").read_text()
+    return int(re.search(r"(?m)^HELPER_API_VERSION = (\d+)$", source)[1])
+
+
 def grpc_check(c):
     # The host client connects to the actual loopback proxy with CA verification.
     import os
@@ -358,14 +396,15 @@ def grpc_check(c):
     from qdrant_client import QdrantClient
     key = env_read(STATE / "proxy.env")["QDRANT_PUBLIC_API_KEY"]
     host = c["hosts"]["qdrant"]["hostname"]
-    with QdrantClient(host=host, port=c["hosts"]["qdrant"]["port"], grpc_port=c["grpc_port"],
-                      https=True, api_key=key, prefer_grpc=True, verify=ca, timeout=30) as client:
+    # QdrantClient is not a context manager; close it explicitly.
+    with closing(QdrantClient(host=host, port=c["hosts"]["qdrant"]["port"], grpc_port=c["grpc_port"],
+                              https=True, api_key=key, prefer_grpc=True, verify=ca, timeout=30)) as client:
         client.get_collections()
     import grpc
     denied = False
     try:
-        with QdrantClient(host=host, port=c["hosts"]["qdrant"]["port"], grpc_port=c["grpc_port"],
-                          https=True, prefer_grpc=True, verify=ca, timeout=30) as anonymous:
+        with closing(QdrantClient(host=host, port=c["hosts"]["qdrant"]["port"], grpc_port=c["grpc_port"],
+                                  https=True, prefer_grpc=True, verify=ca, timeout=30)) as anonymous:
             anonymous.get_collections()
     except grpc.RpcError as error:
         denied = error.code() == grpc.StatusCode.UNAUTHENTICATED

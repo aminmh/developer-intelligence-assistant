@@ -1,11 +1,13 @@
 <script setup lang="ts">
 /** Operators: who belongs to the team, who could take each open Jira issue, and a review step before Jira changes. */
+import { useModules } from '../../composables/useModules';
 import { AlertTriangle, CheckCircle2, GitMerge, Info, Send, Users, XCircle } from 'lucide-vue-next';
 import { computed, onMounted, reactive, ref } from 'vue';
 import ConfirmModal from '../ConfirmModal.vue';
 import { confirmed, messageOf, plural, when, type Assignments, type Call, type NextTasks, type Overview, type Person } from './planningView';
 
 const props = defineProps<{ overview: Overview; call: Call }>();
+const modules = useModules();
 const team = ref<Person[] | null>(null);
 const found = ref<Assignments | null>(null);
 const next = ref<NextTasks | null>(null);
@@ -54,7 +56,7 @@ onMounted(load);
         <p class="rt-hint">Open, unassigned Jira issues from the recommendation, in its order. DIA suggests someone who has room and knows the area. You decide, and nothing changes in Jira before you confirm.</p>
         <p v-if="found?.missing" class="rt-note"><Info aria-hidden="true" /><span>{{ found.missing }}</span></p>
         <p v-else-if="found && !found.rows.length" class="rt-hint">Every ready issue on the list has someone already.</p>
-        <p v-if="found && !found.velocity" class="rt-note"><Info aria-hidden="true" /><span>Velocity is off, so DIA looks at open issues and availability only. A project admin can switch it on under Inputs.</span></p>
+        <p v-if="found && !found.velocity" class="rt-note"><Info aria-hidden="true" /><span>Velocity is off, so DIA looks at open issues and availability only. <template v-if="modules.shown('planning/inputs')">A project admin can switch it on under Inputs.</template></span></p>
         <p v-if="found && !found.commits_known" class="rt-note"><Info aria-hidden="true" /><span>No Git history is stored for this project, so past work comes from Jira only.</span></p>
         <ul class="pl-plain" aria-label="Results"><li v-for="(row, key) in results" :key="key" class="rt-note" :data-tone="TONES[row.state]" role="status"><component :is="row.state === 'assigned' ? CheckCircle2 : row.state === 'failed' ? XCircle : Info" aria-hidden="true" /><span><b>{{ key }}</b>: {{ row.note }}</span></li></ul>
         <ul class="pl-plain"><li v-for="row in found?.rows ?? []" :key="row.issue_key" class="pl-line">

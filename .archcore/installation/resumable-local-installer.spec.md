@@ -5,7 +5,7 @@ status: draft
 
 ## Purpose & Scope
 
-Install the complete downloaded application folder on macOS Intel/ARM and Ubuntu/Debian desktop/headless hosts. LAN access, upgrades and uninstall are excluded. Public hosting is the server mode of @.archcore/installation/public-server-mode.spec.md; this document describes the local mode.
+Install the complete downloaded application folder on macOS Intel/ARM and Ubuntu/Debian desktop/headless hosts. Public hosting, LAN access, upgrades and uninstall are excluded.
 
 ## Surface
 
@@ -25,6 +25,10 @@ Install the complete downloaded application folder on macOS Intel/ARM and Ubuntu
 10. WHEN network operations fail, the installer MUST retry three times with backoff and preserve reusable work.
 11. WHEN recovery runs, the installer MUST preserve Docker images, volumes, build caches and model data.
 12. WHEN headless installation completes, the installer MUST identify unavailable desktop approval and credential-store capabilities.
+13. WHEN Ollama is missing on an approved Linux installation, the installer MUST install it with the script from `https://ollama.com/install.sh` and make it listen on `0.0.0.0:11434`, after the review has named that exposure.
+14. WHEN Node.js is missing on Linux and apt offers version 22 or later, the installer MUST install it with apt.
+15. WHEN models are downloaded, the installer MUST download embedding models only.
+16. WHEN the user reviews choices on a local installation, the installer MUST ask which modules to run.
 
 ## Constraints & Invariants
 

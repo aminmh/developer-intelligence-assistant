@@ -36,17 +36,31 @@ supported Python when prompted. Versioned Python executables are detected when
 the default macOS Python is too old.
 
 On Ubuntu/Debian the approved package step uses apt for utilities, Python/venv,
-mkcert and NSS. Docker Engine/Compose/Buildx, supported Node and Ollama may
-require distribution-specific setup. The installer pauses with ACTION items
-instead of executing downloaded shell installers or changing Docker groups.
-After a Docker group change, log out and back in before resuming.
+mkcert and NSS. It also installs Node.js when apt offers version 22 or later,
+and installs Ollama with its official script from `https://ollama.com/install.sh`,
+which runs with sudo. Both are listed in the review before you type `yes`.
+Docker Engine/Compose/Buildx, and Node.js on a distribution whose apt version is
+older than 22, need manual setup. The installer pauses with ACTION items and
+never changes Docker groups. After a Docker group change, log out and back in
+before resuming.
+
+**Network exposure:** an Ollama that the installer installs listens on
+`0.0.0.0:11434`, so the containers can reach it. Ollama has no password, so block
+port 11434 from your network with a firewall. To undo the setting, delete
+`/etc/systemd/system/ollama.service.d/devassistant.conf` and restart Ollama; the
+containers then cannot reach it. An Ollama that was already installed is left as
+it is.
 
 Start Ollama before the model stage: open Ollama or use
 `brew services start ollama` on macOS; use `sudo systemctl start ollama` or
 `ollama serve` on Linux. The container API must reach the host gateway on port
-11434. Depending on the Ollama installation, set `OLLAMA_HOST=0.0.0.0:11434`
+11434. For an Ollama you installed yourself, set `OLLAMA_HOST=0.0.0.0:11434`
 and restart Ollama; restrict host access using your firewall. The final model
 probe checks the connection from inside the API container.
+
+The installer downloads the embedding model only (`bge-m3`). It downloads no
+generation model. To chat with a local model, run `ollama pull gemma3:4b`
+yourself, or choose an external model in **Settings**.
 
 Python verification dependencies live in `.install/venv`, never system pip.
 Docker images provide the web/API runtimes, PHP/Composer, and the Semgrep and scc analyzers. SonarQube runs only on a remote worker; there is no local analyzer stack.
@@ -75,7 +89,9 @@ only**. Runtime ingress retains its existing independent mTLS policy.
 
 The dedicated Caddy proxy terminates browser HTTPS. mkcert installs its local
 root into the host/NSS trust stores; the CA private key stays in mkcert's host
-CAROOT and is never mounted into containers. Containers receive only the
+CAROOT and is never mounted into containers. On Linux, the installer also adds the
+root to `~/.local/share/pki/nssdb`, which newer Chrome reads and mkcert does not;
+uninstall removes that entry. Containers receive only the
 certificates they need. The installer reuses valid certificates, checks their
 names, issuer, key and expiry, and renews them when necessary. It maintains one
 marked `/etc/hosts` block, preserving unrelated entries. Conflicting existing
@@ -94,7 +110,8 @@ resume the installer reconciles persisted OIDC client addresses after checking
 their existing secrets. Existing account passwords and client secrets are never
 reset to repair a mismatch.
 
-Retrieve the private report:
+The installer prints this report when it finishes, as tables of addresses and
+logins. Retrieve it again at any time:
 
 ```bash
 bash install.sh info
@@ -126,12 +143,12 @@ names and bundles, separated by commas:
 
 | Bundle | Modules |
 | --- | --- |
-| `developer` | `chat`, `frontend`, `schema`, `data-checks`, `check-ins`, `handoff`, `planning`, `regression`, `test-checks`, `business-rules` |
+| `developer` | `chat`, `frontend`, `schema`, `data-checks`, `runtime`, `check-ins`, `handoff`, `planning`, `regression`, `test-checks`, `business-rules` |
 | `team` | `check-ins`, `handoff`, `planning`, `regression`, `code-quality`, `business-rules` |
 | `all` | every module, `runtime` and `developer-measures` included |
 
-`runtime` is in neither of the first two bundles, because it needs containers of its own: `DIA_MODULES=developer,runtime`
-adds it. `developer-measures` compares people, so it is added by name too: `DIA_MODULES=team,developer-measures`. A module brings the modules it requires, so `test-checks` also starts `regression`. A selection that still names the removed `release-gate` runs `regression` in its place. Projects, indexing, search,
+A developer-only install (`developer`, without `team` or `all`) also shows roadmaps read-only, and leaves out
+Planning's Inputs and the Modules section of Settings. `developer-measures` compares people, so it is added by name too: `DIA_MODULES=team,developer-measures`. A module brings the modules it requires, so `test-checks` also starts `regression`. A selection that still names the removed `release-gate` runs `regression` in its place. Projects, indexing, search,
 data management and settings are the core and always run.
 
 After a change, recreate the API container and reload the web app:
@@ -152,6 +169,20 @@ What to know before switching a module off:
   with the module's name.
 - Its data is kept, and still removed with its project or revision. The data is there again when the module is back on.
 - The same containers still start. Switching modules off does not lower the memory the stack needs yet.
+
+The installer also asks which modules to run: `all` (the default), a bundle, or a
+list of names. See [Choosing modules](#choosing-modules). Run `just install` to
+change the answer later, or edit `DIA_MODULES` in `api/.env`.
+
+## Commands and passwords
+
+The installer installs `just` and `gum` with apt or Homebrew, so that `just menu`
+works. When apt has no `just` 1.40 or later, the installer copies its own to
+`~/.local/bin`. When apt has no `gum`, install it yourself.
+
+To set a new password for an app account, run `just reset-password`, or choose
+**Reset app password** in `just menu`. The stack must be running. For
+`developer-admin`, it also updates `web/.env` and the installation report.
 
 ## Progress and recovery
 
@@ -195,8 +226,8 @@ chmod 600 .install/choices.json
 
 Edit `optional` (`outline`, `drawio`), each `hosts` entry,
 `bolt_port`, `grpc_port`, and the model list before starting. The first model is
-the fresh embedding default; the last is the fresh generation/evaluation default.
-Existing model settings take precedence and are also downloaded and revalidated.
+the fresh embedding default and the only one downloaded from the list. An
+existing `OLLAMA_EMBED_MODEL` takes precedence and is also downloaded.
 
 ## Uninstall
 
