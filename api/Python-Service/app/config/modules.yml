@@ -135,7 +135,6 @@ modules:
     views: [runtime, config/runtime]
     settings:
       - {name: chat-model, title: Chat model, features: [AI analysis of requests and indexes]}
-    bundled: false         # it adds its own containers
     requires: []
     uses:
       schema: [analysis.index_baseline, analysis.schema_drafts]

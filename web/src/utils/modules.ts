@@ -11,6 +11,8 @@ export type ModuleInfo = {
   status: 'enabled' | 'disabled' | 'degraded'; reason: string | null; detail: string | null;
   /** `configured` is null when only a project or the web app holds the setting, or the module does not run. */
   settings: { name: string; title: string; required: boolean; features: string[]; configured: boolean | null; reason: string | null }[];
+  /** On the core only: what this install leaves out, whichever modules run. */
+  hidden_views?: string[];
 };
 
 /** Every tab, in the order of the sidebar. */
@@ -39,7 +41,11 @@ export const runs = (module: ModuleInfo) => module.status !== 'disabled' && modu
 export function moduleViews(modules: Ref<ModuleInfo[] | null>) {
   const owners = (view: string) => (modules.value ?? []).filter((module) => module.views.some((own) => own === view || own.startsWith(`${view}/`)));
   /** Whether navigation offers the view: while a module of it is on, or when it belongs to no module. */
-  const shown = (view: string) => { const all = owners(view); return !all.length || all.some((module) => module.status !== 'disabled'); };
+  const shown = (view: string) => {
+    if ((modules.value ?? []).some((module) => module.hidden_views?.includes(view))) return false;
+    const all = owners(view);
+    return !all.length || all.some((module) => module.status !== 'disabled');
+  };
   /** The modules of a view that shows nothing, because none of them runs; empty for a view that works. */
   const stopped = (view: string) => { const all = owners(view); return all.some(runs) ? [] : all; };
   return {

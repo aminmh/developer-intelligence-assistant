@@ -31,7 +31,8 @@ const overview = ref<Overview | null>(null);
 const modules = useModules();
 const measures = computed(() => planningCall(projectId.value, 'developer-measures'));
 const measurable = computed(() => overview.value?.role === 'admin' && modules.on('developer-measures'));
-const shown = computed(() => tabs.filter((tab) => (tab.id === 'assign' ? overview.value && canOperate(overview.value.role) : tab.id !== 'measures' || measurable.value)));
+const shown = computed(() => tabs.filter((tab) => (tab.id === 'assign' ? overview.value && canOperate(overview.value.role) : tab.id !== 'measures' || measurable.value) && modules.shown(`planning/${tab.id}`)));
+watch(() => modules.shown(`planning/${active.value}`), (ok) => { if (!ok) active.value = 'recommendation'; }, { immediate: true });
 /** What every member is told while people are measured. */
 const notice = ref<string[]>([]);
 async function readNotice() {
@@ -74,7 +75,7 @@ onUnmounted(() => { latest += 1; clearTimeout(timer); });
         <PlanRecommendation v-if="active === 'recommendation'" :overview="overview" :call="call" @reload="load" @open="active = $event as Tab" />
         <PlanMine v-else-if="active === 'mine'" :overview="overview" :call="call" />
         <PlanAssign v-else-if="active === 'assign' && canOperate(overview.role)" :overview="overview" :call="call" />
-        <PlanRoadmap v-else-if="active === 'roadmap'" :overview="overview" :call="call" @reload="load" />
+        <PlanRoadmap v-else-if="active === 'roadmap'" :overview="overview" :call="call" :read-only="!modules.shown('planning/roadmap-changes')" @reload="load" />
         <PlanInputs v-else-if="active === 'inputs'" :overview="overview" :call="call" @reload="load" />
         <PlanDecisions v-else-if="active === 'decisions'" :call="call" />
         <PlanMeasures v-else-if="active === 'measures' && measurable" :call="measures" />

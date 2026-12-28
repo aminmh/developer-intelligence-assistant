@@ -1,11 +1,13 @@
 <script setup lang="ts">
 /** The ranked list: each score with its parts, the model's reasons, and the team's decisions. */
+import { useModules } from '../../composables/useModules';
 import { AlertTriangle, ArrowUp, Check, Info, ListOrdered, RefreshCw, RotateCcw, Undo2, X } from 'lucide-vue-next';
 import { computed, reactive, ref } from 'vue';
 import ModulePartOff from '../ModulePartOff.vue';
 import { ACTIONS, PARTS, SOURCES, canOperate, coverageSentences, day, fitSentence, messageOf, plural, staleSentence, type Call, type Overview, type Row } from './planningView';
 
 const props = defineProps<{ overview: Overview; call: Call }>();
+const modules = useModules();
 const emit = defineEmits<{ (event: 'reload'): void; (event: 'open', tab: string): void }>();
 
 const found = computed(() => props.overview.recommendation);
@@ -56,8 +58,8 @@ const submit = (row: Row) => decide(row.id, asking.action, { reason: asking.reas
       <h2>What should this project do next?</h2>
       <p>DIA ranks your roadmap, the team's requests and the problems it found, and shows how each score was made.</p>
       <div class="rt-empty-actions">
-        <button v-if="operator && !overview.roadmaps.length" type="button" class="rt-btn" @click="emit('open', 'roadmap')">Import a roadmap</button>
-        <button type="button" class="rt-btn" @click="emit('open', 'inputs')">Add a request</button>
+        <button v-if="operator && !overview.roadmaps.length && modules.shown('planning/roadmap-changes')" type="button" class="rt-btn" @click="emit('open', 'roadmap')">Import a roadmap</button>
+        <button v-if="modules.shown('planning/inputs')" type="button" class="rt-btn" @click="emit('open', 'inputs')">Add a request</button>
       </div>
     </div>
 

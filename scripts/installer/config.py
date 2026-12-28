@@ -200,8 +200,8 @@ def generate() -> None:
         if problems := unsafe_secrets(api, web):
             raise ValueError("A public server needs stronger secrets. Change these first, then resume: " + "; ".join(problems))
         api["APP_DEPLOYMENT_MODE"] = web["APP_DEPLOYMENT_MODE"] = "production"
-        # Runtime needs the desktop helper. Add developer-measures by name to turn it on.
-        api["DIA_MODULES"] = api.get("DIA_MODULES") or "developer,team"
+        # Every developer and team module except Runtime, which needs the desktop helper.
+        api["DIA_MODULES"] = api.get("DIA_MODULES") or "team,chat,frontend,schema,data-checks,test-checks"
     api["MINIO_ROOT_USER"] = api.get("MINIO_ROOT_USER") or "devassistant"
     api["NEO4J_USER"] = api.get("NEO4J_USER") or "neo4j"
     models = choices.get("models") or defaults()["models"]

@@ -8,9 +8,11 @@ import PlanJira from './PlanJira.vue';
 import PlanRepositories from './PlanRepositories.vue';
 import { PRIORITIES, STATUSES, canOperate, day, messageOf, plural, type Call, type Item, type Overview, type Roadmap } from './planningView';
 
-const props = defineProps<{ overview: Overview; call: Call }>();
+const props = defineProps<{ overview: Overview; call: Call; readOnly?: boolean }>();
 const emit = defineEmits<{ (event: 'reload'): void }>();
-const operator = computed(() => canOperate(props.overview.role));
+const operator = computed(() => !props.readOnly && canOperate(props.overview.role));
+/** Jira's state stays readable; its changes feed the roadmap, so they follow it. */
+const jiraOverview = computed<Overview>(() => (props.readOnly ? { ...props.overview, role: 'viewer' } : props.overview));
 const goals = computed(() => props.overview.goals.filter((row) => row.kind === 'goal'));
 /** What is being imported: a new roadmap, a newer version of one, or nothing. */
 const importing = ref<'new' | Roadmap | null>(null);
@@ -38,7 +40,7 @@ const saved = () => { importing.value = null; emit('reload'); };
       <button type="button" class="rt-btn" @click="importing = 'new'"><FileUp aria-hidden="true" />Import another roadmap</button></div>
     <p v-if="error" class="rt-banner" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ error }}</span></p>
     <div v-if="!overview.roadmaps.length && !importing" class="rt-empty"><div class="rt-empty-icon"><FileUp aria-hidden="true" /></div><h2>No roadmap yet</h2>
-      <p>{{ operator ? 'Import a spreadsheet, document or Markdown file. You check what DIA read before anything is saved.' : 'An operator of this project can import one.' }}</p>
+      <p>{{ operator ? 'Import a spreadsheet, document or Markdown file. You check what DIA read before anything is saved.' : readOnly ? 'This install shows roadmaps and does not import them.' : 'An operator of this project can import one.' }}</p>
       <div v-if="operator" class="rt-empty-actions"><button type="button" class="rt-btn" data-variant="primary" @click="importing = 'new'">Import a roadmap</button></div></div>
 
     <section v-for="roadmap in overview.roadmaps" :key="roadmap.roadmap_id" class="rt-card" :aria-label="roadmap.name">
@@ -59,7 +61,7 @@ const saved = () => { importing.value = null; emit('reload'); };
           <template v-else><td>{{ STATUSES[item.status] }}</td><td>{{ item.due_on }}</td><td>{{ item.size }}</td><td>{{ PRIORITIES[item.priority ?? ''] }}</td><td>{{ item.goal }}</td></template>
           <td>{{ item.jira_key }}</td></tr></tbody></table></div>
     </section>
-    <PlanJira :overview="overview" :call="call" @reload="emit('reload')" />
+    <PlanJira :overview="jiraOverview" :call="call" @reload="emit('reload')" />
     <PlanRepositories :overview="overview" :call="call" @reload="emit('reload')" />
     <ConfirmModal :show="!!removing" title="Delete this roadmap?" :message="`${removing?.name} and its ${plural(removing?.items.length ?? 0, 'task')} are removed from Planning. Past decisions stay.`" :busy="busy" @confirm="remove" @cancel="removing = null" />
   </div>

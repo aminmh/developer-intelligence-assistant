@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import { Activity, Blocks, Boxes, Check, Database, KeyRound, Layers3, MessageSquareText, Palette, Save, Wrench } from 'lucide-vue-next';
 import type { AppearancePreferences, RAGConfig } from '../types';
 import { useUrlTab } from '../composables/useUrlTab';
@@ -50,6 +50,8 @@ const sections: Array<{ value: ConfigSection; label: string; description: string
 
 const visibleSections = computed(() => sections.filter((section) => modules.shown(`config/${section.value}`)));
 const current = computed(() => sections.find((section) => section.value === activeSection.value) ?? sections[0]);
+// An address can name a section that this install leaves out.
+watch(() => modules.shown(`config/${activeSection.value}`), (ok) => { if (!ok) activeSection.value = 'appearance'; }, { immediate: true });
 // Only these sections edit the server config that the page-level save writes.
 const needsSave = computed(() => activeSection.value === 'models' || activeSection.value === 'retrieval');
 

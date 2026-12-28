@@ -35,6 +35,12 @@ def bundles(modules: dict[str, dict]) -> dict[str, list[str]]:
             "all": optional}
 
 
+def developer_only(selection: str) -> bool:
+    """A developer's own install: ``developer`` is selected, and neither ``team`` nor ``all``."""
+    listed = {item.strip() for item in selection.split(",")}
+    return "developer" in listed and not listed & {"team", "all"}
+
+
 def resolve(selection: str, modules: dict[str, dict]) -> tuple[str, ...]:
     """The modules to run, in manifest order: the core, the selected ones and every module they require.
 

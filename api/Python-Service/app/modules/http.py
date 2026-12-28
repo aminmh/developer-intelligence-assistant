@@ -7,6 +7,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
+import os
 from typing import Any, Callable
 import urllib.request
 
@@ -69,6 +70,10 @@ def modules_router(host: ModuleHost) -> APIRouter:
     return router
 
 
+# What a developer-only install leaves out of the web app: team work inside modules that developers use.
+HIDDEN_FOR_DEVELOPERS = ("config/modules", "planning/inputs", "planning/roadmap-changes")
+
+
 def describe(host: ModuleHost) -> list[dict[str, Any]]:
     modules = registry.manifest()
     running = [name for name in modules if registry.why_off(name) is None]
@@ -80,7 +85,9 @@ def describe(host: ModuleHost) -> list[dict[str, Any]]:
         unhealthy = {name: pool.submit(_run, name, check) for name, check in host.health_checks.items()}
         missing = {name: result.result() for name, result in missing.items()}
         unhealthy = {name: result.result() for name, result in unhealthy.items()}
-    return [_module(name, spec, missing if name in running else {}, unhealthy.get(name)) for name, spec in modules.items()]
+    rows = [_module(name, spec, missing if name in running else {}, unhealthy.get(name)) for name, spec in modules.items()]
+    hidden = list(HIDDEN_FOR_DEVELOPERS) if registry.developer_only(os.getenv("DIA_MODULES", "")) else []
+    return [row | {"hidden_views": hidden} if row["name"] == registry.CORE else row for row in rows]
 
 
 def _run(name: str, check: Callable[[], str | None]) -> str | None:
