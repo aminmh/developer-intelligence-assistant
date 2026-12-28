@@ -184,7 +184,7 @@ php-otel-prune *args:
     @bash "{{root_dir}}/scripts/prune-indexed-revisions.sh" "$@"
 
 # Start the API services.
-api-up: _ensure-runtime-helper
+api-up: _ensure-ssh-agent _ensure-runtime-helper
     #!/usr/bin/env bash
     set -euo pipefail
     agent_socket="$HOME/.local/state/devassistant/runtime-host/ssh-agent.sock"
@@ -264,7 +264,11 @@ web-logs:
     @make -C "{{web_dir}}" dev-logs
 
 [private]
-_ensure-host-services:
+_ensure-ssh-agent:
+    @bash "{{root_dir}}/scripts/ensure-ssh-agent.sh"
+
+[private]
+_ensure-host-services: _ensure-ssh-agent
     #!/usr/bin/env bash
     set -euo pipefail
     if bash "{{root_dir}}/scripts/is-server-mode.sh"; then exit 0; fi  # a public server starts no host helper
@@ -273,7 +277,7 @@ _ensure-host-services:
     fi
 
 [private]
-_api-up-lite:
+_api-up-lite: _ensure-ssh-agent
     #!/usr/bin/env bash
     set -euo pipefail
     OLLAMA_KEEP_ALIVE="${OLLAMA_KEEP_ALIVE:-30s}" make -C "{{api_dir}}" up
