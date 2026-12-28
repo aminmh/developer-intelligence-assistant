@@ -10,8 +10,7 @@ if [[ ! -t 0 || ! -t 1 ]]; then
 fi
 
 if ! command -v gum >/dev/null 2>&1; then
-  echo "Gum is required for the interactive menu. Install Just and Gum, then rerun 'just'." >&2
-  echo "With Homebrew: brew install just gum" >&2
+  echo "Gum is required for the interactive menu. Run bash install.sh, which installs it, or install it yourself." >&2
   exit 127
 fi
 
@@ -29,7 +28,7 @@ draw_brand() {
     --bold \
     --foreground 213 \
     'Developer Assistant'
-  gum style --foreground 245 'Local services · Runtime tools · Developer actions'
+  gum style --foreground 245 'Local services · Developer actions'
   printf '\n'
 }
 
@@ -115,12 +114,6 @@ select_action() {
     'Web:Show Web status') recipe=web-status ;;
     'Web:Follow Web logs') recipe=web-logs ;;
 
-    'Runtime:Set up Runtime') recipe=runtime-setup ;;
-    'Runtime:Show Runtime setup status') recipe=runtime-status ;;
-    'Runtime:Clean up Runtime') recipe=runtime-cleanup ;;
-    'PHP telemetry:Set up a PHP project (one step)') recipe=php-otel-setup ;;
-    'PHP telemetry:Index a source snapshot') recipe=php-otel-index ;;
-    'PHP telemetry:Install in a PHP project') recipe=php-otel-install ;;
     *:Back) return 1 ;;
     *)
       gum style --foreground 196 "Unknown menu action: $selection" >&2
@@ -137,7 +130,7 @@ while true; do
   draw_brand
 
   if category="$(choose_one 'Choose a service or action' \
-    'Full stack' 'API' 'Web' 'Runtime' 'PHP telemetry' 'Exit')"; then
+    'Full stack' 'API' 'Web' 'Reset app password' 'Exit')"; then
     :
   else
     result=$?
@@ -185,20 +178,7 @@ while true; do
         'Follow Web logs' \
         'Back'
       ;;
-    'Runtime')
-      run_action_menu Runtime \
-        'Set up Runtime' \
-        'Show Runtime setup status' \
-        'Clean up Runtime' \
-        'Back'
-      ;;
-    'PHP telemetry')
-      run_action_menu 'PHP telemetry' \
-        'Set up a PHP project (one step)' \
-        'Index a source snapshot' \
-        'Install in a PHP project' \
-        'Back'
-      ;;
+    'Reset app password') run_recipe reset-password ;;
     Exit) exit 0 ;;
   esac
 done

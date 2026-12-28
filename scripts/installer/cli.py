@@ -66,6 +66,8 @@ def main() -> int:
         system.review()
     elif action == "dependencies":
         system.install_dependencies()
+    elif action == "tools":
+        system.install_menu_tools()
     elif action == "ports":
         system.check_ports()
     elif action == "configuration":

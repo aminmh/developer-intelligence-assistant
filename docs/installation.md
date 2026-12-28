@@ -170,6 +170,16 @@ What to know before switching a module off:
 - Its data is kept, and still removed with its project or revision. The data is there again when the module is back on.
 - The same containers still start. Switching modules off does not lower the memory the stack needs yet.
 
+## Commands and passwords
+
+The installer installs `just` and `gum` with apt or Homebrew, so that `just menu`
+works. When apt has no `just` 1.40 or later, the installer copies its own to
+`~/.local/bin`. When apt has no `gum`, install it yourself.
+
+To set a new password for an app account, run `just reset-password`, or choose
+**Reset app password** in `just menu`. The stack must be running. For
+`developer-admin`, it also updates `web/.env` and the installation report.
+
 ## Progress and recovery
 
 ```bash

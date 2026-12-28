@@ -79,6 +79,10 @@ framework-watch *args:
 menu:
     @bash "{{root_dir}}/scripts/devassistant-menu.sh"
 
+# Set a new password for an app account.
+reset-password:
+    @PYTHONDONTWRITEBYTECODE=1 python3 "{{root_dir}}/scripts/installer/reset_password.py"
+
 # Start the full stack with the production Web service.
 up: _ensure-host-services _ensure-runtime-helper api-up _api-runtime-up _ensure-sysmon web-up
 

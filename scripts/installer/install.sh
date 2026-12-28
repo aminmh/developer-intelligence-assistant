@@ -92,6 +92,7 @@ dependencies() {
   hash -r
   retry "$ROOT/.install/venv/bin/python3" -m pip install --disable-pip-version-check -r "$ROOT/scripts/installer/requirements.txt"
   ctl report strict
+  run ctl tools
 }
 images() { retry ctl compose api pull --ignore-buildable; retry ctl compose web pull --ignore-buildable; }
 build() { retry ctl compose api build; retry ctl compose web build web; }
