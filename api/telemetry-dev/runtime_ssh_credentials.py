@@ -84,6 +84,8 @@ def _provider() -> str:
         return "keychain"
     if sys.platform == "linux" and os.environ.get("DBUS_SESSION_BUS_ADDRESS") and shutil.which("secret-tool"):
         return "secret-service"
+    if sys.platform == "linux" and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        raise CredentialStoreError("Saving tokens needs secret-tool. Run: sudo apt install libsecret-tools", locked=True)
     raise CredentialStoreError("A macOS Keychain or an unlocked Linux Secret Service keyring is required.", locked=True)
 
 

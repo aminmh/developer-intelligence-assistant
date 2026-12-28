@@ -359,12 +359,7 @@ def make_caddy(c: dict) -> None:
         lines += [f"https://{host['hostname']}:{port} {{", f"  tls /certs/cert.pem /certs/key.pem"]
         if name.startswith("qdrant"):
             lines += ["  @denied not header api-key {$QDRANT_PUBLIC_API_KEY}", '  respond @denied "API key required" 401']
-        if name == "app":
-            # `just up` runs web and `just up-dev` runs web-dev: the one that is running answers.
-            lines += [f"  reverse_proxy {target} web-dev:3000 {{", "    lb_policy first", "    lb_try_duration 5s",
-                      "    fail_duration 10s", "  }", "}"]
-        else:
-            lines += [f"  reverse_proxy {target}", "}"]
+        lines += [f"  reverse_proxy {target}", "}"]
     atomic(STATE / "Caddyfile", "\n".join(lines) + "\n")
 
 

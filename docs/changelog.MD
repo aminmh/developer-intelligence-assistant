@@ -1,5 +1,7 @@
 **Linked repositories**
 
+- With `just up-dev`, saving a repository and other changes no longer fail at random with a 502 or 503 at the HTTPS address. Run `just up-dev` again to apply it.
+- On Linux, the installer installs `secret-tool`, which saving access tokens needs. On an existing install, run `sudo apt install libsecret-tools`.
 - When another program holds the app's HTTPS port, `just up-dev` moves the app to a free one, such as 8443, updates sign-in and prints the new address.
 - `just menu` has a new entry, **Get update** (`just update`). It downloads the latest commits of the default branch, rebuilds and restarts the services. It never moves a checkout to an older version.
 - `just up-dev` serves the hot-reload app at the installed HTTPS address. Run `bash install.sh` once to apply it. `just up` and `just up-dev` now stop each other's Web service.
