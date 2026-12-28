@@ -1814,3 +1814,63 @@ def test_tsconfig_comments_are_dropped_outside_strings_only():
 
     text = '{\n  // paths for the app\n  "compilerOptions": {"paths": {"@app/*": ["src/app/*"]}, /* x */ "u": "http://a/*b*/",},\n}'
     assert json.loads(strip_jsonc(text)) == {"compilerOptions": {"paths": {"@app/*": ["src/app/*"]}, "u": "http://a/*b*/"}}
+
+
+def test_a_method_decided_at_run_time_is_marked(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {"package.json": json.dumps({"dependencies": {"react": "19", "axios": "1"}}), "src/save.jsx": """
+import axios from 'axios';
+export function Save({ isNew, verb, options }) {
+  fetch('/a', { method: isNew ? 'POST' : 'PUT' });
+  fetch('/b', { method: verb });
+  fetch('/c', options);
+  fetch('/d', { ...options });
+  axios({ url: '/e', method: verb });
+  axios.request({ url: '/f', method: verb });
+  fetch('/g');
+  fetch('/h', { method: 'PUT', ...options });
+  fetch('/i', { headers: { ...options } });
+  axios.request({ url: '/j' });
+  axios({ url: '/k', method: 'DELETE' });
+  return <a />;
+}
+"""}))
+    found = {call["url"]: (call["method"], bool(call.get("method_unknown"))) for call in ui_map["http_calls"]}
+    assert {url for url, (_method, unknown) in found.items() if unknown} == {"/a", "/b", "/c", "/d", "/e", "/f"}
+    assert {url: method for url, (method, unknown) in found.items() if not unknown} == {"/g": "GET", "/h": "PUT", "/i": "GET", "/j": "GET", "/k": "DELETE"}
+
+
+def test_a_map_says_which_files_it_could_not_read(tmp_path, monkeypatch):
+    root = write(tmp_path, VUE)
+    assert build_ui_map(root)["incomplete"] == []
+    monkeypatch.setattr("projects.ui_source.ui_map.MAX_FILE_BYTES", 10)
+    ui_map = build_ui_map(root)
+    assert "were skipped" in ui_map["incomplete"][0] and ui_map["incomplete"][0] in ui_map["notes"]
+
+
+def test_the_chat_tool_reads_applications_in_any_folder(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from agent_tools.frontend import FRONTEND_TOOLS
+    from agent_tools.types import ToolContext
+    from projects.frontend.service import ui_map_for_revision
+
+    package = json.dumps({"dependencies": {"react": "19"}})
+    root = write(tmp_path / "source", {f"{folder}/{file}": text for folder in ("web app", "admin")
+                                       for file, text in {"package.json": package, "src/App.jsx": "export function App() { return <a/>; }"}.items()})
+    revision = {"revision_id": "rev_" + "a" * 32, "state": "ready", "source_archive_sha256": "b" * 64, "source_kind": "git"}
+    (tmp_path / "cache").mkdir()
+    broken = set()
+
+    def read(project_id, revision_id=None, app_root=None):
+        if app_root in broken:
+            raise ValueError("Broken.")
+        return ui_map_for_revision(project_id, revision_id, app_root, registry=FakeRegistry(revision), cache_dir=tmp_path / "cache", graph=RecordingGraph(),
+                                   source_resolver=lambda _context: SimpleNamespace(path=root, archive_sha256="b" * 64))
+
+    roots = [app["root"] for app in read("web")["apps"]]
+    assert roots == ["admin", "web app"]
+    monkeypatch.setattr("projects.frontend.service.ui_map_for_revision", read)
+    look = lambda: FRONTEND_TOOLS[0].handler({}, ToolContext(workflow="chat", project_id="web"))   # noqa: E731
+    assert all(f"== Application {folder}" in look() for folder in roots)
+    broken.add("web app")
+    assert "== Application admin" in look() and "(application web app could not be read: Broken.)" in look()

@@ -516,6 +516,9 @@ export interface ToolAvailability {
   available: boolean;
   code: string;
   reason: string | null;
+  /** Linked repositories the answer could read, each at one revision, and those it could not. */
+  linked_projects?: Array<{ project_id: string; revision_id: string; commit_sha: string | null; version: 'newest' | 'live'; note?: string }>;
+  linked_left_out?: Array<{ project_id: string; reason: string }>;
 }
 
 /** A paused answer waiting for the user to approve or deny side-effecting tool calls. */

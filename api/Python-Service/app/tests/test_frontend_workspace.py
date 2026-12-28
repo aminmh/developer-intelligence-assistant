@@ -153,3 +153,29 @@ def test_one_applications_map_is_served_with_its_own_requests(tmp_path):
     assert len(list((tmp_path / "cache").glob("*.json"))) == 1                                       # the views share one cached map
     with pytest.raises(ValueError):
         ui_map_for_revision("web", app_root="apps/api", **options)
+
+
+def test_a_decided_member_opens_its_whole_workspace_and_the_chat_tool_reads_every_application(tmp_path, monkeypatch):
+    """Specs: .archcore/linked-repositories/linked-repositories.spec.md"""
+    from agent_tools.frontend import FRONTEND_TOOLS
+    from agent_tools.types import ToolContext
+
+    root = write(tmp_path / "source", WORKSPACE)
+    monkeypatch.setattr("projects.stack.service.saved_stack", lambda *_args, **_options: {"applications": [
+        {"root": f"apps/{name}", "requests_reader": "angular", "confidence": 0.9} for name in ("client", "tenant")]})
+    revision = {"revision_id": "rev_1", "commit_sha": None, "state": "ready"}
+    read = lambda project_id, revision_id=None, app_root=None, **_options: ui_map_for_revision(   # noqa: E731
+        project_id, revision_id, app_root, registry=FakeRegistry(revision), graph=RecordingGraph(), cache_dir=tmp_path,
+        source_resolver=lambda _context: SimpleNamespace(path=root, archive_sha256="d" * 64))
+    ui_map = read("shop")
+    assert ui_map["app"] == "" and [item["root"] for item in ui_map["apps"]] == ["", "apps/client", "apps/tenant"]
+
+    monkeypatch.setattr("projects.frontend.service.ui_map_for_revision", read)
+    look = lambda search: FRONTEND_TOOLS[0].handler({"search": search} if search else {}, ToolContext(workflow="chat", project_id="shop"))   # noqa: E731
+    everything = look("")
+    assert "== Application apps/client" in everything and "== Application apps/tenant" in everything
+    only = look("/bookings")
+    assert "apps/client" in only and "apps/tenant" not in only and "file: libs/client/only.component.ts" in only
+    assert "GET /tenant/stats" in look("tenant/dashboard")
+    assert look("CardComponent").count("file: libs/shared/card.component.ts") == 1           # shared, described once
+    assert "Nothing in the 2 applications matches 'zzz'" in look("zzz")

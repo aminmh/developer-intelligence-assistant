@@ -13,16 +13,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
-from projects.ui_source.ui_map import EXTRACTOR_VERSION, build_ui_map, find_apps, module_coupling, unresolved_notes
+from projects.ui_source.ui_map import EXTRACTOR_VERSION, app_for_reader, build_ui_map, detect_framework, find_apps, module_coupling, unresolved_notes
 from projects.ui_source.workspace import app_view
 from telemetry.snapshot import ui_graph_collection
 
-_APP_ROOT = re.compile(r"^[A-Za-z0-9_.@-]+(/[A-Za-z0-9_.@-]+){0,3}$")
+logger = logging.getLogger(__name__)
+MAX_APP_ROOT = 500
 
 
 class UiMapUnavailable(LookupError):
@@ -37,11 +40,40 @@ def _cache_dir() -> Path:
     return path
 
 
+def _applications(project_id: str, source: Any) -> list[dict[str, Any]]:
+    """The front ends of a source: those of a stored stack decision, then those its package.json files show. A decided
+    member of a workspace stands for the workspace, whose map lists its members."""
+    decided: list[dict[str, Any]] = []
+    try:
+        from projects.stack.service import MIN_CONFIDENCE, saved_stack
+
+        decided = [app_for_reader(source.path, _package_folder(source.path, item["root"])[0], item["requests_reader"])
+                   for item in (saved_stack(project_id, source) or {}).get("applications", [])
+                   if item["requests_reader"] and item.get("confidence", 1) >= MIN_CONFIDENCE]
+    except Exception:  # noqa: BLE001 — a stored decision only improves the map
+        logger.warning("stored stack could not be read project=%s", project_id, exc_info=True)
+    decided = list({app["root"]: app for app in reversed(decided)}.values())[::-1]
+    known = {app["root"] for app in decided}
+    return [*decided, *(app for app in find_apps(source.path) if app["root"] not in known)]
+
+
+def _package_folder(root: Path, folder: str) -> tuple[str, bool]:
+    """The folder to read an application from, and whether it is a workspace above it: without a package.json of its own,
+    an application's shared code and import paths are only known from there."""
+    parts = folder.split("/") if folder else []
+    for length in range(len(parts), -1, -1):
+        base = "/".join(parts[:length])
+        if (Path(root) / base / "package.json").is_file():
+            return base, length < len(parts)
+    return folder, False
+
+
 def ui_map_for_revision(project_id: str, revision_id: str | None = None, app_root: str | None = None, *,
                         registry: Any = None, source_resolver: Any = None, cache_dir: Path | None = None,
-                        graph: Any = None, report_store: Any = None) -> dict[str, Any]:
+                        graph: Any = None, report_store: Any = None, application: tuple[str, str] | None = None) -> dict[str, Any]:
     """The UI map of ``revision_id`` (default: the project's newest ready revision), with each component's line
-    coverage from the commit's newest coverage upload, read on every request."""
+    coverage from the commit's newest coverage upload, read on every request. ``application`` is a decided (folder,
+    reader): then no application is searched for."""
     from agent_tools.types import ToolCallRejected, ToolContext
 
     if registry is None:
@@ -49,7 +81,8 @@ def ui_map_for_revision(project_id: str, revision_id: str | None = None, app_roo
         registry = default_registry()
     if source_resolver is None:
         from agent_tools.source import resolve_source as source_resolver
-    if app_root is not None and (not _APP_ROOT.match(app_root) or ".." in app_root.split("/")):
+    # Any folder name an application was found under is fine: below it is only compared with those, never opened.
+    if app_root and (len(app_root) > MAX_APP_ROOT or not app_root.isprintable() or {"", ".", ".."} & set(app_root.split("/"))):
         raise ValueError("Invalid application folder.")
 
     revision = (registry.get_by_revision_id(project_id, revision_id) if revision_id
@@ -61,7 +94,11 @@ def ui_map_for_revision(project_id: str, revision_id: str | None = None, app_roo
     except ToolCallRejected as exc:
         raise UiMapUnavailable(exc.message) from exc
 
-    apps = find_apps(source.path)
+    if application is None:
+        apps = _applications(project_id, source)
+    else:
+        base, member_of = _package_folder(source.path, application[0])
+        apps, app_root = [app_for_reader(source.path, base, application[1])], application[0] if member_of else base
     app = next((item for item in apps if item["root"] == app_root), None) if app_root is not None else (apps[0] if apps else None)
     member = None
     if app_root is not None and app is None:
@@ -72,7 +109,12 @@ def ui_map_for_revision(project_id: str, revision_id: str | None = None, app_roo
             raise ValueError("No front-end application in that folder.")
         member = app_root[len(app["root"]):].lstrip("/")
     checksum = source.archive_sha256 or revision.get("source_archive_sha256") or ""
-    key = hashlib.sha256(f"{checksum}:{app['root'] if app else ''}".encode()).hexdigest()[:32]
+    read_as = ""
+    if app:                                             # only a decision that differs from the package.json needs its own map
+        shown = detect_framework(Path(source.path) / app["root"]) or {}
+        if (shown.get("framework"), shown.get("meta_framework")) != (app["framework"], app["meta_framework"]):
+            read_as = f":{app['framework']}:{app['meta_framework'] or ''}"
+    key = hashlib.sha256(f"{checksum}:{app['root'] if app else ''}{read_as}".encode()).hexdigest()[:32]
     cache = (cache_dir or _cache_dir()) / f"{key}-v{EXTRACTOR_VERSION}.json"
     ui_map = None
     if checksum and cache.is_file():
@@ -81,11 +123,12 @@ def ui_map_for_revision(project_id: str, revision_id: str | None = None, app_roo
         except (OSError, ValueError):
             ui_map = None
     if ui_map is None:
-        ui_map = build_ui_map(source.path, app)
+        ui_map = build_ui_map(source.path, app, apps=apps)
         if checksum:
-            temporary = cache.with_suffix(f".{os.getpid()}.tmp")
+            temporary = cache.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
             temporary.write_text(json.dumps(ui_map, separators=(",", ":")))
             os.replace(temporary, cache)
+    ui_map = {**ui_map, "apps": apps}                   # the stored map may come from a read that knew other applications
     # The graph holds one collection per revision, while the map cache is keyed by source: a revision whose source
     # matches a cached map still needs its own collection. A marker beside the cache records each collection written,
     # and is left unset when the write fails (graph down), so the next read retries.
@@ -97,7 +140,7 @@ def ui_map_for_revision(project_id: str, revision_id: str | None = None, app_roo
     if member is not None:
         ui_map = app_view(ui_map, member, coupling=module_coupling, notes=unresolved_notes)
         if ui_map is None:
-            raise ValueError("No front-end application in that folder.")
+            raise ValueError(f"{app_root} is not listed as an application of its workspace." if application else "No front-end application in that folder.")
     base = f"{app['root']}/" if app and app["root"] else ""
     # `apps` lists every choice of the page; `app` is the one this map is for, while files stay relative to `app_root`.
     choices = [choice for item in ui_map["apps"] for choice in (
@@ -220,7 +263,7 @@ def checks_for_revision(project_id: str, revision_id: str | None = None, *, regi
     if result is None:
         result = run_on_directory(source.path)
         if checksum:
-            temporary = cache.with_suffix(f".{os.getpid()}.tmp")
+            temporary = cache.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
             temporary.write_text(json.dumps(result, separators=(",", ":")))
             os.replace(temporary, cache)
     return {"project_id": project_id, "revision_id": revision["revision_id"],

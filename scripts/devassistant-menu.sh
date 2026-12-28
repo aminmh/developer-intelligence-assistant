@@ -130,7 +130,7 @@ while true; do
   draw_brand
 
   if category="$(choose_one 'Choose a service or action' \
-    'Full stack' 'API' 'Web' 'Reset app password' 'Exit')"; then
+    'Full stack' 'API' 'Web' 'Reset app password' 'Get update' 'Exit')"; then
     :
   else
     result=$?
@@ -142,6 +142,10 @@ while true; do
   fi
 
   case "$category" in
+    'Get update')
+      run_recipe update
+      exec bash "$ROOT_DIR/scripts/devassistant-menu.sh" # the update may have changed this menu
+      ;;
     'Full stack')
       run_action_menu 'Full stack' \
         'Start development stack' \

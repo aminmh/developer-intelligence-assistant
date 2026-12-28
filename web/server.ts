@@ -3,6 +3,7 @@ import path from 'path';
 import * as fs from 'fs';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
+import { createServer as createHttpServer } from 'node:http';
 import dotenv from 'dotenv';
 import { RAGService } from './src/server/rag';
 import { UploadedFile } from './src/types';
@@ -31,6 +32,7 @@ import { registerContractRoutes } from './src/server/contractRoutes';
 import { registerIdeApi, registerIdeTokenRoutes, type IdeDependencies } from './src/server/ideRoutes';
 import { registerGitLabWebhook, type GitTarget } from './src/server/gitWebhookRoutes';
 import { registerFrontendRoutes } from './src/server/frontendRoutes';
+import { readableLinkedProjects, registerLinkedProjectRoutes } from './src/server/linkedProjectRoutes';
 import { codeImpactBodyParser, registerCodeImpactRoutes } from './src/server/codeImpactRoutes';
 import { registerRegressionRoutes } from './src/server/regressionRoutes';
 import { registerBugReporting } from './src/server/bugReportingRoutes';
@@ -175,6 +177,12 @@ function businessRulesAllowed(res: express.Response, projectId: unknown): boolea
   return typeof projectId === 'string' && !!projectId && Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId)));
 }
 
+// The linked projects this user can read, for one chat answer. It overwrites what the browser says about them.
+function linkedProjectsFor(res: express.Response, projectId: unknown): Promise<string[]> {
+  return readableLinkedProjects({ apiUrl: PYTHON_API_URL, internalSecret: INTERNAL_SECRET,
+    canAccessProject: (user, id) => Boolean(user && (authIsGlobalAdmin(user as any) || authRoleFor(user as any, id))) }, (res.locals as any).authUser, projectId);
+}
+
 // Python trusts X-User-Id only with the internal secret; it makes the signed-in
 // user the owner of any agent run that pauses for a tool approval.
 function answerOwnerHeaders(res: express.Response): Record<string, string> {
@@ -280,6 +288,7 @@ function labelForExtension(filename: string): string {
 
 async function startServer() {
   const app = express();
+  const httpServer = createHttpServer(app);
   const PORT = parseInt(process.env.PORT || '3000', 10);
 
   // Set large JSON limit for uploading larger documents (including base64 PDF strings,
@@ -754,6 +763,14 @@ async function startServer() {
     internalSecret: INTERNAL_SECRET,
     getUser: (res) => (res.locals as any).authUser,
     canAccessProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user as any) || authRoleFor(user as any, projectId))),
+  });
+  registerLinkedProjectRoutes(app, {
+    apiUrl: PYTHON_API_URL,
+    internalSecret: INTERNAL_SECRET,
+    getUser: (res) => (res.locals as any).authUser,
+    canAccessProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user as any) || authRoleFor(user as any, projectId))),
+    canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user as any) || ['operator', 'admin'].includes(authRoleFor(user as any, projectId) || ''))),
+    webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
   });
   registerContractRoutes(app, {
     apiUrl: PYTHON_API_URL,
@@ -1857,6 +1874,7 @@ async function startServer() {
             use_remote: !!use_remote,
             route: classification.route,
             business_rules: businessRulesAllowed(res, project_id),
+            linked_projects: await linkedProjectsFor(res, project_id),
             selected_component: undefined,                               // may name a second project: only the IDE route checks access to it
           }),
         });
@@ -2105,6 +2123,7 @@ async function startServer() {
           query,
           use_remote: !!use_remote,
           business_rules: businessRulesAllowed(res, project_id),
+          linked_projects: await linkedProjectsFor(res, project_id),
           selected_component: undefined,                                 // may name a second project: only the IDE route checks access to it
           route: routeName,
         }),
@@ -2305,7 +2324,7 @@ async function startServer() {
             // Project identity from the job record lets code tools read the
             // indexed revision instead of a retained upload workspace.
             ...((status as any).project_id
-              ? { project_id: (status as any).project_id, commit_sha: (status as any).commit_sha || undefined }
+              ? { project_id: (status as any).project_id, commit_sha: (status as any).commit_sha || undefined, linked_projects: await linkedProjectsFor(res, (status as any).project_id) }
               : {}),
             ...(previewRequested ? { preview: true } : {}),
             ...(previewModeParam ? { preview_mode: previewModeParam } : {}),
@@ -2480,7 +2499,12 @@ async function startServer() {
   // Mount Vite middleware for asset serving in Development
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        // The installed app is opened by its HTTPS name, and hot reload has to use that same address.
+        allowedHosts: [new URL(process.env.WEB_ORIGIN || 'http://localhost:3000').hostname],
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -2496,7 +2520,7 @@ async function startServer() {
 
   const listenHost = process.env.WEB_LISTEN_HOST || (process.env.NODE_ENV === 'development' ? '127.0.0.1' : '0.0.0.0');
   app.use(bugReporter.middleware);
-  app.listen(PORT, listenHost, () => {
+  httpServer.listen(PORT, listenHost, () => {
     console.log(`[RAG Server] Running on http://localhost:${PORT}`);
   });
   const cleanup = () => closeAllSessions();

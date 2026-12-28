@@ -1,3 +1,13 @@
+**Linked repositories**
+
+- `just menu` has a new entry, **Get update** (`just update`). It downloads the latest commits of the default branch, rebuilds and restarts the services. It never moves a checkout to an older version.
+- `just up-dev` serves the hot-reload app at the installed HTTPS address. Run `bash install.sh` once to apply it. `just up` and `just up-dev` now stop each other's Web service.
+- Link a front-end project to the back-end project it calls, under **API contracts**. DIA shows how many of the front end's requests match a back-end route.
+- Before you change a back-end route, the Regression check and the coding-agent tool `get_impact` show which screens call it, and whether a breaking change would reach users now or at the next release. Choose each repository's live branch or environment first.
+- Chat can follow a request from a screen into the back end, and from a route back to its screens. Each link in the answer opens the right repository.
+- The external model decides what each repository holds, and an operator can correct it. It works only for projects that allow their source to go to that model.
+- In a workspace with several front-end applications, Chat now reads the UI map of all of them, not just the first.
+
 **Installing on Linux**
 
 - `just up` also starts the installer's HTTPS proxy and optional services, so the app is reachable after `just down`. `just stop` also stops the Runtime containers.

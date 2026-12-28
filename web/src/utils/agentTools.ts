@@ -42,6 +42,8 @@ const ERROR_LABELS: Record<string, string> = {
   repeated_failure: 'same call failed before',
   invalid_rule: 'invalid pattern',
   tool_failed: 'failed',
+  not_linked: 'not a linked project',
+  consent: 'source not allowed',
 };
 
 /** Plain-words label for a tool error code. */
@@ -58,10 +60,17 @@ const TOOL_LABELS: Record<string, string> = {
   code_stats: 'Counted code',
   code_repo_map: 'Mapped repository',
   project_structure: 'Listed structure',
+  api_handler: 'Followed',
+  api_callers: 'Looked for callers of',
 };
 
-/** Short human description of one tool call, e.g. `Read routes/auth.php:1-100`. */
+/** Short human description of one tool call, e.g. `Read routes/auth.php:1-100`, and the linked repository it read. */
 export function describeToolCall(call: Pick<ToolCallView, 'name' | 'arguments'>): string {
+  const project = (call.arguments as Record<string, unknown> | undefined)?.project;
+  return `${describeCall(call)}${typeof project === 'string' ? ` in ${project}` : ''}`;
+}
+
+function describeCall(call: Pick<ToolCallView, 'name' | 'arguments'>): string {
   const args = (call.arguments ?? {}) as Record<string, unknown>;
   const label = TOOL_LABELS[call.name] ?? call.name;
   const text = (value: unknown) => (typeof value === 'string' ? value : value === undefined ? '' : String(value));
@@ -79,6 +88,9 @@ export function describeToolCall(call: Pick<ToolCallView, 'name' | 'arguments'>)
       return `${label} ${text(args.relation || 'definition')} of ${text(args.symbol)}`;
     case 'code_repo_map':
       return args.path_glob ? `${label} (${text(args.path_glob)})` : label;
+    case 'api_handler':
+    case 'api_callers':
+      return `${label} ${text(args.method)} ${text(args.path)}`;
     case 'project_structure':
       return args.depth ? `${label} (depth ${text(args.depth)})` : label;
     default:
@@ -88,13 +100,14 @@ export function describeToolCall(call: Pick<ToolCallView, 'name' | 'arguments'>)
 
 // A citation is a code span holding `path/to/file.ext:line` or `:start-end`.
 // Paths are limited to safe characters, so they can sit in an attribute as-is.
-const CITATION = /<code>((?:[\w@.-]+\/)*[\w@.-]+\.[A-Za-z0-9]{1,10}):(\d{1,6})(?:-(\d{1,6}))?<\/code>/g;
+// `project:` in front names a linked repository.
+const CITATION = /<code>(?:([A-Za-z0-9][\w.-]{0,127}):)?((?:[\w@.-]+\/)*[\w@.-]+\.[A-Za-z0-9]{1,10}):(\d{1,6})(?:-(\d{1,6}))?<\/code>/g;
 
 /** Turn `<code>path:line</code>` spans of rendered answer HTML into clickable citations. */
 export function linkCitations(html: string): string {
-  return html.replace(CITATION, (_match, path: string, line: string, end?: string) => {
-    const label = `${path}:${line}${end ? `-${end}` : ''}`;
-    return `<a href="#" class="code-citation" data-cite-path="${path}" data-cite-line="${line}" title="Show ${label}"><code>${label}</code></a>`;
+  return html.replace(CITATION, (_match, project: string | undefined, path: string, line: string, end?: string) => {
+    const label = `${project ? `${project}:` : ''}${path}:${line}${end ? `-${end}` : ''}`;
+    return `<a href="#" class="code-citation"${project ? ` data-cite-project="${project}"` : ''} data-cite-path="${path}" data-cite-line="${line}" title="Show ${label}"><code>${label}</code></a>`;
   });
 }
 

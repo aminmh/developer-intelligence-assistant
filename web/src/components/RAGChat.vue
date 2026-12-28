@@ -30,6 +30,7 @@ import {
 } from 'lucide-vue-next';
 import { SearchMatch, UploadedFile, LLMUsage, ContextUsage, type ChatBusinessRuleSource, type ToolCallView, type ToolAvailability, type ApprovalView } from '../types';
 import { linkCitations } from '../utils/agentTools';
+import LinkedScope from './LinkedScope.vue';
 import ToolActivity from './ToolActivity.vue';
 import ToolApprovalCard from './ToolApprovalCard.vue';
 import { outlineHref, syncedAgo, symbolLabel } from './code-quality/ruleKnowledge';
@@ -104,7 +105,7 @@ const emit = defineEmits<{
   (e: 'update:useRemote', value: boolean): void;
   (e: 'confirmSend'): void;
   (e: 'cancelSend'): void;
-  (e: 'openCitation', path: string, line: number, messageId?: string): void;
+  (e: 'openCitation', path: string, line: number, messageId?: string, project?: string): void;
   (e: 'decideApproval', messageId: string, decision: 'approve' | 'deny'): void;
   (e: 'openKnowledgeBase'): void;
   (e: 'newConversation'): void;
@@ -189,7 +190,7 @@ const onAnswerClick = (event: MouseEvent, messageId?: string) => {
   event.preventDefault();
   const line = Number(link.dataset.citeLine);
   // The message tells the app which revision answered, so the citation opens that revision's source.
-  if (link.dataset.citePath && Number.isFinite(line)) emit('openCitation', link.dataset.citePath, line, messageId);
+  if (link.dataset.citePath && Number.isFinite(line)) emit('openCitation', link.dataset.citePath, line, messageId, link.dataset.citeProject);
 };
 
 // ---- Per-answer detail panels (one open at a time per answer) -------------
@@ -600,6 +601,7 @@ const answerSource = computed(() => {
           <span v-if="answerSource" class="chat-from" :data-tone="answerSource.tone" title="Answers come from this project. Change it in the header.">
             <GitCommitHorizontal aria-hidden="true" /><b>{{ answerSource.project }}</b><span>· {{ answerSource.detail }}</span>
           </span>
+          <LinkedScope v-if="answerSource && useRemote && scope.usable.value" :project-id="scope.projectId.value || ''" />
           <div class="chat-seg" role="group" aria-label="Model">
             <button type="button" :aria-pressed="!useRemote" :disabled="chatLocked" title="Answer with the local model" @click="emit('update:useRemote', false)">
               <HardDrive aria-hidden="true" />Local

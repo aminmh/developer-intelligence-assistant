@@ -75,6 +75,10 @@ framework-fixtures-expected framework:
 framework-watch *args:
     python3 "{{root_dir}}/scripts/framework-watch.py" {{args}}
 
+# Get the latest commits of the default branch, rebuild, and restart every service.
+update:
+    @bash "{{root_dir}}/scripts/update.sh"
+
 # Open the interactive service and action menu.
 menu:
     @bash "{{root_dir}}/scripts/devassistant-menu.sh"
@@ -84,13 +88,13 @@ reset-password:
     @PYTHONDONTWRITEBYTECODE=1 python3 "{{root_dir}}/scripts/installer/reset_password.py"
 
 # Start the full stack with the production Web service.
-up: _ensure-host-services _ensure-runtime-helper api-up _api-runtime-up _ensure-sysmon web-up _start-installed-services
+up: _ensure-host-services _ensure-runtime-helper api-up _api-runtime-up _ensure-sysmon _remove-web-dev web-up _start-installed-services
 
 # Start a lower-memory stack with production Web and externally configured OIDC.
 up-lite: _api-up-lite web-up-lite
 
 # Start the full stack with the hot-reload Web development service.
-up-dev: _ensure-host-services _ensure-runtime-helper api-up _api-runtime-up _ensure-sysmon web-up-dev _start-installed-services
+up-dev: _ensure-host-services _ensure-runtime-helper api-up _api-runtime-up _ensure-sysmon _remove-web web-up-dev _start-installed-services
 
 # Stop services while keeping their containers.
 stop: _stop-runtime-helper _stop-sysmon _stop-host-services web-stop api-stop
@@ -266,6 +270,15 @@ web-status:
 # Follow Web development logs.
 web-logs:
     @make -C "{{web_dir}}" dev-logs
+
+# Only one of the two Web services runs: both use port 3000, and the HTTPS address serves whichever it is.
+[private]
+_remove-web-dev:
+    @cd "{{web_dir}}" && docker compose --profile dev rm --stop --force web-dev
+
+[private]
+_remove-web:
+    @cd "{{web_dir}}" && docker compose rm --stop --force web
 
 [private]
 _start-installed-services:

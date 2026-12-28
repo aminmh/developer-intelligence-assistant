@@ -13,6 +13,7 @@ from agent_tools.types import ToolCallRejected
 _CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "orchestrator.yml"
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
+DEFAULT_SLOW_TIMEOUT_SECONDS = 120.0
 DEFAULT_MAX_OUTPUT_BYTES = 65_536
 DEFAULT_MAX_CALLS_PER_RUN = 12
 # Hard ceilings: configuration cannot raise a limit past these.
@@ -27,6 +28,8 @@ MAX_REQUEST_TOKENS = 1_000_000
 @dataclass(frozen=True)
 class ToolLimits:
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
+    # For the tools marked ``slow``, which may have to read a whole repository before their first answer.
+    slow_timeout_seconds: float = DEFAULT_SLOW_TIMEOUT_SECONDS
     max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES
     max_calls_per_run: int = DEFAULT_MAX_CALLS_PER_RUN
     # Provider limit on one model request (for example Groq's free tier allows
@@ -65,17 +68,17 @@ def load_limits(path: Path | None = None) -> ToolLimits:
     section = section if isinstance(section, dict) else {}
     return ToolLimits(
         timeout_seconds=_bounded(section.get("timeout_seconds"), DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS),
+        slow_timeout_seconds=_bounded(section.get("slow_timeout_seconds"), DEFAULT_SLOW_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS),
         max_output_bytes=int(_bounded(section.get("max_output_bytes"), DEFAULT_MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES)),
         max_calls_per_run=int(_bounded(section.get("max_calls_per_run"), DEFAULT_MAX_CALLS_PER_RUN, MAX_CALLS_PER_RUN)),
         max_request_tokens=int(_bounded(section.get("max_request_tokens"), 0, MAX_REQUEST_TOKENS)),
     )
 
 
-def effective_timeout(limits: ToolLimits, tool_timeout: float | None) -> float:
-    """A tool may ask for less time than the global limit, never more."""
-    if tool_timeout and tool_timeout > 0:
-        return min(float(tool_timeout), limits.timeout_seconds)
-    return limits.timeout_seconds
+def effective_timeout(limits: ToolLimits, tool_timeout: float | None, *, slow: bool = False) -> float:
+    """A tool may ask for less time than its global limit, never more. Slow tools have a limit of their own."""
+    limit = max(limits.slow_timeout_seconds, limits.timeout_seconds) if slow else limits.timeout_seconds
+    return min(float(tool_timeout), limit) if tool_timeout and tool_timeout > 0 else limit
 
 
 def effective_output_bytes(limits: ToolLimits, tool_bytes: int | None) -> int:

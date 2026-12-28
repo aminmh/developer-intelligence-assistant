@@ -81,7 +81,7 @@ Every tool takes an optional `project`; without it, the project is matched from 
 |---|---|
 | `validate_changes` | Verifies the candidate (default: the synced working tree) against its base commit. Waits up to `wait_seconds` (default 180) for the verdict. Optional `intent`: `summary`, `paths`, `symbols`, `contract` (`none`, `additive`, `breaking`), `prediction_id`. |
 | `get_verification` | Reads a verification again, for example when it was still running. |
-| `get_impact` | Predicts which symbols, routes and tests a change to given paths or symbols affects. Pass its `prediction_id` in the intent of `validate_changes`. |
+| `get_impact` | Predicts which symbols, routes and tests a change to given paths or symbols affects, and which linked front ends call those routes. Pass its `prediction_id` in the intent of `validate_changes`. |
 | `submit_test_results` | Uploads JUnit XML from your test run (`junit_path` or `junit_xml`), so test results count as evidence. Developer Assistant never runs tests itself. |
 
 ### Test tools

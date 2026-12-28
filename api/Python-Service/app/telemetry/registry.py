@@ -465,7 +465,8 @@ class SnapshotRegistry:
         ``base_commit_sha`` is the commit a working tree started from. It is lineage
         metadata only and never becomes the revision's ``commit_sha``.
         ``commit`` is who committed it, when, and on which branch (``telemetry.commit_meta``);
-        a repeat registration adds it when the first one had none.
+        a repeat registration adds it when the first one had none. A repeat from another branch only adds that branch
+        to ``branches``: a fast-forward puts one commit on several.
         """
         if base_commit_sha is not None:
             if not snapshot.dirty:
@@ -493,9 +494,13 @@ class SnapshotRegistry:
                 stored = db.execute("SELECT metadata FROM snapshots WHERE project_id=? AND commit_sha=?",
                                     (snapshot.project_id, snapshot.reference)).fetchone()
                 metadata = json.loads(stored["metadata"])
-                if not metadata.get("commit"):
+                changed = {**metadata, "commit": metadata.get("commit") or commit}
+                branch, known = commit.get("branch"), metadata.get("branches") or [changed["commit"].get("branch")]
+                if branch and branch not in known:
+                    changed["branches"] = [*filter(None, known), branch]
+                if changed != metadata:
                     db.execute("UPDATE snapshots SET metadata=? WHERE project_id=? AND commit_sha=?",
-                               (json.dumps({**metadata, "commit": commit}), snapshot.project_id, snapshot.reference))
+                               (json.dumps(changed), snapshot.project_id, snapshot.reference))
 
     def save_git_source(self, user_id: str, project_id: str, repository: str, branch: str,
                         credential_id: str, remote_url: str | None = None) -> dict:

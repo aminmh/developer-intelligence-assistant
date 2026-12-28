@@ -249,7 +249,9 @@ class AnswerService:
                 # Every tool reads project source; without one, answer without tools.
                 return None, {"available": False, "code": "no_source",
                               "reason": "Attach a project so the model can read its code."}
-            return context, status
+            # The chat names the repositories it also read, and opens their citations at these revisions.
+            linked, left_out = body.get("resolved_linked_projects"), body.get("resolved_linked_left_out")
+            return context, {**status, **({"linked_projects": linked} if linked else {}), **({"linked_left_out": left_out} if left_out else {})}
         except Exception as exc:  # noqa: BLE001 — tools are optional; answer without them
             self._report_stream_error(exc)
             return None, {"available": False, "code": "error", "reason": "Code tools could not start."}

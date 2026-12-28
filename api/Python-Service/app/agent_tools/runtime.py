@@ -24,7 +24,8 @@ from agent_tools.executor import execute_call
 from agent_tools.limits import RunBudget, ToolLimits, load_limits
 from agent_tools.registry import ToolRegistry
 from guardrails.injection import quote_data
-from agent_tools.types import EFFECT_READ_ONLY, USER_WORKFLOWS, ToolCallRejected, ToolContext, ToolDefinition
+from agent_tools.linked import guidance, schema_for, split_project
+from agent_tools.types import EFFECT_READ_ONLY, USER_WORKFLOWS, LinkedProject, ToolCallRejected, ToolContext, ToolDefinition
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +137,10 @@ def tool_context(body: dict, workflow: str) -> ToolContext:
         workspace_path=latest_workspace(filename),
         filename=filename,
         commit_sha=body.get("commit_sha") or None,
+        # Only the answer endpoint sets these, after it checked them (rag/linked.py).
+        linked_projects=tuple(LinkedProject(item["project_id"], tuple(item["roles"]), item["revision_id"], item["version"])
+                              for item in body.get("resolved_linked_projects") or []),
+        linked_left_out=tuple(item["project_id"] for item in body.get("resolved_linked_left_out") or []),
     )
 
 
@@ -193,10 +198,13 @@ class _ToolBridge:
                     f"This exact call already failed ({earlier['code']}: {earlier['message']}). Do not repeat it: "
                     "change the arguments or use another tool. If no tool can answer, say what failed; do not "
                     "conclude that nothing exists.")
+            arguments, context = split_project(name, arguments, self.context)
             definition, validated = self.registry.resolve_call(self.context.workflow, name, arguments)
             if definition.effect != EFFECT_READ_ONLY and not self.approvals_active:
                 raise ToolCallRejected("approval_required", f"The tool {name} needs user approval.")
-            result = execute_call(definition, validated, self.context, self.limits, self.budget)
+            result = execute_call(definition, validated, context, self.limits, self.budget)
+            if context is not self.context:
+                result = {"project": context.project_id, "cite": f"{context.project_id}:<file>:<line number>", **result}
         except ToolCallRejected as exc:
             result = {"ok": False, "tool": name, "error": {"code": exc.code, "message": exc.message}, "duration_ms": 0}
         error = result.get("error") if not result.get("ok") else None
@@ -217,7 +225,7 @@ class _ToolBridge:
             func=run,
             name=name,
             description=definition.description,
-            args_schema=definition.input_schema,
+            args_schema=schema_for(definition, self.context),
             infer_schema=False,
         )
 
@@ -282,7 +290,7 @@ def _build_agent(context: ToolContext, system_prompt: str, registry: ToolRegistr
     """Create the agent; side-effecting tools pause for approval through a checkpointed run."""
     from langchain.agents import create_agent
 
-    definitions = registry.tools_for(context.workflow)
+    definitions = [d for d in registry.tools_for(context.workflow) if context.linked_projects or not d.needs_links]
     if not definitions:
         raise AgentUnavailable("No tools are available for this workflow.")
     guarded = {d.name for d in definitions if d.effect != EFFECT_READ_ONLY}
@@ -478,7 +486,8 @@ def _finish(agent: Any, payload: Any, config: dict[str, Any], state: _RunState, 
         approval = ApprovalStore().create(
             run_id=config["configurable"]["thread_id"], owner=run_meta.get("owner"), project_id=context.project_id,
             calls=calls,
-            run={**{k: v for k, v in run_meta.items() if k != "resumed"}, "context": context.__dict__,
+            run={**{k: v for k, v in run_meta.items() if k != "resumed"}, "context": {**context.__dict__, "linked_projects": (), "linked_left_out": ()},   # access may change before it resumes
+                
                  "system_prompt": system_prompt, "model": model_name, "state": state.saved()},
         )
         _trace(run_meta, context, registry, state, status="paused", model=model_name,
@@ -541,7 +550,7 @@ def stream_agent_answer(
     limits = (limits or load_limits()).request_budget()
     model, model_name = _chat_model(temperature, top_p, model)
     overview = _overview_for(context)
-    system_prompt = system + AGENT_GUIDANCE + (f"\n\n{overview}" if overview else "")
+    system_prompt = system + AGENT_GUIDANCE + guidance(context) + (f"\n\n{overview}" if overview else "")
     agent, guarded = _build_agent(context, system_prompt, registry, limits, model)
     # Each tool round is a model step plus a tool step; leave room for the answer.
     config: dict[str, Any] = {"recursion_limit": 2 * limits.max_calls_per_run + 5,

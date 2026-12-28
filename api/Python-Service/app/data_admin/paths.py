@@ -29,6 +29,7 @@ def sqlite_files() -> dict[str, Path]:
         "runs": root / "runs.sqlite",
         "sentry": root / "sentry.sqlite",
         "contracts": root / "contracts.sqlite",
+        "stack": root / "stack.sqlite",
         "knowledge_cache": root / "knowledge_cache.sqlite",
         "handoffs": root / "handoffs.sqlite",
         "planning": root / "planning.sqlite",
