@@ -221,6 +221,7 @@ Explore Angular, React, and Vue projects alongside their back-end APIs:
 - **UI map:** inspect indexed routes, components, stores, and HTTP requests, plus source-based quality checks.
   In an Nx or Angular CLI workspace, choose one application or see all of them.
   The [browser extension](extension/live-screens/README.md) shows the same details for a component you press in your running app.
+  **Settings → Browser extension** offers it as a download and walks you through installing and connecting it (Chrome, Edge, Brave, Firefox 140+).
   Requests and stores are recognized by where their client or factory is imported from (Angular `HttpClient`,
   axios and its instances, generated `request({ path, method })` clients, Pinia, Redux, zustand, `QueryClient`),
   with URLs and route paths followed through constants in other files and tsconfig `extends`/`references`.

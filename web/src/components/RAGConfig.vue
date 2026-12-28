@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue';
-import { Activity, Blocks, Boxes, Check, Database, KeyRound, Layers3, MessageSquareText, Palette, Save, Wrench } from 'lucide-vue-next';
+import { Activity, Blocks, Boxes, Check, Database, KeyRound, Layers3, MessageSquareText, Palette, Puzzle, Save, Wrench } from 'lucide-vue-next';
 import type { AppearancePreferences, RAGConfig } from '../types';
 import { useUrlTab } from '../composables/useUrlTab';
 import { useModules } from '../composables/useModules';
@@ -17,6 +17,7 @@ import RerankerCard from './config/RerankerCard.vue';
 import LlmToolsCard from './config/LlmToolsCard.vue';
 import RuntimeTelemetryCard from './config/RuntimeTelemetryCard.vue';
 import IdeTokensCard from './config/IdeTokensCard.vue';
+import BrowserExtensionCard from './config/BrowserExtensionCard.vue';
 import BugReportingCard from './config/BugReportingCard.vue';
 import ChatPromptCard from './config/ChatPromptCard.vue';
 import FrameworkUpdatesCard from './config/FrameworkUpdatesCard.vue';
@@ -43,6 +44,7 @@ const sections: Array<{ value: ConfigSection; label: string; description: string
   { value: 'tools', label: 'LLM tools', description: 'Tool access and approvals', summary: '', icon: Wrench },
   { value: 'runtime', label: 'Runtime telemetry', description: 'ClickHouse and collectors', summary: '', icon: Activity },
   { value: 'ide', label: 'IDE extension', description: 'Tokens for API change alerts', summary: '', icon: KeyRound },
+  { value: 'browser-extension', label: 'Browser extension', description: 'Inspect your running app', summary: 'Install the extension, connect it, and inspect the components of your running app.', icon: Puzzle },
   { value: 'reporting', label: 'Automatic bug reporting', description: 'Report product failures to GitHub', summary: '', icon: Activity },
   { value: 'modules', label: 'Modules', description: 'What this install runs', summary: 'Which parts of the app this install runs, and what each of them lacks.', icon: Blocks },
   { value: 'frameworks', label: 'Framework support', description: 'New Laravel, Symfony and front-end releases', summary: 'Which framework versions the analysis is verified against, and new releases it has not verified yet.', icon: Boxes },
@@ -124,6 +126,7 @@ const updateAppearance = <K extends keyof AppearancePreferences>(
           <div v-else-if="activeSection === 'tools'" class="st-legacy" data-own-head><LlmToolsCard /></div>
           <div v-else-if="activeSection === 'runtime'" class="st-legacy" data-own-head><RuntimeTelemetryCard /></div>
           <div v-else-if="activeSection === 'ide'" class="st-legacy" data-own-head><IdeTokensCard /></div>
+          <BrowserExtensionCard v-else-if="activeSection === 'browser-extension'" />
           <BugReportingCard v-else-if="activeSection === 'reporting'" />
           <FrameworkUpdatesCard v-else-if="activeSection === 'frameworks'" />
           <ModulesCard v-else-if="activeSection === 'modules'" />

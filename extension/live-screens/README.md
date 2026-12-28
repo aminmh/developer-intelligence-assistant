@@ -101,6 +101,8 @@ templates from the UI map (the path itself is never stored) and forwards it to t
 
 ### Use it
 
+**Settings → Browser extension** in Developer Assistant offers these files as a ZIP and shows the steps below.
+
 1. Start the stack with `just up-dev` (the helper must report API version 48 or higher at
    `http://127.0.0.1:47831/health`).
 2. Load the extension. Reload it after pulling changes.
