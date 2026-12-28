@@ -191,8 +191,11 @@ services:
     profiles:
       - dev
     networks:
-      - default
-      - devassistant_net
+      default: {}
+      # `just up-dev` runs this in place of web, so it answers to web's name too: the HTTPS proxy has one target.
+      devassistant_net:
+        aliases:
+          - web
 
 networks:
   default: {}

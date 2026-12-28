@@ -69,7 +69,9 @@ def report(strict: bool = False) -> bool:
         ok = version(detected) >= minimum
         print(f"{name} | {'.'.join(map(str, minimum))}+ | {detected or 'missing'} | {'OK' if ok else 'ACTION'} | {purpose} | {'none' if ok else action}")
         good &= ok
-    for utility in ("curl", "tar", "openssl", "make", "ssh", "ssh-agent", "sudo"):
+    # secret-tool saves Git and other tokens on a Linux desktop; macOS uses its Keychain, and a public server keeps them itself.
+    keyring = ("secret-tool",) if system == "Linux" and not server else ()
+    for utility in ("curl", "tar", "openssl", "make", "ssh", "ssh-agent", "sudo", *keyring):
         found = shutil.which(utility)
         print(f"{utility} | OS utility | {'present' if found else 'missing'} | {'OK' if found else 'ACTION'} | bootstrap/Runtime | {'none' if found else 'Install OS package'}")
         good &= bool(found)
@@ -196,7 +198,8 @@ def install_dependencies() -> None:
         subprocess.run(["brew", "install", "nss"], check=True)
     elif platform.system() == "Linux":
         subprocess.run(["sudo", "apt-get", "update"], check=True)
-        local = [] if server_install() else ["mkcert", "libnss3-tools"]
+        # libsecret-tools: the desktop helper saves Git and other tokens with secret-tool.
+        local = [] if server_install() else ["mkcert", "libnss3-tools", "libsecret-tools"]
         if local and not satisfied("node") and version(apt_candidate("nodejs")) >= minimum_version("node"):
             local.append("nodejs")
         ollama = not server_install() and not satisfied("ollama")
@@ -262,7 +265,7 @@ def review() -> None:
     print("\nINSTALLATION REVIEW")
     if is_server(c):
         return review_server(c)
-    print("Packages: macOS Homebrew mkcert/nss, Node 22 and Ollama if needed; just and gum for the command menu; Ubuntu/Debian apt utilities, Python/venv, mkcert/NSS, Node.js when apt offers 22+, and Ollama from its official install script (https://ollama.com/install.sh, run with sudo). Docker and unsupported versions may need manual setup.")
+    print("Packages: macOS Homebrew mkcert/nss, Node 22 and Ollama if needed; just and gum for the command menu; Ubuntu/Debian apt utilities, Python/venv, mkcert/NSS, secret-tool for saving tokens, Node.js when apt offers 22+, and Ollama from its official install script (https://ollama.com/install.sh, run with sudo). Docker and unsupported versions may need manual setup.")
     if platform.system() == "Linux" and not satisfied("ollama"):
         print("Network exposure: the new Ollama listens on 0.0.0.0:11434 so containers can reach it. It has no password; block port 11434 from your network with a firewall.")
     print("Privileged changes: sudo apt on Linux; mkcert OS/NSS root trust; one marked /etc/hosts block. Existing hosts outside the block are preserved.")

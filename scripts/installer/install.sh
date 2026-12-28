@@ -112,6 +112,7 @@ services() {
   fi
   run ctl compose api up -d --wait --wait-timeout 300
   if [[ "$server" == 0 ]]; then run just --justfile "$ROOT/justfile" _ensure-host-services; fi
+  run ctl compose web --profile dev rm --stop --force web-dev # it answers to the same name as web
   run ctl compose web up -d --wait --wait-timeout 300
   if [[ "$server" == 1 ]]; then return 0; fi
   run just --justfile "$ROOT/justfile" _ensure-sysmon

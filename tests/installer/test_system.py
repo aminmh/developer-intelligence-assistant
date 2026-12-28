@@ -70,6 +70,18 @@ class SystemTest(unittest.TestCase):
             self.assertTrue(self.system.report(strict=True))
         self.assertIn('Headless:', stream.getvalue())
 
+    def test_only_linux_needs_secret_tool(self):
+        original = Path.read_text
+        def read(path, *args, **kwargs):
+            return 'ID=ubuntu\n' if str(path) == '/etc/os-release' else original(path, *args, **kwargs)
+        missing = lambda name: None if name == 'secret-tool' else name
+        with self.host(), mock.patch.object(self.system.shutil, 'which', side_effect=missing):
+            self.assertTrue(self.system.report(strict=True))
+        with self.host() as stream, mock.patch.object(self.system.shutil, 'which', side_effect=missing), \
+                mock.patch.object(self.system.platform, 'system', return_value='Linux'), mock.patch.object(Path, 'read_text', read):
+            self.assertFalse(self.system.report(strict=True))
+        self.assertIn('secret-tool | OS utility | missing', stream.getvalue())
+
     def test_certificates_reuse_valid_identity_and_regenerate_for_a_different_ca(self):
         for name in ('proxy', 'neo4j'):
             directory = self.state.STATE / 'certs' / name
