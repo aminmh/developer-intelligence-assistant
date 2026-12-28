@@ -61,7 +61,7 @@ onMounted(load);
         <p v-if="!loaded" class="br-meta"><LoaderCircle class="be-spin" aria-hidden="true" /> Checking…</p>
         <template v-else-if="version">
           <a class="st-btn" data-variant="primary" href="/api/browser-extension/download" download><Download aria-hidden="true" />Download version {{ version }}</a>
-          <p class="br-hint">Unzip it into a folder you will keep. The browser runs the extension from that folder, so it stops working if you delete or move it.</p>
+          <p class="br-hint">Unzip it and keep the folder <code>developer-assistant-extension</code>. The browser runs the extension from it, so it stops working if you delete or move the folder.</p>
         </template>
         <p v-else-if="loadError" role="alert">{{ loadError }}</p>
         <p v-else>This install does not offer the download. Use the folder <code>extension/live-screens</code> of the Developer Assistant repository in step 2.</p>
@@ -79,11 +79,12 @@ onMounted(load);
           </li>
           <template v-if="browser === 'chromium'">
             <li>Turn on <b>Developer mode</b>.</li>
-            <li>Press <b>Load unpacked</b> and choose the unzipped folder, the one that contains <code>manifest.json</code>.</li>
+            <li>Press <b>Load unpacked</b> and choose the {{ version ? 'unzipped folder' : 'folder' }} <code>{{ version ? 'developer-assistant-extension' : 'extension/live-screens' }}</code>.
+              <span class="be-note">“Manifest file is missing or unreadable” means another folder was chosen, often the one above. Choose the folder that has <code>manifest.json</code> directly inside it.</span></li>
             <li>Pin <b>Developer Assistant</b> from the extensions menu, so its icon stays visible.</li>
           </template>
           <template v-else>
-            <li>Press <b>Load Temporary Add-on</b> and choose <code>manifest.json</code> in the unzipped folder.</li>
+            <li>Press <b>Load Temporary Add-on</b> and choose <code>manifest.json</code> in <code>{{ version ? 'developer-assistant-extension' : 'extension/live-screens' }}</code>.</li>
             <li>Firefox removes the add-on when it quits. Load it again after a restart.</li>
           </template>
         </ol>
@@ -125,7 +126,7 @@ onMounted(load);
 
     <div class="st-card br-card">
       <h3>Updating the extension</h3>
-      <p>After Developer Assistant is updated, download the extension again and unzip it over the same folder. Then press the reload icon on the browser's extensions page. Your connection is kept.</p>
+      <p>After Developer Assistant is updated, download the extension again and replace the contents of the same folder. Then press the reload icon on the browser's extensions page. Your connection is kept.</p>
     </div>
   </section>
 </template>
@@ -136,6 +137,7 @@ onMounted(load);
 .be-choice { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .be-choice .st-btn[aria-pressed="true"] { border-color: rgb(var(--shell-grad-a-rgb) / 0.7); background: rgb(var(--shell-grad-a-rgb) / 0.18); }
 .be-list { display: flex; flex-direction: column; gap: 0.5rem; margin: 0.75rem 0 0; padding-left: 1.25rem; list-style: decimal; font-size: 0.875rem; color: var(--shell-text-2); }
+.be-note { display: block; margin-top: 0.25rem; }
 .be-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .be-copy code { min-width: 0; padding: 0.375rem 0.625rem; border-radius: 0.5rem; background: var(--shell-field); overflow-wrap: anywhere; user-select: all; }
 .be-copy .st-btn { height: 2rem; padding: 0 0.75rem; }

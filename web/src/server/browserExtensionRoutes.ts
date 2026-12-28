@@ -10,8 +10,11 @@ import path from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { needs } from './modules';
 
-/** The folder inside the ZIP. Without a version, so that an update unpacks over the folder the browser already loads. */
-export const EXTENSION_FOLDER = 'developer-assistant-extension';
+/**
+ * The files are at the top of the ZIP: Finder and Windows then unpack them into one folder with this name, and the
+ * folder the user picks is the one with manifest.json. Without a version, so that an update can take the same place.
+ */
+const ZIP_NAME = 'developer-assistant-extension.zip';
 const SHIPPED = /\.(?:js|json|html|css|png)$/;
 const UNAVAILABLE = 'The extension files are not part of this install.';
 
@@ -86,12 +89,10 @@ export function registerBrowserExtensionRoutes(app: Express, deps: BrowserExtens
 
   app.get('/api/browser-extension/download', needs('frontend'), async (_req: Request, res: Response) => {
     if (!signedIn(res)) return;
-    const current = await version();
-    if (!current) return res.status(404).json({ detail: UNAVAILABLE });
+    if (!await version()) return res.status(404).json({ detail: UNAVAILABLE });
     try {
-      const files = (await shippedFiles(deps.directory)).map(({ name, data }) => ({ name: `${EXTENSION_FOLDER}/${name}`, data }));
       return res.set({ 'Content-Type': 'application/zip', 'Cache-Control': 'no-store',
-        'Content-Disposition': `attachment; filename="${EXTENSION_FOLDER}-${current}.zip"` }).send(zip(files));
+        'Content-Disposition': `attachment; filename="${ZIP_NAME}"` }).send(zip(await shippedFiles(deps.directory)));
     } catch { return res.status(500).json({ detail: 'The extension could not be packed. Try again.' }); }
   });
 }

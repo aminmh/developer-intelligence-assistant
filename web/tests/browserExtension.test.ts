@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
-import { EXTENSION_FOLDER, registerBrowserExtensionRoutes } from '../src/server/browserExtensionRoutes';
+import { registerBrowserExtensionRoutes } from '../src/server/browserExtensionRoutes';
 import { browserOf, extensionPageLink } from '../src/utils/browserExtension';
 import { mountView, renderView } from './viewHarness';
 
@@ -29,13 +29,15 @@ async function ask(address: string, { directory = SOURCE, user = { sub: 'alice' 
 test('the download holds every file the browser loads, unchanged, and no tests or development tools', async () => {
   const answer = await ask('/api/browser-extension/download');
   assert.equal(answer.status, 200);
-  assert.equal(answer.headers.get('content-disposition'), `attachment; filename="developer-assistant-extension-${MANIFEST.version}.zip"`);
+  assert.equal(answer.headers.get('content-disposition'), 'attachment; filename="developer-assistant-extension.zip"');
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'extension-'));
   try {
     fs.writeFileSync(path.join(folder, 'x.zip'), answer.body);
     // Python's reader checks each entry's CRC and is on every development machine.
-    execFileSync('python3', ['-I', '-c', 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; z.extractall(sys.argv[2])', path.join(folder, 'x.zip'), folder]);
-    const root = path.join(folder, EXTENSION_FOLDER);
+    execFileSync('python3', ['-I', '-c', 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; z.extractall(sys.argv[2])', path.join(folder, 'x.zip'), path.join(folder, 'unpacked')]);
+    // At the top, so that the unpacked folder itself is the one to load.
+    const root = path.join(folder, 'unpacked');
+    assert.ok(fs.existsSync(path.join(root, 'manifest.json')));
     const packed = (fs.readdirSync(root, { recursive: true }) as string[]).filter((name) => fs.statSync(path.join(root, name)).isFile());
     for (const name of packed) assert.deepEqual(fs.readFileSync(path.join(root, name)), fs.readFileSync(path.join(SOURCE, name)), name);
     assert.deepEqual(packed.filter((name) => /\.test\.js$|^dev\/|\.md$|\.py$/.test(name)), []);
@@ -70,7 +72,7 @@ test('the page offers the download, or names the folder when there is none', asy
 
 test('each browser gets its own steps', async () => {
   const page = (browser: string) => renderView('components/config/BrowserExtensionCard.vue', { state: { loaded: true, version: '0.2.0', browser } });
-  assert.match(await page('chromium'), /chrome:\/\/extensions[\s\S]*Load unpacked/);
+  assert.match(await page('chromium'), /chrome:\/\/extensions[\s\S]*Load unpacked[\s\S]*Manifest file is missing or unreadable/);
   assert.match(await page('firefox'), /about:debugging#\/runtime\/this-firefox[\s\S]*Load Temporary Add-on/);
   assert.deepEqual([browserOf('Mozilla/5.0 Gecko/20100101 Firefox/162.0'), browserOf('Mozilla/5.0 Chrome/140.0 Safari/537.36')], ['firefox', 'chromium']);
 });
