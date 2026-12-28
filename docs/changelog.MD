@@ -1,5 +1,6 @@
 **Linked repositories**
 
+- On Linux, the system monitor shows memory again, and GPU usage for Intel and AMD graphics as well as NVIDIA. For Intel, it counts the programs of the user who runs the app.
 - With `just up-dev`, saving a repository and other changes no longer fail at random with a 502 or 503 at the HTTPS address. Run `just up-dev` again to apply it.
 - On Linux, the installer installs `secret-tool`, which saving access tokens needs. On an existing install, run `sudo apt install libsecret-tools`.
 - When another program holds the app's HTTPS port, `just up-dev` moves the app to a free one, such as 8443, updates sign-in and prints the new address.

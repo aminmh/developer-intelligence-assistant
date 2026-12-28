@@ -20,7 +20,8 @@
  *     utilization WITHOUT sudo. If macmon is missing, the agent degrades to
  *     top/vm_stat for CPU/RAM and reports no temp/GPU data.
  *   - Linux: lm-sensors (`sensors -j`) supplies per-core temperatures when
- *     present; nvidia-smi supplies GPU utilization when present.
+ *     present. GPU utilization comes from nvidia-smi, else AMD's sysfs value,
+ *     else the kernel's per-process engine counters (Intel and others).
  *
  * macmon pinned at 0.8.2: the parser relies on its JSON keys (`cpu_usage_pct`,
  * `memory.ram_total`/`ram_usage`, `gpu_scaled_ratio`, `temp.cpu_temp_avg`/
@@ -163,7 +164,7 @@ function parseRamLinux() {
 }
 
 function readMeminfoKb(out, key) {
-  const m = out.match(new RegExp(`^${key}:\\s+(\\d+)`));
+  const m = out.match(new RegExp(`^${key}:\\s+(\\d+)`, 'm'));
   return m ? Number(m[1]) : null;
 }
 
@@ -252,11 +253,15 @@ function parseTempLinux() {
 }
 
 // ---------------------------------------------------------------------------
-// GPU (macOS: macmon scaled ratio; Linux: nvidia-smi)
+// GPU (macOS: macmon scaled ratio; Linux: nvidia-smi, sysfs or engine counters)
 // ---------------------------------------------------------------------------
 
-/** Linux GPU instances: nvidia-smi utilization (works on Vast.ai boxes). */
 function parseGpuLinux() {
+  return parseNvidia() ?? parseAmd() ?? parseDrmEngines();
+}
+
+/** Linux GPU instances: nvidia-smi utilization (works on Vast.ai boxes). */
+function parseNvidia() {
   const out = readStdout(
     runSync('nvidia-smi', ['--query-gpu=utilization.gpu', '--format=csv,noheader,nounits'], 2000)
   );
@@ -264,6 +269,73 @@ function parseGpuLinux() {
   const m = out.match(/(\d+)/);
   if (!m) return null;
   return clamp(Number(m[1]), 0, 100);
+}
+
+function listDir(path) {
+  try {
+    return fs.readdirSync(path);
+  } catch {
+    return []; // another user's process, or one that just exited
+  }
+}
+
+function readText(path) {
+  try {
+    return fs.readFileSync(path, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+/** amdgpu reports its own utilization. */
+function parseAmd() {
+  for (const card of listDir('/sys/class/drm')) {
+    const text = readText(`/sys/class/drm/${card}/device/gpu_busy_percent`).trim();
+    if (text) return clamp(Number(text), 0, 100);
+  }
+  return null;
+}
+
+/** Nanoseconds each GPU engine has worked, per client, from the programs whose files this user may read. */
+function readDrmEngines() {
+  const engines = new Map();
+  for (const pid of listDir('/proc')) {
+    if (!/^\d+$/.test(pid)) continue;
+    for (const fd of listDir(`/proc/${pid}/fd`)) {
+      try {
+        if (!fs.readlinkSync(`/proc/${pid}/fd/${fd}`).startsWith('/dev/dri/')) continue;
+      } catch {
+        continue;
+      }
+      const info = readText(`/proc/${pid}/fdinfo/${fd}`);
+      const device = info.match(/^drm-pdev:\s*(\S+)/m)?.[1] ?? '';
+      const client = info.match(/^drm-client-id:\s*(\d+)/m)?.[1];
+      if (client === undefined) continue;
+      // Several file descriptors can name one client; it is counted once.
+      for (const [, engine, ns] of info.matchAll(/^drm-engine-([a-z-]+):\s*(\d+) ns/gm)) {
+        engines.set(`${device} ${engine} ${client}`, Number(ns));
+      }
+    }
+  }
+  return engines;
+}
+
+let previousEngines = null;
+
+/** Intel without root: how busy the busiest engine was since the last sample. Null until there are two. */
+function parseDrmEngines() {
+  const now = { at: process.hrtime.bigint(), engines: readDrmEngines() };
+  const before = previousEngines;
+  previousEngines = now;
+  if (!before || now.engines.size === 0) return null;
+  const busy = new Map();
+  for (const [key, ns] of now.engines) {
+    const old = before.engines.get(key);
+    if (old === undefined) continue;
+    const engine = key.slice(0, key.lastIndexOf(' '));
+    busy.set(engine, (busy.get(engine) ?? 0) + Math.max(ns - old, 0));
+  }
+  return clamp((Math.max(0, ...busy.values()) / Number(now.at - before.at)) * 100, 0, 100);
 }
 
 // ---------------------------------------------------------------------------
