@@ -49,16 +49,16 @@ Module catalog. Modules, audiences and `requires` match the manifest; the other 
 | `developer-measures` (outside the bundles; off in each project at first) | team | `planning` | — | — | — |
 | auth (bundled Keycloak) | — | — | keycloak | no external OIDC issuer | — |
 
-Bundles: `developer` and `team` each hold every module whose audience is theirs or `both`, except those with `bundled: false` (`runtime`, `developer-measures`); `all` = every module. Today that is:
+Bundles: `developer` and `team` each hold every module whose audience is theirs or `both`, except those with `bundled: false` (`developer-measures`); `all` = every module. Today that is:
 
-- `developer`: chat, frontend, schema, data-checks, check-ins, handoff, planning, regression, test-checks, business-rules
+- `developer`: chat, frontend, schema, data-checks, runtime, check-ins, handoff, planning, regression, test-checks, business-rules
 - `team`: check-ins, handoff, planning, regression, code-quality, business-rules
 
 Installer question (fresh interactive installs):
 
 | What will you use this install for? | Selection |
 |---|---|
-| My own development work | `developer`, then "Add Runtime?" (default no) |
+| My own development work | `developer` |
 | Release and quality checks | `team` |
 | Both, for a shared team | `all` |
 | Let me choose | modules picked one by one |
@@ -89,7 +89,7 @@ Installer question (fresh interactive installs):
     - an import of a `uses` file outside a function;
     - a `uses` entry that no import needs, or that names no file of that module.
 20. WHEN a fresh interactive install starts, the installer MUST ask what the install is for, with the four answers in Surface, and MUST NOT ask for the person's job or role.
-21. WHEN the answer is own development work, the installer MUST ask separately whether to add `runtime`, name the containers it adds, and default to no.
+21. (Removed: `developer` includes `runtime`.)
 22. WHEN a selection is made, the review step MUST list its modules (required ones included), containers, expected memory and missing required settings before anything is changed, and MUST say that `just up-modules` changes the selection later and data is kept.
 23. WHEN the user approves the review, the installer MUST save the selection as `modules` in `.install/choices.json` and set `DIA_MODULES` from it; a resumed install MUST use the saved selection without asking again.
 24. WHEN an install runs without a terminal, the installer MUST use `modules` from `.install/choices.json`, or `all` when it is absent, and MUST NOT wait for an answer.
@@ -101,13 +101,14 @@ Installer question (fresh interactive installs):
 30. WHEN an enabled view holds a part of a disabled module, the web app MUST show that part as off, with the module's name.
 31. WHEN a module is disabled, the web app MUST hide the buttons and links that lead from other views into it.
 32. WHEN a module is disabled, the web server MUST skip its timed work for that module, and accept and ignore Git webhook events that only that module uses.
+33. WHEN `DIA_MODULES` selects `developer` and neither `team` nor `all`, the web app MUST hide Settings > Modules and Planning's Inputs, and MUST show roadmaps without import, edit or delete.
 
 ## Constraints & Invariants
 
 - The manifest is the single list of modules; API, web, installer, planner and agent-tool catalog read it, never their own copies.
 - The core imports no module; a module imports the core, `infra/`, the modules it requires, and the exact files it lists under `uses`.
 - Module selection changes containers, routes, views and tools, never database schemas or stored data.
-- Audience decides which bundle holds a module and is shown on the Modules page. It never hides a view or allows an action; access stays with roles and project membership.
+- Audience decides which bundle holds a module and is shown on the Modules page. Apart from clause 33, it never hides a view or allows an action; access stays with roles and project membership.
 - The installer question decides which modules exist in an install, never who sees them.
 - Unset `DIA_MODULES` behaves exactly like the install before this spec.
 - A disabled or degraded module is always reported with a reason, never as an empty success.
@@ -126,7 +127,7 @@ Installer question (fresh interactive installs):
 
 - Given `DIA_MODULES=test-checks` and an external OIDC issuer, When the stack starts, Then only python-api, web, neo4j, qdrant, minio and tusd run; `regression` is enabled; a chat request answers `module_disabled`.
 - Given `DIA_MODULES=developer`, When a developer signs in, Then the sidebar shows no Assessment view, and Modules lists it as disabled with a reason.
-- Given a fresh interactive install, When the user answers "My own development work" and accepts the Runtime default, Then the review lists the nine modules of `developer`, no Runtime container starts, and `.install/choices.json` holds the selection.
+- Given a fresh interactive install, When the user answers "My own development work", Then the review lists the modules of `developer` and `.install/choices.json` holds the selection.
 - Given an existing install with no saved selection, When the installer runs again, Then it asks no module question and every module stays on.
 - Given `DIA_MODULES` unset, When the stack starts, Then containers, routes and views match the install before this spec.
 
@@ -157,4 +158,5 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 2026-12-26: correction: the catalog named containers that @api/docker-compose.yml does not have (`docker-proxy`, `runtime-agent`); it now names the five of the Runtime profiles.
 - 2026-12-26: clause 7 hid views by role before. DIA's roles are viewer, operator and admin, none of which means developer or team, and hiding views would change existing installs. The user chose that a role hides no view.
 - 2026-12-26: the user chose that a deploy job which only records the commit passes with a warning while `release-gate` is off, because the deploy already happened (clause 28). Turned down: failing the job. The gate check itself still reports `incomplete` and fails.
+- 2026-12-28: the user put `runtime` back in `developer`, and asked that a developer-only install show roadmaps read-only and leave out Planning's Inputs and Settings > Modules (clause 33). The API routes are unchanged.
 - 2026-12-27: the user asked to remove the release gate; 14 modules remain (@.archcore/release/release-gate-is-removed.adr.md).

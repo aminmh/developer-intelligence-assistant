@@ -143,12 +143,12 @@ names and bundles, separated by commas:
 
 | Bundle | Modules |
 | --- | --- |
-| `developer` | `chat`, `frontend`, `schema`, `data-checks`, `check-ins`, `handoff`, `planning`, `regression`, `test-checks`, `business-rules` |
+| `developer` | `chat`, `frontend`, `schema`, `data-checks`, `runtime`, `check-ins`, `handoff`, `planning`, `regression`, `test-checks`, `business-rules` |
 | `team` | `check-ins`, `handoff`, `planning`, `regression`, `code-quality`, `business-rules` |
 | `all` | every module, `runtime` and `developer-measures` included |
 
-`runtime` is in neither of the first two bundles, because it needs containers of its own: `DIA_MODULES=developer,runtime`
-adds it. `developer-measures` compares people, so it is added by name too: `DIA_MODULES=team,developer-measures`. A module brings the modules it requires, so `test-checks` also starts `regression`. A selection that still names the removed `release-gate` runs `regression` in its place. Projects, indexing, search,
+A developer-only install (`developer`, without `team` or `all`) also shows roadmaps read-only, and leaves out
+Planning's Inputs and the Modules section of Settings. `developer-measures` compares people, so it is added by name too: `DIA_MODULES=team,developer-measures`. A module brings the modules it requires, so `test-checks` also starts `regression`. A selection that still names the removed `release-gate` runs `regression` in its place. Projects, indexing, search,
 data management and settings are the core and always run.
 
 After a change, recreate the API container and reload the web app:

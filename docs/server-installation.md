@@ -50,7 +50,7 @@ It refuses to continue when an existing secret is weak. Changing `NEO4J_PASSWORD
 Features that keep their token in the desktop helper don't sync on a server: Sentry, Outline, SonarQube and
 signed-in live checks.
 
-Modules: a new server starts with `DIA_MODULES=developer,team`. See [Choosing modules](installation.md#choosing-modules).
+Modules: a new server starts with `DIA_MODULES=team,chat,frontend,schema,data-checks,test-checks`. See [Choosing modules](installation.md#choosing-modules).
 
 ## Back up and restore
 

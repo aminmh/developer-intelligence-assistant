@@ -224,8 +224,8 @@ def generate() -> None:
         if problems := unsafe_secrets(api, web):
             raise ValueError("A public server needs stronger secrets. Change these first, then resume: " + "; ".join(problems))
         api["APP_DEPLOYMENT_MODE"] = web["APP_DEPLOYMENT_MODE"] = "production"
-        # Runtime needs the desktop helper. Add developer-measures by name to turn it on.
-        api["DIA_MODULES"] = api.get("DIA_MODULES") or "developer,team"
+        # Every developer and team module except Runtime, which needs the desktop helper.
+        api["DIA_MODULES"] = api.get("DIA_MODULES") or "team,chat,frontend,schema,data-checks,test-checks"
     if "modules" in choices:
         # Applied once, so that a later edit of api/.env is not undone by resuming.
         api["DIA_MODULES"] = choices.pop("modules")

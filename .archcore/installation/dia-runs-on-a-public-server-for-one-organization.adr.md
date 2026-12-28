@@ -26,7 +26,7 @@ The user decided on 2026-12-26 that Planning is used by the whole team on a publ
 6. Connector tokens can be kept encrypted on the server with AES-GCM. The code moves from @api/Python-Service/app/telemetry/webhook_secrets.py into the core as `infra/app_secrets.py`. Each token is bound to its connector and credential, because projects can share a credential.
 7. In server mode the key comes from `APP_SECRETS_KEY` only. A key file beside the data would expose the tokens to anyone who copies the data folder.
 8. In server mode, settings of the whole server are for global admins only.
-9. A server runs neither the desktop helper nor the system monitor. Both listen on every interface, and the monitor has no login. Runtime needs the helper, so a new server starts with the modules `developer,team`.
+9. A server runs neither the desktop helper nor the system monitor. Both listen on every interface, and the monitor has no login. Runtime needs the helper, so a new server starts with the modules `team,chat,frontend,schema,data-checks,test-checks`.
 10. Every install checks an upload's session token before the upload starts. Until now it was checked only after the last byte.
 
 Local installs keep the desktop helper and their current behavior.
