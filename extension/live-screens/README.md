@@ -101,10 +101,13 @@ templates from the UI map (the path itself is never stored) and forwards it to t
 
 ### Use it
 
+**Settings → Browser extension** in Developer Assistant offers these files as a ZIP and shows the steps below.
+
 1. Start the stack with `just up-dev` (the helper must report API version 48 or higher at
    `http://127.0.0.1:47831/health`).
 2. Load the extension. Reload it after pulling changes.
-   - **Chrome, Edge, Brave, Opera, Arc:** open the extensions page → Developer mode → Load unpacked → this folder.
+   - **Chrome, Edge, Brave, Opera, Arc:** open the extensions page → Developer mode → Load unpacked → this folder
+     (`extension/live-screens`, not `extension`: Chrome reports "Manifest file is missing or unreadable" for a folder without `manifest.json`).
    - **Firefox 140 or newer:** open `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → pick `manifest.json`
      in this folder. A temporary add-on is removed when Firefox quits, so load it again after a restart. When you press
      "Track this site", Firefox asks for the site and for the helper address (`127.0.0.1`).

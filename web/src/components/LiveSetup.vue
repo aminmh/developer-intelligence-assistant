@@ -8,6 +8,7 @@ import {
   helperSupportsProbe, previewLocally, registerSite, stopTracking, trackedSites, type TrackedSite, setupChecks, setupSteps, testSetup,
   type HelperCalls, type VerifyStep, type ScreenSetup, type SetupChanges,
 } from '../utils/liveSetup';
+import { extensionPageLink } from '../utils/browserExtension';
 
 const props = defineProps<{
   projectId: string;
@@ -173,7 +174,7 @@ const copy = async (key: string, text: string) => {
 <template>
   <details v-if="viewsReady" class="ls-auto ls-track" :open="trackOpen ?? !compact" aria-label="Track on this computer" @toggle="toggled">
     <summary><MonitorCheck aria-hidden="true" /> <b>Track on this computer</b> <span class="kb-note">{{ mine.length ? `tracking ${mine.map((site) => site.host).join(', ')}` : 'no change to the project' }}</span></summary>
-    <p class="kb-note">Register the address you open the app at, install the Live screens extension (load <code>extension/live-screens</code> unpacked in Chrome), and press "Track this site" in it. Views reach this tab through the desktop helper; screens are named from this project's routes.</p>
+    <p class="kb-note">Register the address you open the app at, <a class="ls-link" :href="extensionPageLink(projectId)">install the browser extension</a>, and press "Track this site" in it. Views reach this tab through the desktop helper; screens are named from this project's routes.</p>
     <div class="ls-row">
       <label class="ls-label">App address
         <input v-model="siteAddress" class="kb-input" type="url" placeholder="https://shop.example.localhost:4200" aria-label="Address you open the app at" @keydown.enter="registerHere">
@@ -307,4 +308,5 @@ const copy = async (key: string, text: string) => {
 .ls-local p { margin: 0; }
 .ls-local .kb-btn { margin-top: 0.375rem; }
 .ls-files { margin: 0.25rem 0 0; padding-left: 1rem; font-family: var(--font-mono); font-size: 0.6875rem; }
+.ls-link { color: inherit; text-decoration: underline; text-underline-offset: 0.15em; }
 </style>

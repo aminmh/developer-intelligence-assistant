@@ -130,6 +130,7 @@ services:
       OLLAMA_URL: http://host.docker.internal:11434
       PYTHON_API_URL: http://python-api:9002
       RUNTIME_HELPER_URL: http://host.docker.internal:47831
+      BROWSER_EXTENSION_DIR: /browser-extension
       OIDC_INTERNAL_ISSUER: ${OIDC_LITE_INTERNAL_ISSUER:-${OIDC_ISSUER:-http://keycloak:8080/realms/developer-assistant}}
     ports:
       - "3000:3000"
@@ -137,6 +138,8 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - "./data:/app/data"
+      # Offered as a download under Settings > Browser extension.
+      - "../extension/live-screens:/browser-extension:ro"
     restart: unless-stopped
     networks:
       - default
@@ -170,6 +173,7 @@ services:
       OLLAMA_URL: http://host.docker.internal:11434
       PYTHON_API_URL: http://python-api:9002
       RUNTIME_HELPER_URL: http://host.docker.internal:47831
+      BROWSER_EXTENSION_DIR: /browser-extension
       OIDC_INTERNAL_ISSUER: ${OIDC_LITE_INTERNAL_ISSUER:-${OIDC_ISSUER:-http://keycloak:8080/realms/developer-assistant}}
     ports:
       - "127.0.0.1:3000:3000"
@@ -177,6 +181,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ".:/workspace"
+      - "../extension/live-screens:/browser-extension:ro"
       - type: volume
         source: web-dev-node-modules
         target: /workspace/node_modules

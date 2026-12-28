@@ -8,6 +8,7 @@ import { Activity, Boxes, CircleAlert, CircleCheck, Database, GitCompareArrows, 
 import { makeRequest } from '../ui/makeRequest';
 import { useProjectScope } from '../composables/useProjectScope';
 import LiveSetup from './LiveSetup.vue';
+import { extensionPageLink } from '../utils/browserExtension';
 import type { ScreenSetup } from '../utils/liveSetup';
 import { toastMessage } from '../composables/useToasts';
 import {
@@ -438,7 +439,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
             <div v-else class="kb-empty um-hint">
               <div class="kb-empty-icon"><LayoutPanelLeft aria-hidden="true" /></div>
               <h3>Select a route or component</h3>
-              <p>See which components it uses, which stores it reads, and which requests it makes. To look up something you see on screen, press it in the running app with the browser extension.</p>
+              <p>See which components it uses, which stores it reads, and which requests it makes. To look up something you see on screen, press it in the running app with the <a class="um-link" :href="extensionPageLink(projectId)">browser extension</a>.</p>
             </div>
           </div>
         </div>
@@ -487,4 +488,5 @@ button.um-row:not(:disabled):hover, .um-row[aria-current="true"] { border-color:
 .um-compare label { display: flex; flex-direction: column; gap: 0.25rem; }
 .um-compare select { max-width: 13rem; font-family: var(--font-mono); font-size: 0.75rem; }
 .um-table .kb-tag { margin-left: 0.25rem; }
+.um-link { color: inherit; text-decoration: underline; text-underline-offset: 0.15em; }
 </style>
