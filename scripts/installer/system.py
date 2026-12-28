@@ -267,6 +267,8 @@ def review() -> None:
         print("Network exposure: the new Ollama listens on 0.0.0.0:11434 so containers can reach it. It has no password; block port 11434 from your network with a firewall.")
     print("Privileged changes: sudo apt on Linux; mkcert OS/NSS root trust; one marked /etc/hosts block. Existing hosts outside the block are preserved.")
     print("Application changes: back up existing env files privately; fill missing credentials; update public URLs and persisted OIDC client redirects/origins, preserving passwords and data.")
+    if c.get("modules"):
+        print(f"Modules: {c['modules']}")
     print("Containers/images/models will be downloaded and built; package caches and volumes persist.")
     for name in selected(c):
         print(f"  127.0.0.1 {c['hosts'][name]['hostname']} -> {url(c, name)}")

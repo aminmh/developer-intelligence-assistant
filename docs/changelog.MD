@@ -4,6 +4,7 @@
 - The container that opens SSH tunnels for Runtime starts again. It restarted in a loop.
 - On Linux, `just up` and `just up-dev` start the app's SSH agent when it is gone. The API container could not start without it.
 - The `developer` bundle includes Runtime. In a developer-only install, roadmaps are read-only, and Planning's Inputs and Settings > Modules are hidden.
+- The installer asks which modules to run. Run `just install` to change the answer later.
 - The installer also installs `just` and `gum`, which `just menu` needs.
 - `just menu` has a new entry, **Reset app password** (`just reset-password`). The Runtime and PHP telemetry entries are gone from the menu; their `just` commands still work.
 - The installation report is now shown as tables, and the installer ends by naming the command that shows it again: `bash install.sh info`. Run `bash install.sh` once to get the new layout on an existing install.
