@@ -107,10 +107,7 @@ services() {
     export RUNTIME_SSH_AGENT_SOURCE=/run/host-services/ssh-auth.sock
   else
     export RUNTIME_SSH_AGENT_SOURCE="$HOME/.local/state/devassistant/runtime-host/ssh-agent.sock"
-    mkdir -p "$(dirname "$RUNTIME_SSH_AGENT_SOURCE")"
-    if [[ ! -S "$RUNTIME_SSH_AGENT_SOURCE" ]]; then
-      ssh-agent -a "$RUNTIME_SSH_AGENT_SOURCE" >/dev/null
-    fi
+    run bash "$ROOT/scripts/ensure-ssh-agent.sh"
   fi
   run ctl compose api up -d --wait --wait-timeout 300
   if [[ "$server" == 0 ]]; then run just --justfile "$ROOT/justfile" _ensure-host-services; fi
