@@ -3,6 +3,7 @@ import contextlib
 import copy
 import io
 import json
+import re
 import os
 from pathlib import Path
 import shutil
@@ -228,7 +229,7 @@ class ServerFlowTest(unittest.TestCase):
             self.assertEqual(subprocess.run(["bash", str(copied)]).returncode, expected, content)
         recipes = (fixture.SOURCE.parents[1] / "justfile").read_text()
         for name in ("_ensure-runtime-helper", "_ensure-sysmon", "_ensure-host-services", "_api-runtime-up"):
-            self.assertIn("is-server-mode.sh", recipes.split(f"\n{name}:\n")[1].split("\n\n")[0], name)
+            self.assertIn("is-server-mode.sh", re.split(rf"\n{name}:[^\n]*\n", recipes)[1].split("\n\n")[0], name)
 
 
 if __name__ == "__main__":

@@ -92,6 +92,7 @@ dependencies() {
   hash -r
   retry "$ROOT/.install/venv/bin/python3" -m pip install --disable-pip-version-check -r "$ROOT/scripts/installer/requirements.txt"
   ctl report strict
+  run ctl tools
 }
 images() { retry ctl compose api pull --ignore-buildable; retry ctl compose web pull --ignore-buildable; }
 build() { retry ctl compose api build; retry ctl compose web build web; }
@@ -107,10 +108,7 @@ services() {
     export RUNTIME_SSH_AGENT_SOURCE=/run/host-services/ssh-auth.sock
   else
     export RUNTIME_SSH_AGENT_SOURCE="$HOME/.local/state/devassistant/runtime-host/ssh-agent.sock"
-    mkdir -p "$(dirname "$RUNTIME_SSH_AGENT_SOURCE")"
-    if [[ ! -S "$RUNTIME_SSH_AGENT_SOURCE" ]]; then
-      ssh-agent -a "$RUNTIME_SSH_AGENT_SOURCE" >/dev/null
-    fi
+    run bash "$ROOT/scripts/ensure-ssh-agent.sh"
   fi
   run ctl compose api up -d --wait --wait-timeout 300
   if [[ "$server" == 0 ]]; then run just --justfile "$ROOT/justfile" _ensure-host-services; fi
@@ -130,3 +128,4 @@ stage services 6 services
 stage verification 7 run ctl verify
 progress 8 'Installation verified'
 ctl info
+printf '\nTo see these addresses and passwords again: bash install.sh info\nKeep them private.\n'

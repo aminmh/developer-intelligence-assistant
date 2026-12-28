@@ -1,6 +1,8 @@
 """Faults a fresh Linux installation met: each one stopped it before the end."""
 import re
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -72,6 +74,33 @@ class LinuxDependencyTests(unittest.TestCase):
         packages, ollama = self.install(present={"node", "ollama"})
         self.assertNotIn("nodejs", packages)
         self.assertFalse(ollama)
+
+
+class ChromeTrustTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home)
+        self.store = self.home / ".local/share/pki/nssdb"
+        for patch in (mock.patch.object(system.Path, "home", return_value=self.home),
+                      mock.patch.object(system.platform, "system", return_value="Linux"),
+                      mock.patch.object(system.shutil, "which", return_value="/usr/bin/certutil")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_chromes_store_gets_the_certificate_authority(self):
+        self.store.mkdir(parents=True)
+        (self.store / "cert9.db").touch()
+        with mock.patch.object(system.subprocess, "run") as run:
+            system.trust_in_chrome("/ca/rootCA.pem")
+        command = run.call_args.args[0]
+        self.assertIn(f"sql:{self.store}", command)
+        self.assertEqual(command[-1], "/ca/rootCA.pem")
+
+    def test_without_that_store_nothing_runs(self):
+        with mock.patch.object(system.subprocess, "run") as run:
+            system.trust_in_chrome("/ca/rootCA.pem")
+            system.distrust_in_chrome()
+        run.assert_not_called()
 
 
 if __name__ == "__main__":

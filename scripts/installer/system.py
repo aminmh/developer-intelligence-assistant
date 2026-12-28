@@ -150,6 +150,39 @@ def install_ollama() -> None:
         time.sleep(1)
 
 
+# What `just menu` needs. The installation itself works without them, so nothing here stops it.
+MENU_TOOLS = {"just": (1, 40, 0), "gum": (0, 0, 0)}
+
+
+def on_system_path(name: str) -> str | None:
+    """The tool a new terminal would find; the installer's private copies do not count."""
+    path = os.pathsep.join(p for p in os.environ.get("PATH", "").split(os.pathsep) if not p.startswith(str(STATE)))
+    return shutil.which(name, path=path)
+
+
+def install_menu_tools() -> None:
+    missing = [name for name in MENU_TOOLS if not on_system_path(name)]
+    if not missing:
+        return
+    try:
+        if platform.system() == "Darwin" and shutil.which("brew"):
+            subprocess.run(["brew", "install", *missing], check=True)
+        elif platform.system() == "Linux":
+            packages = [n for n in missing if (c := apt_candidate(n)) and version(c) >= MENU_TOOLS[n]]
+            if packages:
+                subprocess.run(["sudo", "apt-get", "install", "-y", *packages], check=True)
+    except subprocess.CalledProcessError:
+        print("The package manager could not install the menu tools.")
+    private = STATE / "bin" / "just"
+    if not on_system_path("just") and private.exists():
+        target = Path.home() / ".local/bin/just"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(private, target)
+        print(f"Copied just to {target}; open a new terminal if it is not found.")
+    if not on_system_path("gum"):
+        print("Gum is not available from your package manager; `just menu` needs it: https://github.com/charmbracelet/gum#installation")
+
+
 def install_dependencies() -> None:
     if platform.system() == "Darwin":
         if not shutil.which("brew"):
@@ -229,7 +262,7 @@ def review() -> None:
     print("\nINSTALLATION REVIEW")
     if is_server(c):
         return review_server(c)
-    print("Packages: macOS Homebrew mkcert/nss, Node 22 and Ollama if needed; Ubuntu/Debian apt utilities, Python/venv, mkcert/NSS, Node.js when apt offers 22+, and Ollama from its official install script (https://ollama.com/install.sh, run with sudo). Docker and unsupported versions may need manual setup.")
+    print("Packages: macOS Homebrew mkcert/nss, Node 22 and Ollama if needed; just and gum for the command menu; Ubuntu/Debian apt utilities, Python/venv, mkcert/NSS, Node.js when apt offers 22+, and Ollama from its official install script (https://ollama.com/install.sh, run with sudo). Docker and unsupported versions may need manual setup.")
     if platform.system() == "Linux" and not satisfied("ollama"):
         print("Network exposure: the new Ollama listens on 0.0.0.0:11434 so containers can reach it. It has no password; block port 11434 from your network with a firewall.")
     print("Privileged changes: sudo apt on Linux; mkcert OS/NSS root trust; one marked /etc/hosts block. Existing hosts outside the block are preserved.")
@@ -266,6 +299,31 @@ def mkcert_ca_record(caroot: str, key_exists: bool, issued_before: bool) -> dict
     return {"caroot": caroot, "created_by_installer": not key_exists}
 
 
+CHROME_TRUST_NAME = "devassistant local CA"
+
+
+def chrome_store() -> Path | None:
+    """The certificate database of newer Chrome on Linux, which mkcert 1.4 does not know."""
+    directory = Path.home() / ".local/share/pki/nssdb"
+    return directory if platform.system() == "Linux" and (directory / "cert9.db").exists() else None
+
+
+def trust_in_chrome(ca: str) -> None:
+    store = chrome_store()
+    if store and shutil.which("certutil"):
+        subprocess.run(["certutil", "-A", "-d", f"sql:{store}", "-t", "C,,", "-n", CHROME_TRUST_NAME, "-i", ca], check=True)
+        print("Chrome trusts the local certificate authority. Restart Chrome if it is open.")
+
+
+def distrust_in_chrome() -> None:
+    store = chrome_store()
+    if store and shutil.which("certutil"):
+        # One entry goes per call; certutil fails when none is left.
+        for _ in range(10):
+            if subprocess.run(["certutil", "-D", "-d", f"sql:{store}", "-n", CHROME_TRUST_NAME], capture_output=True).returncode:
+                break
+
+
 def certificates() -> None:
     c = validate(load(STATE / "choices.json"))
     if is_server(c):
@@ -279,6 +337,7 @@ def certificates() -> None:
         if record is not None:
             save(STATE / "mkcert-ca.json", record)
     subprocess.run(["mkcert", "-install"], check=True)
+    trust_in_chrome(caroot + "/rootCA.pem")
     for name, names in (("proxy", sorted({c['hosts'][n]['hostname'] for n in selected(c)})),
                         ("neo4j", [c["hosts"]["neo4j"]["hostname"]])):
         directory = STATE / "certs" / name

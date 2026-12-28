@@ -89,7 +89,9 @@ only**. Runtime ingress retains its existing independent mTLS policy.
 
 The dedicated Caddy proxy terminates browser HTTPS. mkcert installs its local
 root into the host/NSS trust stores; the CA private key stays in mkcert's host
-CAROOT and is never mounted into containers. Containers receive only the
+CAROOT and is never mounted into containers. On Linux, the installer also adds the
+root to `~/.local/share/pki/nssdb`, which newer Chrome reads and mkcert does not;
+uninstall removes that entry. Containers receive only the
 certificates they need. The installer reuses valid certificates, checks their
 names, issuer, key and expiry, and renews them when necessary. It maintains one
 marked `/etc/hosts` block, preserving unrelated entries. Conflicting existing
@@ -108,7 +110,8 @@ resume the installer reconciles persisted OIDC client addresses after checking
 their existing secrets. Existing account passwords and client secrets are never
 reset to repair a mismatch.
 
-Retrieve the private report:
+The installer prints this report when it finishes, as tables of addresses and
+logins. Retrieve it again at any time:
 
 ```bash
 bash install.sh info
@@ -166,6 +169,16 @@ What to know before switching a module off:
   with the module's name.
 - Its data is kept, and still removed with its project or revision. The data is there again when the module is back on.
 - The same containers still start. Switching modules off does not lower the memory the stack needs yet.
+
+## Commands and passwords
+
+The installer installs `just` and `gum` with apt or Homebrew, so that `just menu`
+works. When apt has no `just` 1.40 or later, the installer copies its own to
+`~/.local/bin`. When apt has no `gum`, install it yourself.
+
+To set a new password for an app account, run `just reset-password`, or choose
+**Reset app password** in `just menu`. The stack must be running. For
+`developer-admin`, it also updates `web/.env` and the installation report.
 
 ## Progress and recovery
 
