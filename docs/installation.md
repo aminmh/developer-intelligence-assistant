@@ -170,6 +170,10 @@ What to know before switching a module off:
 - Its data is kept, and still removed with its project or revision. The data is there again when the module is back on.
 - The same containers still start. Switching modules off does not lower the memory the stack needs yet.
 
+The installer also asks which modules to run: `all` (the default), a bundle, or a
+list of names. See [Choosing modules](#choosing-modules). Run `just install` to
+change the answer later, or edit `DIA_MODULES` in `api/.env`.
+
 ## Commands and passwords
 
 The installer installs `just` and `gum` with apt or Homebrew, so that `just menu`

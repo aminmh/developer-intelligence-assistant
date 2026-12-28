@@ -28,6 +28,7 @@ Install the complete downloaded application folder on macOS Intel/ARM and Ubuntu
 13. WHEN Ollama is missing on an approved Linux installation, the installer MUST install it with the script from `https://ollama.com/install.sh` and make it listen on `0.0.0.0:11434`, after the review has named that exposure.
 14. WHEN Node.js is missing on Linux and apt offers version 22 or later, the installer MUST install it with apt.
 15. WHEN models are downloaded, the installer MUST download embedding models only.
+16. WHEN the user reviews choices on a local installation, the installer MUST ask which modules to run.
 
 ## Constraints & Invariants
 
