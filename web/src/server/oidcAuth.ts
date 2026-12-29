@@ -269,6 +269,20 @@ export function installOidcAuth(app: express.Express): void {
     clearCookie(res, COOKIE);
     res.json({ success: true });
   });
+  // `just reset-password` ends the account's sessions: a new password must not leave the old sign-in open.
+  router.delete('/internal/sessions/:subject', (req, res) => {
+    const expected = Buffer.from(process.env.RAG_CALLBACK_SECRET || '');
+    const provided = Buffer.from(req.get('x-internal-secret') || '');
+    if (expected.length < 32 || expected.length !== provided.length || !crypto.timingSafeEqual(expected, provided)) {
+      return res.status(401).json({ error: 'Internal service credentials required.' });
+    }
+    const store = readStore();
+    const keys = Object.keys(store.sessions).filter((key) => store.sessions[key].user.sub === req.params.subject);
+    for (const key of keys) delete store.sessions[key];
+    writeStore(store);
+    for (const key of keys) notify(signOutListeners, key);
+    res.json({ ended: keys.length, sign_in_required: !developmentMode() });
+  });
   router.get('/me', (req, res) => {
     const user = sessionUser(req);
     if (!user) return res.status(401).json({ error: 'Authentication required.' });

@@ -14,6 +14,8 @@ The server is one Python file with no dependencies (Python 3.9+). It runs on you
 2. **An indexed project.** The UI map, contract checks and consumers come from the newest indexed revision.
 3. **For verification: working-tree sync** for the folder the agent edits. Start it in the desktop helper, so uncommitted changes reach Developer Assistant. Without it, verify a pushed commit instead (`candidate` = its SHA).
 
+On the computer that runs Developer Assistant, `just mcp-setup` (or **Connect a coding agent (MCP)** in `just menu`) does the setup below for you.
+
 ## Claude Code
 
 ```bash
