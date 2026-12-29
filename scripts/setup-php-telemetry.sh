@@ -182,7 +182,7 @@ configured_hooks="$(sed -nE 's/^[[:space:]]*INDEXER_OTEL_HOOKS_FILE[[:space:]]*=
 if [[ -n "$configured_hooks" && "$configured_hooks" != /* && "$configured_hooks" != *..* ]]; then
   generated+=(":(exclude,literal)$configured_hooks" ":(exclude,glob)$configured_hooks.*")
 fi
-other_changes="$(git -C "$target_dir" status --porcelain --untracked-files=normal -- . ':!.env' ':!composer.json' ':!composer.lock' ':!compose.indexr.yaml' "${generated[@]}")"
+other_changes="$(git -C "$target_dir" status --porcelain --untracked-files=normal -- . ':!.env' ':!auth.json' ':!composer.json' ':!composer.lock' ':!compose.indexr.yaml' "${generated[@]}")"
 if [[ -n "$other_changes" ]]; then
   ui_error 'The checkout has uncommitted changes. Commit or stash them first, so the indexed source matches what runs:'
   printf '%s\n' "$other_changes" >&2
@@ -247,6 +247,7 @@ if [[ "$installed" != yes ]]; then
   step "Installing $package"
   if [[ -n "$library_dir" ]]; then
     repo_json="$(python3 -c 'import json,sys; v="0.1.0"; print(json.dumps({"type":"path","url":sys.argv[1]+"/packages/*","options":{"symlink":True,"versions":{f"indexr/indexer-otel-{n}":v for n in ("core","laravel","symfony")}}},separators=(",",":")))' "$library_dir")"
+    export INDEXR_COMPOSER_HOST=1 # the local library is a folder of this computer, which the container does not have
     "$COMPOSER_BIN" --working-dir="$target_dir" repo add indexr-otel-local "$repo_json"
     "$COMPOSER_BIN" --working-dir="$target_dir" require --no-interaction "$package:0.1.0" open-telemetry/exporter-otlp
   else

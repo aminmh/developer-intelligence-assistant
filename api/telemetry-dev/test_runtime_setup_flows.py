@@ -577,7 +577,7 @@ class RuntimeSetupFlowTests(unittest.TestCase):
             result = runtime_setup.install_indexr_library("fixture-project", "p", "^0.1.1", approve=lambda *a, **k: None)
 
         self.assertEqual((result["status"], result["code"], result["registry"]), ("error", "composer_auth", "gitlab.birad.ir"))
-        self.assertIn("composer config --global gitlab-token.gitlab.birad.ir", result["message"])
+        self.assertIn("under gitlab-token for gitlab.birad.ir", result["message"])
         self.assertIn("local copy of the library would not avoid it", result["message"])
         self.assertIn("Nothing was committed", result["message"])
 
