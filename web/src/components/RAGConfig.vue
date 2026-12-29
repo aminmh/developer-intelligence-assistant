@@ -38,7 +38,7 @@ const emit = defineEmits<{
 
 const sections: Array<{ value: ConfigSection; label: string; description: string; summary: string; icon: typeof Palette }> = [
   { value: 'appearance', label: 'Appearance', description: 'Theme, colours, fonts, panels', summary: 'Changes apply instantly and are saved in this browser only.', icon: Palette },
-  { value: 'models', label: 'Models and providers', description: 'Chat, embedding and external models', summary: 'Local providers, sampling, and the external OpenAI-compatible model.', icon: Layers3 },
+  { value: 'models', label: 'Models and providers', description: 'Chat, embedding and external models', summary: 'Provider status and the external OpenAI-compatible model.', icon: Layers3 },
   { value: 'prompt', label: 'Chat instructions', description: 'The system prompt for chat answers', summary: 'The instructions every chat answer starts from. Security rules are always added after them.', icon: MessageSquareText },
   { value: 'retrieval', label: 'Retrieval and context', description: 'Vector store, reranker, preview', summary: 'Where code is stored and how context is found, ranked and previewed.', icon: Database },
   { value: 'tools', label: 'LLM tools', description: 'Tool access and approvals', summary: '', icon: Wrench },
@@ -110,7 +110,7 @@ const updateAppearance = <K extends keyof AppearancePreferences>(
           />
 
           <div v-else-if="activeSection === 'models'" class="st-legacy">
-            <LlmProvidersCard :config="config" :update-field="updateField" />
+            <LlmProvidersCard />
             <ExternalModelCard :config="config" :update-field="updateField" />
           </div>
 
