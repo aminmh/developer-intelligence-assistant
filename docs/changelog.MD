@@ -1,6 +1,5 @@
 **Linked repositories**
 
-- On Linux, the Runtime host agent no longer restarts in a loop, which left the library install waiting for it.
 - Resetting a password with `just menu` now signs that account out of the app at once, on every device.
 - `just menu` has **Connect a coding agent (MCP)**, which adds Developer Assistant to Claude Code, Codex or Cursor.
 - On Linux, the system monitor shows memory and CPU core temperatures again (temperatures need `lm-sensors`), and GPU usage for Intel and AMD graphics as well as NVIDIA. For Intel, it counts the programs of the user who runs the app.
@@ -9,6 +8,7 @@
 - When another program holds the app's HTTPS port, `just up-dev` moves the app to a free one, such as 8443, updates sign-in and prints the new address.
 - `just menu` has a new entry, **Get update** (`just update`). It downloads the latest commits of the default branch, rebuilds and restarts the services. It never moves a checkout to an older version.
 - `just up-dev` serves the hot-reload app at the installed HTTPS address. Run `bash install.sh` once to apply it. `just up` and `just up-dev` now stop each other's Web service.
+- On Linux, the Runtime host agent no longer restarts in a loop, which left the library install waiting for it.
 - Link a front-end project to the back-end project it calls, under **API contracts**. DIA shows how many of the front end's requests match a back-end route.
 - Before you change a back-end route, the Regression check and the coding-agent tool `get_impact` show which screens call it, and whether a breaking change would reach users now or at the next release. Choose each repository's live branch or environment first.
 - Chat can follow a request from a screen into the back end, and from a route back to its screens. Each link in the answer opens the right repository.
