@@ -1,5 +1,6 @@
 **Linked repositories**
 
+- On Linux, the Runtime host agent no longer restarts in a loop, which left the library install waiting for it.
 - Resetting a password with `just menu` now signs that account out of the app at once, on every device.
 - `just menu` has **Connect a coding agent (MCP)**, which adds Developer Assistant to Claude Code, Codex or Cursor.
 - On Linux, the system monitor shows memory and CPU core temperatures again (temperatures need `lm-sensors`), and GPU usage for Intel and AMD graphics as well as NVIDIA. For Intel, it counts the programs of the user who runs the app.

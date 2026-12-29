@@ -1,5 +1,7 @@
 services:
   agent:
+    # On Linux the key is readable by its owner only, so the agent runs as that user (runtime_setup.py sets it).
+    user: "${HOST_AGENT_USER:-10001:10001}"
     environment:
       BACKEND_URL: https://telemetry-caddy:9443
     networks: [telemetry_ingress]

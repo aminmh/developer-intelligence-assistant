@@ -2636,6 +2636,9 @@ def managed_agent_environment(*, require_active: bool = True) -> tuple[dict, dic
                 "BACKEND_URL": "https://telemetry-caddy:9443",
                 "DOCKER_SOCK_PATH": str(socket_path),
                 "DOCKER_SOCK_GID": docker_socket_group_id(socket_path)})
+    key = (CERT_DIR / "agent" / "host.key").stat()
+    if key.st_uid:  # never as root
+        env["HOST_AGENT_USER"] = f"{key.st_uid}:{key.st_gid}"
     args = ["docker", "compose", "-f", "telemetry-agent/docker-compose.yml", "-f",
             "telemetry-agent/docker-compose.local.yml"]
     return {"env": env, "cwd": API}, {"args": args}
