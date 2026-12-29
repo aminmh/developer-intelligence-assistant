@@ -50,12 +50,16 @@ class MemoryGraph:
     def __init__(self):
         self.nodes, self.edges, self.coverage, self.down = {}, {}, {}, False
 
-    def upsert_nodes(self, rows):
+    def upsert_nodes(self, rows, keep_known=False):
         if self.down:
             return 0
         for row in rows:
-            self.nodes.setdefault(row["id"], {}).update(row["properties"])
+            if not (keep_known and row["id"] in self.nodes):
+                self.nodes.setdefault(row["id"], {}).update(row["properties"])
         return len(rows)
+
+    def existing_ids(self, ids):
+        return set(ids) & set(self.nodes)
 
     def upsert_references(self, rows):
         for row in rows:
@@ -160,7 +164,7 @@ def test_complete_coverage_replaces_parser_references(world):
     assert world.graph.calls() == {(CALLEE, "php-parser"), (OTHER, "php-parser")}
     assert world.find()["state"] == "complete"
     assert world.graph.calls() == {(CALLEE, "lsp")}, "the call the language server did not confirm is gone"
-    assert world.graph.coverage == {"lsp": {"status": "complete", "languages": ["php"]}}
+    assert world.graph.coverage == {"lsp": {"status": "complete", "languages": ["php"], "replaced_parser": ["php"]}}
 
 
 def test_partial_coverage_adds_references_and_keeps_the_parsers(world):
@@ -169,7 +173,7 @@ def test_partial_coverage_adds_references_and_keeps_the_parsers(world):
     stage = world.find()
     assert (stage["state"], stage["error"]) == ("partial", None)
     assert world.graph.calls() == {(CALLEE, "lsp"), (OTHER, "php-parser")}
-    assert world.graph.coverage["lsp"]["status"] == "partial"
+    assert world.graph.coverage["lsp"] == {"status": "partial", "languages": ["php"]}
     assert world.registry.references_gap(world.registry.get("shop", COMMITS[0])["revision_id"]) is None
 
 
@@ -307,6 +311,79 @@ def test_scip_adds_references_and_its_failure_does_not_stop_language_servers(wor
     assert world.graph.calls() == {(CALLEE, "lsp"), (OTHER, "scip")}
     assert world.graph.coverage["scip"] == {"status": "complete", "languages": ["typescript"]}
     assert len(world.servers.runs) == 1, "only SCIP is tried again"
+
+
+def test_what_the_parser_knows_of_a_definition_stays(world):
+    """SCIP gives the name's own line as the end when an index has no enclosing range, and has no kind `interface`."""
+    snapshot = Snapshot("shop", COMMITS[0], "d" * 64)
+    method = {**_definition(CALLER, "tree-sitter"), "line": 10, "end_line": 60, "visibility": "private"}
+    shape = {"kind": "interface", "fqn": "src\\Shape", "name": "Shape", "file": "src/shape.ts", "line": 1, "end_line": 9,
+             "origin": "tree-sitter"}
+    service = InspectionService(world.graph)
+    service.index("", snapshot.key, snapshot=snapshot, exported={"definitions": [method, shape], "references": []})
+    before = {key: dict(properties) for key, properties in world.graph.nodes.items()}
+    use = {"scope": CALLER, "kind": "instanceof", "to_fqn": "src\\Shape", "file": "app/Order.php", "line": 12, "origin": "scip"}
+    service.add_references(snapshot, {
+        "definitions": [{**_definition(CALLER, "scip"), "line": 10, "end_line": 10},
+                        {**shape, "kind": "class", "end_line": 1, "origin": "scip"}, _definition(CALLEE, "scip")],
+        "references": [_call(CALLEE, "scip"), use]}, {})
+
+    assert {key: world.graph.nodes[key] for key in before} == before
+    added, = [properties for key, properties in world.graph.nodes.items() if key not in before]
+    assert added["fqn"] == CALLEE and added["origin"] == "scip", "only what the parser missed is new"
+    assert world.graph.calls() == {(CALLEE, "scip"), ("src\\Shape", "scip")}
+
+
+def test_known_nodes_are_only_added_to_in_neo4j():
+    from inspection.graph import InspectionGraph
+
+    sent = []
+    graph = InspectionGraph()
+    graph._store = SimpleNamespace(structured_query=lambda query, param_map: sent.append(query) or [{"count": 1}])
+    graph.upsert_nodes([{"id": "a", "properties": {}}], keep_known=True)
+    graph.upsert_nodes([{"id": "a", "properties": {}}])
+    assert "ON CREATE SET s += row.properties" in sent[0] and "ON CREATE" not in sent[1]
+
+
+def _worker(world, monkeypatch, *answers):
+    """The project has an analyzer worker that gives these answers in turn; an exception is one that failed."""
+    asked = []
+
+    def run(*_args, **_kwargs):
+        asked.append(1)
+        answer = answers[len(asked) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    world.target = {"source_transfer_consent": True}
+    monkeypatch.setattr("analyzer_worker.index_jobs.run_lsp_job", run)
+    return asked
+
+
+WORKER_ANSWER = {"status": "complete", "languages": {"php": {"status": "complete"}}, **_export()}
+
+
+def test_a_worker_that_was_down_is_asked_again(world, monkeypatch):
+    world.index()
+    asked = _worker(world, monkeypatch, ConnectionError("worker restarts"), WORKER_ANSWER)
+    world.servers.run = lambda **_run: {"status": "unavailable", "reason": "not enough memory"}
+    failed = world.find()
+    assert failed["state"] == "failed" and "not enough memory" in failed["error"]
+    assert len(asked) == len(world.servers.runs) == 1, "this process takes over"
+    assert world.find()["state"] == "complete"
+    assert len(asked) == 2 and len(world.servers.runs) == 1 and world.graph.calls() == {(CALLEE, "lsp")}
+
+
+def test_a_run_begun_here_goes_on_here_after_the_worker_failed(world, monkeypatch):
+    world.index()
+    asked = _worker(world, monkeypatch, ConnectionError("worker restarts"), WORKER_ANSWER)
+    world.servers.run = _stopped_by(world, lambda: _next_commit(world))
+    assert world.find()["state"] == "pending"
+    world.registry.cancel_index("shop", COMMITS[1])
+    world.servers.run = Servers().run
+    assert world.find()["state"] == "complete"
+    assert len(asked) == 1 and world.servers.runs[1]["spent"] > 0
 
 
 # --- embeddings made before the references moved ----------------------------------------------------------

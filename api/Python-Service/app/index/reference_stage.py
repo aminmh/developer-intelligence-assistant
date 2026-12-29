@@ -18,6 +18,9 @@ from telemetry.snapshot import Snapshot
 
 logger = logging.getLogger(__name__)
 
+# ``kept["worker"]`` after the analyzer worker failed: this process does its work, and it is asked again if that fails.
+_WORKER_FAILED = "failed"
+
 # How often a run asks whether to go on. Each time writes the progress, and a language server answers in milliseconds.
 ASK_SECONDS = 1.0
 
@@ -166,11 +169,17 @@ class _Run:
         if not languages:
             return
         if self.kept["worker"] is None:
-            export = _on_worker((*self.stage, "lsp"), self.control,
-                                lambda: lsp_jobs.worker_export(archive, self.identity, latest=self.latest))
-            self.kept["worker"] = export is not None
+            try:
+                export = _on_worker((*self.stage, "lsp"), self.control,
+                                    lambda: lsp_jobs.worker_export(archive, self.identity, latest=self.latest))
+                self.kept["worker"] = export is not None
+            except lsp_jobs.WorkerFailed as exc:
+                logger.warning("Language servers on the analyzer worker failed for %s; running them here: %s",
+                               self.stage[0], exc)
+                export, self.kept["worker"] = None, _WORKER_FAILED
             if export is not None:
-                self.kept["lsp"].update({language: entry.get("status") for language, entry in export["languages"].items()})
+                self.kept["lsp"].update({language: entry.get("status") for language, entry in export["languages"].items()
+                                         if language in languages})
                 self._add(export)
                 self._save()
                 return
@@ -195,6 +204,8 @@ class _Run:
         if status == "unavailable":
             self.problems.append(f"{language}: {entry.get('reason') or 'the language server is unavailable'}")
             self.unavailable.setdefault("lsp", []).append(language)
+            if self.kept["worker"] == _WORKER_FAILED:
+                self.kept["worker"] = None   # it may be back when the stage is tried again
         elif status == "complete":
             self.control.finished()
         if status != "unavailable":
@@ -218,8 +229,10 @@ class _Run:
             if languages:
                 producers[name] = {"status": lsp_jobs.overall_status({k: {"status": v} for k, v in languages.items()}),
                                    "languages": sorted(languages)}
-        InspectionService().add_references(self.snapshot, export, producers,
-                                           replaces_parser=self.kept["lsp"].get("php") == "complete")
+        replaces_parser = self.kept["lsp"].get("php") == "complete"
+        if replaces_parser:
+            producers["lsp"]["replaced_parser"] = ["php"]
+        InspectionService().add_references(self.snapshot, export, producers, replaces_parser=replaces_parser)
         self.found_some = self.found_some or bool(export.get("references"))
 
     def _save(self) -> None:

@@ -525,6 +525,15 @@ class SnapshotRegistry:
                 WHERE project_id=? AND commit_sha=? AND stage=? AND state='running'""",
                        (state, error, state, progressed, state, project_id, source_ref, stage))
 
+    def embeddings_published(self, collection: str) -> None:
+        """Every chunk of the revision behind ``snapshot_<key>`` has an embedding in a collection of its own (a Cohere
+        generation). Its embeddings stage has nothing left to do, whatever state it is in; a running one stops."""
+        with self._connect() as db:
+            db.execute("""UPDATE index_stages SET state='complete',done=total,error=NULL,attempts=0,updated_at=CURRENT_TIMESTAMP
+                WHERE stage=? AND EXISTS (SELECT 1 FROM snapshots s WHERE s.snapshot_key=?
+                    AND s.project_id=index_stages.project_id AND s.commit_sha=index_stages.commit_sha)""",
+                       (EMBEDDINGS, collection.removeprefix("snapshot_")))
+
     def stage_state(self, project_id: str, source_ref: str, stage: str) -> dict:
         """``{done, total, detail}`` of a stage; ``detail`` is what its last run saved for the next one."""
         with self._connect() as db:
@@ -943,6 +952,8 @@ REFERENCES = "references"
 EMBEDDINGS = "embeddings"
 # Why an embeddings stage ended early: the install had no model. It goes on only when a user asks for it.
 NO_EMBEDDING_MODEL = "no_embedding_model"
+# Why an embeddings stage ended ``partial`` with nothing left to try: the model refused the texts of the other chunks.
+REFUSED_BY_MODEL = "refused_by_model"
 
 
 def describe_stages(stages: list[dict]) -> str:

@@ -168,7 +168,11 @@ ARCHIVE = _zip({"app/A.php": "<?php"})
 
 def _references(workdir, identity=IDENTITY):
     """What the references stage does for one language."""
-    return jobs.worker_export(ARCHIVE, identity) or jobs.api_export(workdir, "php", identity)
+    try:
+        export = jobs.worker_export(ARCHIVE, identity)
+    except jobs.WorkerFailed:
+        export = None
+    return export or jobs.api_export(workdir, "php", identity)
 
 
 def test_consented_worker_is_used_first(lsp_env, workdir):
@@ -184,6 +188,17 @@ def test_without_a_working_worker_the_api_process_is_used(lsp_env, workdir, targ
     calls, state = lsp_env
     state.update(target=target, worker=worker, api=LSP_OK)
     assert _references(workdir)["status"] == "complete" and calls == {"worker": tried, "api": 1}
+
+
+def test_a_worker_that_failed_differs_from_no_worker(lsp_env):
+    _calls, state = lsp_env
+    state["target"] = None
+    assert jobs.worker_export(ARCHIVE, IDENTITY) is None
+    state["target"] = {"source_transfer_consent": True}
+    for answer in (RuntimeError("worker down"), {"status": "unavailable", "reason": "worker down"}):
+        state["worker"] = answer
+        with pytest.raises(jobs.WorkerFailed, match="worker down"):
+            jobs.worker_export(ARCHIVE, IDENTITY)
 
 
 def test_languages_in_a_tree_ignore_dependencies(lsp_env, workdir, tmp_path):

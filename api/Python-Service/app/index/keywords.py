@@ -13,7 +13,7 @@ from typing import Any, Iterator
 
 # Bump when the words or weights of a text change. A collection stores the format its vectors were made with,
 # and a collection with another format is searched by embeddings alone.
-KEYWORD_FORMAT = "1"
+KEYWORD_FORMAT = "2"
 
 _K1 = 1.2
 _B = 0.75
@@ -111,16 +111,30 @@ def _parts(word: str) -> list[str]:
 
 
 def _stem(word: str) -> str:
-    """Cut common English endings, so that "indexes" and "indexing" match "index". Other scripts stay as they are."""
-    if len(word) < 5 or not word.isascii():
+    """Cut common English endings, so that "indexes" and "indexing" match "index". Other scripts stay as they are.
+
+    The result need not be a word. What counts is that every form of one word ends as the same letters: the plural
+    goes first ("settings" -> "setting" -> "sett"), and a last "e", "s" or "y" is treated alike in short and long
+    forms ("files" and "file" -> "fil", "phases" and "phase" -> "pha", "queries" and "query" -> "queri").
+    """
+    if len(word) < 4 or not word.isascii():
         return word
-    if word.endswith("ies"):
-        return word[:-3] + "y"
-    for ending in ("ing", "ed", "es", "s"):
+    if word.endswith("ies") and len(word) > 4:
+        word = word[:-2]
+    else:
+        word = _without(word, "es", "s")
+    word = _without(word, "ing", "ed")
+    word = _without(word, "e")
+    word = _without(word, "s")
+    return word[:-1] + "i" if word.endswith("y") and len(word) > 3 else word
+
+
+def _without(word: str, *endings: str) -> str:
+    """``word`` without the first of ``endings`` it has, unless fewer than three letters would be left."""
+    for ending in endings:
         if word.endswith(ending) and not word.endswith("ss") and len(word) - len(ending) >= 3:
-            word = word[:-len(ending)]
-            break
-    return word[:-1] if word.endswith("e") and len(word) > 3 else word
+            return word[:-len(ending)]
+    return word
 
 
 _FILLERS = _FILLER_WORDS | {_stem(word) for word in _FILLER_WORDS}

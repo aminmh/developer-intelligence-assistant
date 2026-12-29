@@ -35,6 +35,8 @@ from inspection.queries import SymbolGraphQuery
 
 logger = logging.getLogger(__name__)
 
+_TYPE_KINDS = ("class", "interface", "trait", "enum")
+
 
 
 class InspectionService:
@@ -66,12 +68,16 @@ class InspectionService:
         exclude: list[str] | None = None,
         exported: dict[str, list[dict[str, Any]]] | None = None,
         snapshot: Snapshot | None = None,
+        *,
+        keep_known: bool = False,
     ) -> dict[str, Any]:
         """Export defs + refs and materialize the revision's ``sym_snapshot_<key>`` graph.
 
         ``exclude`` = extra relative dir segments skipped by the exporter
         (e.g. ``["tests", "coverage", "stubs"]``) — callers decide; the
         exporter always skips vendor/node_modules/.git noise.
+
+        ``keep_known``: definitions that are in the graph keep their properties.
 
         Returns counts; ``indexed`` False when Neo4j is unreachable (export
         already happened — re-callable once the store is back).
@@ -118,7 +124,7 @@ class InspectionService:
                 scoped_ids[node["id"]] = scoped
                 node["id"] = scoped
                 node["properties"].update(snapshot.metadata())
-        written = self._graph.upsert_nodes(node_rows) if node_rows else 0
+        written = self._graph.upsert_nodes(node_rows, **({"keep_known": True} if keep_known else {})) if node_rows else 0
         if snapshot is not None and written != len(node_rows):
             raise RuntimeError("Snapshot inspection nodes incomplete")
 
@@ -210,19 +216,40 @@ class InspectionService:
 
     def add_references(self, snapshot: Snapshot, export: dict[str, Any], producers: dict[str, Any], *,
                        replaces_parser: bool = False) -> None:
-        """Add a precise producer's definitions and references to the revision's existing graph.
+        """Add a precise producer's references to the revision's existing graph, and the definitions the parser missed.
 
-        An edge the parser also found takes the precise origin. ``replaces_parser``: the PHP language server answered
-        for every definition, so the parser's remaining edges are wrong and go. ``producers`` is
-        ``{name: {status, languages}}`` of every precise producer so far.
+        A definition the parser knows keeps the parser's kind, lines and other properties: SCIP may give the line of
+        the name alone, and calls an interface a class. An edge the parser also found takes the precise origin.
+        ``replaces_parser``: the PHP language server answered for every definition, so the parser's remaining edges
+        are wrong and go. ``producers`` is ``{name: {status, languages}}`` of every precise producer so far, with
+        ``replaced_parser`` for the languages whose parser edges went.
         """
         collection = "sym_" + snapshot.collection
         if export.get("definitions"):
-            self.index("", snapshot.key, exported={"definitions": export["definitions"],
-                                                   "references": export.get("references") or []}, snapshot=snapshot)
+            self.index("", snapshot.key, exported={"definitions": self._with_known_kinds(snapshot, export["definitions"]),
+                                                   "references": export.get("references") or []},
+                       snapshot=snapshot, keep_known=True)
             if replaces_parser:
                 self._graph.delete_parser_references(collection)
         self._graph.upsert_coverage(collection, producers)
+
+    def _with_known_kinds(self, snapshot: Snapshot, definitions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """``definitions`` with the kind under which the graph holds each type. The kind is part of a type's node
+        identity, so another one would add the type a second time."""
+        def node(kind: str, record: dict[str, Any]) -> str:
+            return storage_id(snapshot.project_id, snapshot.reference, f"declaration:{kind}:{record.get('fqn')}")
+
+        given = {(record.get("kind"), record.get("fqn")) for record in definitions}
+        types = [record for record in definitions if record.get("kind") in _TYPE_KINDS and record.get("fqn")]
+        known = self._graph.existing_ids([node(kind, record) for record in types for kind in _TYPE_KINDS])
+        renamed = {}
+        for record in types:
+            if node(record["kind"], record) in known:
+                continue
+            kind = next((kind for kind in _TYPE_KINDS if node(kind, record) in known), None)
+            if kind and (kind, record["fqn"]) not in given:
+                renamed[id(record)] = {**record, "kind": kind}
+        return [renamed.get(id(record), record) for record in definitions]
 
     # --- graph queries ------------------------------------------------------
 

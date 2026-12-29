@@ -27,6 +27,23 @@ def refresh_code_hashes(project_id: str, revision: Revision, index: RuleIndex | 
                                     symbol_hashes(revision.archive_loader(), revision.definitions, symbols))
 
 
+def _require_embeddings(revision_id: str) -> None:
+    """Raise while chunks of the revision still lack an embedding: the code they hold would look unrelated to every
+    rule. Chunks whose text the embedding model refused never get one, so they do not count."""
+    from telemetry.registry import EMBEDDINGS, REFUSED_BY_MODEL, default_registry
+
+    stage = next((stage for stage in default_registry().index_stages(revision_id).get(revision_id, [])
+                  if stage["stage"] == EMBEDDINGS), None)
+    if stage is None or stage["state"] == "complete" or stage["error"] == REFUSED_BY_MODEL:
+        return
+    what_next = {"pending": "Try again when they are finished.", "running": "Try again when they are finished.",
+                 "failed": f"DIA tries to make them again ({stage['error']})."}.get(
+                     stage["state"], "Continue the revision or add its embeddings in the Knowledge Base.")
+    raise RevisionUnavailable("Suggestions compare the meaning of rules and code, and only "
+                              f"{stage['done']:,} of {stage['total']:,} code chunks of this revision have an embedding. "
+                              + what_next)
+
+
 def suggest_links(project_id: str, revision: Revision, doc_ids: list[str] | None = None, *,
                   index: RuleIndex | None = None, retrieve: Callable[..., dict] | None = None) -> dict[str, Any]:
     """Search the revision's code index with each rule and store hits that map to a canonical symbol."""
@@ -36,6 +53,7 @@ def suggest_links(project_id: str, revision: Revision, doc_ids: list[str] | None
     if embeddings_off():
         raise RevisionUnavailable("Suggestions compare the meaning of rules and code, which needs an embedding model. "
                                   "Choose an embedding provider in Settings, or link the code by hand.")
+    _require_embeddings(revision.revision_id)
     index = index or RuleIndex()
     documents = index.documents(project_id, include_text=True)
     if doc_ids is not None:

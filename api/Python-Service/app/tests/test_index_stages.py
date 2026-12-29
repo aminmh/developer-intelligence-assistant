@@ -9,6 +9,7 @@ from qdrant_client import QdrantClient
 
 import index.embedding_stage as embedding_stage
 import index.llamaindex_layer as layer
+from index.embeddings import EmbeddingProviderError
 from telemetry.registry import EMBEDDINGS, REFERENCES, SnapshotRegistry
 from telemetry.snapshot import Snapshot
 from telemetry.source import SourceService
@@ -320,6 +321,76 @@ def test_embeddings_of_two_models_are_never_mixed(world, monkeypatch):
     requests = world.requests
     world.service.process_stage()
     assert world.requests == requests and "embedding model changed" in world.stage()["error"]
+
+
+def test_a_model_switched_during_a_request_labels_nothing(world, monkeypatch):
+    row = world.index()
+    world.model = lambda _texts: monkeypatch.setattr(layer, "embed_profile_key", lambda: "profile-b")
+    assert world.service.process_stage()
+    assert world.requests == 1 and world.stage()["state"] == "pending"
+    assert all(set(point.vector) == {"keywords"} and "embed_profile" not in point.payload for point in world.points(row))
+    _finish(world)
+    assert world.stage()["state"] == "complete"
+    assert {point.payload["embed_profile"] for point in world.points(row)} == {"profile-b"}
+
+
+def _refuses(world, refused, code=400):
+    def model(texts):
+        if any(refused(text) for text in texts):
+            raise EmbeddingProviderError("openAICompatible", code)
+    world.model = model
+
+
+@pytest.mark.parametrize("count", [20, 1])
+def test_a_refused_text_does_not_keep_the_others_from_their_embeddings(world, count):
+    world.chunks = _chunks(count)
+    row = world.index()
+    _refuses(world, lambda text: "old0" in text)
+    _finish(world)
+    stage = world.stage()
+    assert (stage["state"], stage["error"]) == ("partial", "refused_by_model")
+    assert (stage["done"], stage["total"]) == (count - 1, count)
+    points = world.points(row)
+    without, = [point for point in points if "dense" not in point.vector]
+    assert len(points) == count and without.payload["name"] == "task0" and without.payload["embed_refused"] == "HTTP 400"
+    assert world.registry.embedding_coverage(row["collection_name"]) == {"done": count - 1, "total": count}
+    requests = world.requests
+    assert world.service.process_stage() is False and world.registry.continue_index("shop", COMMITS[0]) is False
+    assert world.requests == requests, "the refused text is not sent again and again"
+    found = layer.CodePropertyGraph().hybrid_retrieve("task0", row["collection_name"])["results"][0]["payload"]
+    assert found["name"] == "task0" and not {"embed_text", "embed_refused"} & set(found)
+
+
+def test_a_model_that_refuses_everything_blames_no_text(world):
+    row = world.index()
+    _refuses(world, lambda _text: True)
+    assert world.service.process_stage()
+    assert world.stage()["state"] == "failed" and "HTTP 400" in world.stage()["error"]
+    assert all("embed_refused" not in point.payload for point in world.points(row))
+    world.model = lambda _texts: None
+    _finish(world)
+    assert world.stage()["state"] == "complete"
+
+
+def test_a_rate_limit_is_no_refusal(world):
+    world.index()
+    _refuses(world, lambda _text: True, code=429)
+    assert world.service.process_stage()
+    assert world.requests == 1 and world.stage()["state"] == "failed"
+
+
+@pytest.mark.parametrize("state", ["pending", "running", "failed", "skipped"])
+def test_a_published_cohere_generation_finishes_the_embeddings(world, state):
+    from index.embedding_rebuild import activate_generation
+
+    row, other = world.index(), world.index(COMMITS[1])
+    with world.registry._connect() as db:
+        db.execute("UPDATE index_stages SET state=?,error='no_embedding_model' WHERE stage=?", (state, EMBEDDINGS))
+    activate_generation(row["collection_name"], row["collection_name"] + "_cohere_1")
+    assert world.stage() == {"stage": EMBEDDINGS, "state": "complete", "done": 20, "total": 20, "error": None}
+    assert world.registry.embedding_coverage(row["collection_name"]) is None
+    assert world.registry.advance_stage("shop", COMMITS[0], EMBEDDINGS, done=1, total=20) == "stop"
+    assert world.stage(COMMITS[1])["state"] == state and world.registry.embedding_coverage(other["collection_name"])
 
 
 def test_restart_requeues_stage(world):

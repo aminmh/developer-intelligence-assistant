@@ -18,6 +18,7 @@ export const wasStopped = (stages: IndexStage[] = []): boolean =>
   stages.some((stage) => stage.error === 'cancelled' && (stage.state === 'partial' || stage.state === 'skipped'));
 
 const NO_MODEL = 'no_embedding_model';
+const REFUSED = 'refused_by_model';
 
 /** Whether the revision was indexed without an embedding model and there is one now. Cohere has a rebuild of its own. */
 export const canAddEmbeddings = (stages: IndexStage[] = [], provider: string): boolean =>
@@ -42,6 +43,7 @@ export function describeStage(stage: IndexStage): string {
   if (stage.state === 'failed') return `${count} · failed, will be tried again${stage.error ? ` (${stage.error})` : ''}`;
   if (stage.state === 'partial' && !stage.error) return `${count} · the rest follows with the next revisions`;
   if (stage.error === NO_MODEL) return `${count} · no embedding model`;
+  if (stage.error === REFUSED) return `${count} · the model refused the rest, keywords still find it`;
   if (stage.state === 'partial' || stage.state === 'skipped') return `${count} · stopped`;
   return count;
 }

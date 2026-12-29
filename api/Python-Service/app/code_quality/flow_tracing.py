@@ -155,6 +155,7 @@ def build_call_traces(
     graph_edges: list[dict[str, Any]] | None = None,
     sites: list[dict[str, Any]] | None = None,
     models: list[Any] | None = None,
+    resolved_languages: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Build deterministic source-to-sink call paths.
 
@@ -162,6 +163,8 @@ def build_call_traces(
     caller → callee calls) when given and non-empty, else from the chunks' own calls.
     A node is a source or sink when one of its ``sites`` (producer facts with the
     enclosing ``scope`` symbol) matches a ``reachability_model`` record in ``models``.
+    ``resolved_languages`` are those whose parser references in the symbol graph were replaced by a complete
+    language-server run: what the parser could not resolve is then no gap in ``graph_edges``.
     """
     validate_project_id(project_id)
     validate_revision_id(revision_id)
@@ -236,6 +239,8 @@ def build_call_traces(
             "calls": sorted({target.casefold() for item in (payload.get("called_symbols") or [])
                               if (target := _call_target(item))}),
         }
+        if graph_edges and nodes[node_id]["language"] in resolved_languages:
+            continue
         try:
             unresolved_references = max(0, int(payload.get("unresolved_reference_count") or 0))
             unresolved_count += unresolved_references
@@ -508,6 +513,7 @@ def retrieve_revision_call_traces(
         flow_summary, flow_evidence = build_call_traces(
             project_id, revision_id, snapshot, rows, business_files, truncated=truncated,
             graph_edges=_graph_call_edges(expected_collection), sites=sites, models=models,
+            resolved_languages=_resolved_languages(expected_collection),
         )
         if not include_design_signals:
             return flow_summary, flow_evidence
@@ -532,6 +538,17 @@ def retrieve_revision_call_traces(
         return flow_summary, [*flow_evidence, *design_evidence]
     except Exception:
         return _unavailable(revision_id, "The selected revision's PHP call graph could not be read."), []
+
+
+def _resolved_languages(collection: str) -> frozenset[str]:
+    """Languages whose parser references a complete language-server run replaced in the revision's symbol graph."""
+    try:
+        from inspection.service import InspectionService
+
+        coverage = InspectionService().query.producer_coverage("sym_" + collection) or {}
+        return frozenset((coverage.get("lsp") or {}).get("replaced_parser") or ())
+    except Exception:  # noqa: BLE001 — the parser's gaps then count, as without a language server
+        return frozenset()
 
 
 def _graph_call_edges(collection: str) -> list[dict[str, Any]] | None:

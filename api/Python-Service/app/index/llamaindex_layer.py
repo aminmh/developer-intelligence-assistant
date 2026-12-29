@@ -453,6 +453,8 @@ EMBEDDING_VECTOR = "dense"
 KEYWORD_VECTOR = "keywords"
 # Payload field with the text to embed. Only a chunk that has no embedding yet carries it (index/embedding_stage.py).
 PENDING_TEXT = "embed_text"
+# Payload field that says why such a chunk stays without an embedding: the model refused its text.
+REFUSED_TEXT = "embed_refused"
 # Reciprocal rank fusion: a hit's score is the sum of weight / (offset + rank) over both searches. Measured with
 # scripts/retrieval_eval.py on a PHP project: with equal weights, keywords push out what embeddings find for a
 # question in other words than the code's; with half the weight, they rarely do.
@@ -939,8 +941,8 @@ def _payload(chunk: Dict[str, Any], collection_name: str) -> Dict[str, Any]:
 
 
 def _shown_payload(point: Any) -> Dict[str, Any]:
-    """A stored point's payload for callers, without the text that is still to embed."""
-    return {key: value for key, value in (point.payload or {}).items() if key != PENDING_TEXT}
+    """A stored point's payload for callers, without what only the embeddings stage needs."""
+    return {key: value for key, value in (point.payload or {}).items() if key not in (PENDING_TEXT, REFUSED_TEXT)}
 
 
 def _build_query_filter(

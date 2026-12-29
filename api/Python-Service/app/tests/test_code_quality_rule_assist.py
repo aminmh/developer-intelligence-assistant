@@ -2,13 +2,14 @@
 import io
 import json
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 
 from code_quality import rule_search
 from code_quality.rule_assist import RuleAssistError, check_impact, generate_tests, has_rule_tests, runtime_health
 from code_quality.rule_code import suggest_links
-from inspection.revisions import Revision, changed_symbols, symbol_hashes
+from inspection.revisions import Revision, RevisionUnavailable, changed_symbols, symbol_hashes
 from code_quality.rule_index import RuleIndex
 
 
@@ -122,6 +123,27 @@ def test_suggestions_keep_only_hits_with_a_canonical_symbol(index):
     assert result["suggestions_written"] == 1
     link = index.links(PROJECT)[0]
     assert link["state"] == "suggested" and link["file"] == "app/OrderController.php" and link["line"] == 3
+
+
+@pytest.mark.parametrize("state,error,message", [
+    ("pending", None, "0 of 13,383 code chunks .* when they are finished"), ("running", None, "when they are finished"),
+    ("failed", "model stopped", "model stopped"), ("partial", "cancelled", "Knowledge Base"),
+    ("skipped", "no_embedding_model", "Knowledge Base"), ("partial", "refused_by_model", None), ("complete", None, None)])
+def test_suggestions_wait_for_the_embeddings(index, monkeypatch, state, error, message):
+    stage = {"stage": "embeddings", "state": state, "done": 0, "total": 13383, "error": error}
+    monkeypatch.setattr("telemetry.registry.default_registry",
+                        lambda: SimpleNamespace(index_stages=lambda revision_id: {revision_id: [stage]}))
+    searched = []
+
+    def suggest():
+        return suggest_links(PROJECT, _revision(), index=index, retrieve=lambda **_kw: searched.append(1) or {"results": []})
+
+    if message:
+        with pytest.raises(RevisionUnavailable, match=message):
+            suggest()
+        assert searched == []
+    else:
+        assert suggest()["rules_searched"] == len(searched) == 2
 
 
 def test_impact_check_reviews_linked_rules_and_rejects_bad_citations(index):

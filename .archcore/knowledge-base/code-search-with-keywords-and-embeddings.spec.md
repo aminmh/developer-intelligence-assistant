@@ -40,10 +40,12 @@ Not covered: when embeddings are made (`staged-indexing`), graph expansion after
 
 1. WHEN a chunk is stored, the indexer MUST build its keyword vector from its path, names, signature, docblock and complete code.
 2. WHEN the tokenizer reads an identifier, it MUST emit the whole identifier and its camelCase and snake_case parts.
+2a. The tokenizer MUST reduce the singular and the regular plural of an English word to the same stem, also for words of three and four letters.
 3. The tokenizer MUST keep words of every script.
 4. WHEN a query arrives, the search MUST tokenize it with the tokenizer version of the searched collection.
 5. WHEN a query arrives, the search MUST run a keyword search and an embedding search over the selected revision.
 6. WHEN both searches return hits, the search MUST combine them by reciprocal rank fusion, with half the weight for keywords.
+6a. WHEN chat searches a revision and its saved knowledge, the search MUST rank both in one search. Rationale: a score is a rank within one search, so the best hit of a second search scores high however weak it is.
 7. WHEN the caller passes a class or file filter, the search MUST apply it to both searches.
 8. WHEN graph expansion runs, the search MUST start it from the combined hits.
 9. WHEN results are returned, the search MUST set `match` on each result found by text.
@@ -52,12 +54,14 @@ Not covered: when embeddings are made (`staged-indexing`), graph expansion after
 12. WHEN a collection has no keyword vectors, the search MUST use embeddings alone.
 13. WHEN reading a stored embedding, the reader MUST accept both the unnamed and the `dense` layout.
 14. WHEN assessment receives `keyword_only` results, it MUST use them and state in its report that embeddings were not used.
+14a. IF embeddings are unavailable and keywords find nothing for one query of an assessment, THEN the assessment MUST keep what its other queries found. It reports `embedding_unavailable` only when no query found code.
 15. WHEN chat answers from a revision with unfinished stages, the answer MUST say that its index is still improving.
 16. WHEN chat answers with the external model and a searched collection has keywords, the search MUST also look for names of the code that the model guesses from the question.
 17. WHEN chat answers with the local model or only previews its context, the search MUST NOT ask a model for names.
 18. WHILE the embedding provider is `none`, DIA MUST NOT send a text to an embedding model, and a search of a collection with keywords MUST return no `failure_code` for the missing embedding.
 19. WHILE the embedding provider is `none`, the chat router MUST choose the route by fixed words, and MUST send only small talk to the `chat` route. Rationale: that route never reads the selected project.
 20. WHILE the embedding provider is `none`, rule search MUST use keywords, and link suggestions MUST say that they need an embedding model.
+21. WHILE a revision lacks embeddings, link suggestions MUST refuse with the number of chunks that have one. Chunks that the embedding model refused do not count as lacking.
 
 ## Constraints & Invariants
 
@@ -85,10 +89,12 @@ Check map (tests are new unless the file already exists):
 
 - 1: test_keyword_search.py::test_keyword_vector_covers_full_code
 - 2: test_keyword_search.py::test_identifiers_are_split_and_kept
+- 2a: test_keyword_search.py::test_word_endings_of_one_word_match and ::test_a_plural_in_a_question_finds_the_singular_in_code
 - 3: test_keyword_search.py::test_words_of_every_script_are_kept
 - 4: test_keyword_search.py::test_query_uses_collection_tokenizer
 - 5: test_keyword_search.py::test_both_searches_run
 - 6: test_keyword_search.py::test_results_are_rank_fused
+- 6a: test_keyword_search.py::test_code_and_its_knowledge_are_ranked_in_one_search and test_hybrid_answer_path.py::test_only_a_collection_and_its_own_knowledge_are_searched_together
 - 7: test_keyword_search.py::test_filters_apply_to_both
 - 8: test_hybrid_graph_legs.py::test_graph_starts_from_fused_hits
 - 9: test_keyword_search.py::test_match_is_reported
@@ -97,6 +103,7 @@ Check map (tests are new unless the file already exists):
 - 12: test_keyword_search.py::test_old_collection_uses_embeddings
 - 13: test_vector_reuse.py::test_reads_unnamed_and_dense_layouts
 - 14: test_code_quality_semantic_context.py::test_keyword_only_is_used_and_reported
+- 14a: test_code_quality_semantic_context.py::test_a_query_without_a_keyword_match_keeps_what_the_others_found
 - 15: test_hybrid_answer_path.py::test_answer_says_index_is_improving
 - 16: test_keyword_search.py::test_guessed_names_are_searched_too
 - 17: test_hybrid_answer_path.py::test_names_are_guessed_only_for_an_answer_from_the_external_model
@@ -104,6 +111,7 @@ Check map (tests are new unless the file already exists):
 - 19: test_no_embedding_model.py::test_questions_get_a_route_that_reads_the_project
 - F0: test_no_embedding_model.py::test_a_revision_from_before_keyword_search_says_what_is_missing and test_upload_revision_identity.py::test_without_a_model_an_old_revision_is_rebuilt_with_keywords
 - 20: test_no_embedding_model.py::test_rules_use_keywords_and_vectors_are_made_again_later and ::test_link_suggestions_say_that_they_need_a_model
+- 21: test_code_quality_rule_assist.py::test_suggestions_wait_for_the_embeddings
 - F1: test_keyword_search.py::test_embedding_failure_returns_keywords
 - F2: test_retrieval_trace.py::test_qdrant_unavailable
 - F3: test_keyword_search.py::test_query_without_words

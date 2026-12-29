@@ -222,13 +222,10 @@ def test_knowledge_route_filename_searches_both_plan_collections(
     _patch_plan(monkeypatch,
                 _plan(["proj_knowledge_x", "chunk_code_x"], route="knowledge"))
     fake_graph.set_outcome(
-        "proj_knowledge_x",
-        [_hit("kn:route", "proj_knowledge_x", 0.95,
-              code="POST /checkout -> PaymentController::pay")],
-    )
-    fake_graph.set_outcome(
         "chunk_code_x",
-        [_hit("code:pay", "chunk_code_x", 0.9, code="function pay() {}")],
+        [_hit("kn:route", "proj_knowledge_x", 0.95,
+              code="POST /checkout -> PaymentController::pay"),
+         _hit("code:pay", "chunk_code_x", 0.9, code="function pay() {}")],
     )
 
     resp = _post_answer({
@@ -242,14 +239,10 @@ def test_knowledge_route_filename_searches_both_plan_collections(
     assert resp.status_code == 200
     data = resp.json()
     assert data["answer"] == "the answer"
-    assert [c["collection_name"] for c in fake_graph.calls] == [
-        "proj_knowledge_x", "chunk_code_x"
-    ]
-    assert all(c["graph_legs"] == ["calls", "has_knowledge"]
-               for c in fake_graph.calls)
-    # Each plan collection is searched exactly once (sibling join disabled — the
-    # plan already enumerated the sibling as its own collection).
-    assert all(c["join_sibling"] is False for c in fake_graph.calls)
+    # Code and its knowledge are ranked in one search: the scores of two searches cannot be compared.
+    call, = fake_graph.calls
+    assert call["collection_name"] == "chunk_code_x" and call["join_sibling"] is True
+    assert call["limit"] == 20 and call["graph_legs"] == ["calls", "has_knowledge"]
     assert "STRUCT: routes table" in data["context_preview"]
     assert len(data["matches"]) == 2
 
@@ -303,11 +296,8 @@ def test_results_deduped_by_node_id_keep_best_score(monkeypatch, fake_graph):
                 _plan(["chunk_code_x", "proj_knowledge_x"], route="search"))
     fake_graph.set_outcome(
         "chunk_code_x",
-        [_hit("shared", "chunk_code_x", 0.7, code="low")],
-    )
-    fake_graph.set_outcome(
-        "proj_knowledge_x",
-        [_hit("shared", "proj_knowledge_x", 0.95, code="high")],
+        [_hit("shared", "chunk_code_x", 0.7, code="low"),
+         _hit("shared", "proj_knowledge_x", 0.95, code="high")],
     )
     resp = _post_answer({
         "query": "q", "route": "search", "filename": "x.zip",
@@ -317,8 +307,15 @@ def test_results_deduped_by_node_id_keep_best_score(monkeypatch, fake_graph):
     assert len(data["matches"]) == 1
     assert data["matches"][0]["score"] == 0.95
     assert data["matches"][0]["chunk"]["id"] == "shared"
-    assert fake_graph.calls[0]["collection_name"] == "chunk_code_x"
-    assert fake_graph.calls[1]["collection_name"] == "proj_knowledge_x"
+    assert [call["collection_name"] for call in fake_graph.calls] == ["chunk_code_x"]
+
+
+def test_only_a_collection_and_its_own_knowledge_are_searched_together():
+    revision = ["knowledge_snapshot_a", "snapshot_a"]
+    assert chat_http._plan_searches(revision) == [("snapshot_a", True)]
+    assert chat_http._plan_searches(["knowledge_snapshot_a"]) == [("knowledge_snapshot_a", False)]
+    assert chat_http._plan_searches(["snapshot_a", "knowledge_snapshot_b"]) == [
+        ("snapshot_a", False), ("knowledge_snapshot_b", False)]
 
 
 # --- chat keeps today's behavior ---------------------------------------------
@@ -395,7 +392,7 @@ def test_answer_stream_project_retrieval_parity(monkeypatch, fake_graph):
 
 # --- review findings ----------------------------------------------------------
 # M1/M2 combined: two-collection plans collapse duplicate evidence and search
-# each distinct collection exactly once.
+# both collections in one retrieval.
 
 
 def test_two_collection_plan_dedupes_node_and_sym_evidence(monkeypatch,
@@ -406,8 +403,6 @@ def test_two_collection_plan_dedupes_node_and_sym_evidence(monkeypatch,
     fake_graph.set_outcome("chunk_code_x", [
         _hit("shared", "chunk_code_x", 0.7, code="low"),
         _sym_hit(graph_key, "chunk_code_x", 0.5),
-    ])
-    fake_graph.set_outcome("proj_knowledge_x", [
         _hit("shared", "proj_knowledge_x", 0.95, code="high"),
         _sym_hit(graph_key, "proj_knowledge_x", 0.6),
     ])
@@ -424,13 +419,8 @@ def test_two_collection_plan_dedupes_node_and_sym_evidence(monkeypatch,
     assert len(sym_matches) == 1
     # Best score is kept for the collapsed sym evidence.
     assert sym_matches[0]["score"] == 0.6
-    # Exactly one per-collection retrieval (each distinct qdrant collection
-    # searched once — the sibling join is disabled because the plan enumerated
-    # both collections explicitly).
-    assert [c["collection_name"] for c in fake_graph.calls] == [
-        "chunk_code_x", "proj_knowledge_x"
-    ]
-    assert all(c["join_sibling"] is False for c in fake_graph.calls)
+    # Each collection is searched once: the code and its knowledge in one retrieval.
+    assert [(c["collection_name"], c["join_sibling"]) for c in fake_graph.calls] == [("chunk_code_x", True)]
 
 
 def test_project_trace_graph_available_true_when_graph_results(

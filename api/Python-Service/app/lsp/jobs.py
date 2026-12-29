@@ -21,6 +21,10 @@ from typing import Any, Dict, List, Optional
 ORIGIN = "lsp"
 
 
+class WorkerFailed(RuntimeError):
+    """The project's analyzer worker could not be reached or gave no result. It may answer the next time."""
+
+
 def _registry(registry: Any = None) -> Any:
     if registry is not None:
         return registry
@@ -127,16 +131,14 @@ def run_lsp(archive_data: bytes, files: List[str], languages: Dict[str, int], re
 
 def _on_worker(zip_data: bytes, extensions: Dict[str, List[str]], identity: Dict[str, Any],
                previous: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
-    """The worker's LSP export, or None when the project has no consented worker or it failed.
+    """The worker's LSP export, or None when the project has no consented worker. Raises ``WorkerFailed``.
 
     The stored export's per-language state goes with the job, so the worker reuses it too.
     """
-    import logging
+    from analyzer_worker.index_jobs import lsp_inventory, run_lsp_job
+    from analyzer_worker.settings import ExternalAnalyzerSettingsStore, effective_worker_target
 
     try:
-        from analyzer_worker.index_jobs import lsp_inventory, run_lsp_job
-        from analyzer_worker.settings import ExternalAnalyzerSettingsStore, effective_worker_target
-
         files, languages = lsp_inventory(zip_data, extensions)
         if not files:
             return None
@@ -148,12 +150,12 @@ def _on_worker(zip_data: bytes, extensions: Dict[str, List[str]], identity: Dict
                  if language in languages and isinstance(entry, dict)}
         export = run_lsp_job(target, zip_data, files, languages, identity["revision_id"], identity.get("commit_sha"),
                              previous=state or None)
-        export["where"] = "worker"
-        return export
-    except Exception as exc:  # noqa: BLE001 - fall back to the API process
-        logging.getLogger(__name__).warning("LSP on the analyzer worker failed for %s; indexing in the API: %s",
-                                            identity.get("project_id"), exc)
-        return None
+    except Exception as exc:  # noqa: BLE001 - the caller falls back to the API process
+        raise WorkerFailed(str(exc).strip() or type(exc).__name__) from exc
+    if export.get("status") == "unavailable":
+        raise WorkerFailed(str(export.get("reason") or "the language servers there are unavailable"))
+    export["where"] = "worker"
+    return export
 
 
 def previous_state(identity: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -207,13 +209,13 @@ def languages_in(workdir: str, registry: Any = None) -> List[str]:
 
 
 def worker_export(zip_data: bytes, identity: Dict[str, Any], *, latest: bool = True) -> Optional[Dict[str, Any]]:
-    """The revision's export from the project's consented analyzer worker; None when it has none or that failed
-    (external-analyzer spec 32a-32b)."""
+    """The revision's export from the project's consented analyzer worker; None when it has none (external-analyzer
+    spec 32a-32b). Raises ``WorkerFailed`` when it has one that gave no result."""
     extensions = language_extensions()
     if not extensions:
         return None
     export = _on_worker(zip_data, extensions, identity, previous_state(identity))
-    if export is None or export.get("status") == "unavailable":
+    if export is None:
         return None
     _store(identity, export, latest)
     return export

@@ -26,8 +26,17 @@ def test_identifiers_are_split_and_kept():
 
 
 def test_word_endings_of_one_word_match():
-    for words in ("index indexes indexed indexing", "cache caches cached caching", "query queries", "class classes"):
+    for words in ("index indexes indexed indexing", "cache caches cached caching", "query queries", "class classes",
+                  "file files", "role roles", "rule rules", "type types", "name names", "page pages", "code codes coding",
+                  "save saves saved saving", "date dates", "job jobs", "key keys", "status statuses", "phase phases",
+                  "setting settings", "string strings", "cookie cookies", "copy copies copied copying"):
         assert len(_ids(words)) == 1, words
+
+
+def test_a_plural_in_a_question_finds_the_singular_in_code():
+    for question, code in (("delete old files", "unlink($file);"), ("validation rules", "$rule->check();"),
+                           ("which pages", "$page->render();")):
+        assert _ids(question) & set(keywords.keyword_vector({"code": code})[0]), question
 
 
 def test_words_of_every_script_are_kept():
@@ -124,7 +133,7 @@ def test_half_written_collection_of_an_older_version_is_replaced(search):
 
 
 def test_query_uses_collection_tokenizer(search, monkeypatch):
-    monkeypatch.setattr(layer, "KEYWORD_FORMAT", "2")  # this version makes other words than the collection holds
+    monkeypatch.setattr(layer, "KEYWORD_FORMAT", "other")  # this version makes other words than the collection holds
     result = search.run("refundCustomer")
     assert {row["match"] for row in result["results"]} == {"embedding"}
 
@@ -207,3 +216,16 @@ def test_guessed_names_are_searched_too(search):
 def test_names_are_not_asked_for_without_keywords(search, monkeypatch):
     monkeypatch.setattr(layer, "KEYWORD_FORMAT", "other")
     search.run("refund", code_names=lambda: pytest.fail("asked the model"))
+
+
+def test_code_and_its_knowledge_are_ranked_in_one_search(search):
+    """Ranked alone, the only knowledge entry is the best of its search, however little it has to do with the question."""
+    entry = {"class": "", "name": "schedule", "file": "facts", "type": "knowledge", "code": "persist reports at night"}
+    search.graph._ingest_vectors(CHUNKS, "chunk_code_shop")
+    search.graph._ingest_vectors([entry], "proj_knowledge_shop")
+    question = "how do we reach people by post"
+    alone = search.graph.hybrid_retrieve(question, "proj_knowledge_shop", join_sibling=False)["results"][0]["score"]
+    together = search.graph.hybrid_retrieve(question, "chunk_code_shop", limit=20)
+    scores = {row["payload"]["name"]: row["score"] for row in together["results"]}
+    assert set(scores) == {"store", "cancel", "send", "schedule"}
+    assert alone >= 0.66 and scores["schedule"] < scores["cancel"] < scores["send"]

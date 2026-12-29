@@ -35,6 +35,9 @@ SET s += row.properties
 RETURN count(*) AS count
 """
 
+# For a producer that comes after the parser: only a new node gets its properties.
+_NODE_ADD_CYPHER = _NODE_UPSERT_CYPHER.replace("SET s +=", "ON CREATE SET s +=")
+
 _REL_UPSERT_CYPHER = """
 UNWIND $data AS row
 MATCH (s:Symbol {id: row.source_id})
@@ -353,13 +356,14 @@ class InspectionGraph:
     def available(self) -> bool:
         return self._get_store() is not None
 
-    def upsert_nodes(self, rows: list[dict[str, Any]]) -> int:
+    def upsert_nodes(self, rows: list[dict[str, Any]], *, keep_known: bool = False) -> int:
+        """Write nodes; with ``keep_known`` a node that exists stays as it is. Returns how many of them exist now."""
         store = self._get_store()
         if store is None or not rows:
             return 0
         try:
             result = store.structured_query(
-                _NODE_UPSERT_CYPHER, param_map={"data": rows}
+                _NODE_ADD_CYPHER if keep_known else _NODE_UPSERT_CYPHER, param_map={"data": rows}
             )
             return _first_count(result)
         except Exception as exc:  # noqa: BLE001 — graph writes degrade to counts

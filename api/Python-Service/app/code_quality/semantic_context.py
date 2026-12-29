@@ -128,6 +128,7 @@ def retrieve_revision_context(
         rejected_revision_count = 0
         rejected_source_count = 0
         keywords_only = False
+        embedding_failure: str | None = None
         ordered_rules = sorted(
             (rule for rule in (business_rules or []) if isinstance(rule, dict)
              and rule.get("enabled") is True and isinstance(rule.get("rule_id"), str)
@@ -175,6 +176,10 @@ def retrieve_revision_context(
             failure_code = result.get("failure_code")
             if result.get("mode") == "keyword_only":
                 keywords_only = True
+            elif failure_code == "embedding_unavailable" and result.get("mode") != "vector_unavailable":
+                # Keywords were searched and found nothing for this query. What other queries find still counts.
+                keywords_only = True
+                embedding_failure = str(result.get("failure_detail") or "") or failure_code
             elif failure_code or result.get("mode") not in {"hybrid", "vector_only"}:
                 failure_code = failure_code or "qdrant_unavailable"
                 return _unavailable(
@@ -302,6 +307,19 @@ def retrieve_revision_context(
                 rejected_revision_count=rejected_revision_count,
                 rejected_source_count=rejected_source_count,
                 category_search=category_search,
+            ), []
+
+        if not collected and embedding_failure:
+            # Without embeddings, finding nothing says little about the code.
+            return _unavailable(
+                revision_id, SEARCH_FAILURE_REASONS["embedding_unavailable"], "embedding_unavailable",
+                query_count=query_count,
+                searched_collection_count=len(searched),
+                candidate_count=candidate_count,
+                rejected_revision_count=rejected_revision_count,
+                rejected_source_count=rejected_source_count,
+                category_search=category_search,
+                diagnostic_detail=embedding_failure,
             ), []
 
         evidence = list(collected.values())

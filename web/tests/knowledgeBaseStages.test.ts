@@ -31,6 +31,7 @@ test('a stage is described by its count, and by why it stands still', () => {
   assert.equal(describeStage(stage('running')), 'Embeddings: 120 of 13,383');
   assert.equal(describeStage(stage('failed', 0, 'model stopped')), 'Embeddings: 0 of 13,383 · failed, will be tried again (model stopped)');
   assert.equal(describeStage(stage('partial', 120, 'cancelled')), 'Embeddings: 120 of 13,383 · stopped');
+  assert.equal(describeStage(stage('partial', 13380, 'refused_by_model')), 'Embeddings: 13,380 of 13,383 · the model refused the rest, keywords still find it');
   assert.equal(describeStage(stage('complete', 13383)), '');
   const references = (state: IndexStage['state'], done = 0, total = 0, error: string | null = null): IndexStage =>
     ({ stage: 'references', state, done, total, error });
