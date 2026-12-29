@@ -18,7 +18,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit, urljoin
 from urllib.request import Request, build_opener, HTTPSHandler, HTTPCookieProcessor, ProxyHandler
 
-from config import KEYCLOAK_ADMIN, SERVICES, is_server, selected, url, validate
+from config import KEYCLOAK_ADMIN, SERVICES, embedding_models, embedding_provider, is_server, selected, url, validate
 from state import ROOT, STATE, atomic, env_read, load, save, redact
 from system import desktop, run
 
@@ -319,7 +319,11 @@ def verify() -> None:
         compose("api", "exec", "-T", "python-api", "python", "-c", code, capture=True)
 
     check("api", lambda: container("import urllib.request; urllib.request.urlopen('http://127.0.0.1:9002/health', timeout=20).read()"))
-    if not server:
+    if not server and embedding_provider(c, env_read(ROOT / "api/.env")) == "builtIn":
+        check("models", lambda: container("from index import static_model as m; assert len(m.embed(['installation readiness'])[0]) == m.DIMENSIONS"))
+    elif not server and not embedding_models(c):
+        statuses["models"] = "NOT CHECKED (no local embedding model)"
+    elif not server:
         check("models", lambda: container("import json, os, urllib.request; u='http://host.docker.internal:11434/api/embed'; r=urllib.request.Request(u, data=json.dumps({'model':os.environ['OLLAMA_EMBED_MODEL'], 'input':'installation readiness'}).encode(),headers={'Content-Type':'application/json'}); d=json.load(urllib.request.urlopen(r,timeout=120)); assert d['embeddings']"))
     check("minio-auth", lambda: container("import os; from minio import Minio; c=Minio('minio:9000',access_key=os.environ['AWS_ACCESS_KEY_ID'],secret_key=os.environ['AWS_SECRET_ACCESS_KEY'],secure=False); assert c.bucket_exists('tus-uploads')"))
     if not server:

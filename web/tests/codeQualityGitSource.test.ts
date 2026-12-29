@@ -315,6 +315,35 @@ test('re-indexing a revision needs project administrator access and forwards to 
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('continuing stopped indexing needs project operator access and forwards to the API', async () => {
+  const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
+  const app = Object.fromEntries(['get', 'post', 'put', 'delete', 'patch'].map((method) => [method,
+    (path: string, ...chain: Array<(...args: any[]) => Promise<unknown>>) => handlers.set(`${method.toUpperCase()} ${path}`, chain.at(-1)!)]));
+  let operate = false;
+  registerCodeQualityRoutes(app as any, {
+    apiUrl: 'http://python-api', internalSecret: 'x'.repeat(40), helperUrl: 'http://127.0.0.1:47831',
+    webOrigin: 'http://localhost:3000', getUser: () => ({ sub: 'alice' }), canAccessProject: () => true,
+    canOperateProject: () => operate,
+  } as any);
+  const response = { statusCode: 200, body: undefined as any,
+    status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } };
+  const handler = handlers.get('POST /api/code-quality/projects/:projectId/revisions/:revisionId/continue-index')!;
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; method?: string }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), method: init?.method });
+    return new Response(JSON.stringify({ continued: true }));
+  }) as typeof fetch;
+  try {
+    await handler({ params: { projectId: 'pizza', revisionId: 'rev_1' } }, response);
+    assert.deepEqual([response.statusCode, calls.length], [403, 0]);
+    operate = true;
+    await handler({ params: { projectId: 'pizza', revisionId: 'rev_1' } }, response);
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(calls, [{ url: 'http://python-api/code-quality/projects/pizza/revisions/rev_1/continue-index', method: 'POST' }]);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('a verified GitHub deployment event, which older webhooks still send, is accepted and ignored', async () => {
   const { handlers, response } = routeHarness();
   const originalFetch = globalThis.fetch;

@@ -48,6 +48,7 @@ const toggle = () => {
 const modeLabel = (mode: RetrievalInsights['mode']) => {
   if (mode === 'hybrid') return 'Graph-assisted';
   if (mode === 'vector_only') return 'Vector search';
+  if (mode === 'keyword_only') return 'Keyword search';
   if (mode === 'explicit_context') return 'Tool context';
   if (mode === 'project') return 'Project index';
   if (mode === 'no_index') return 'Project not indexed';
@@ -58,7 +59,7 @@ const modeLabel = (mode: RetrievalInsights['mode']) => {
 
 const modeClasses = (mode: RetrievalInsights['mode']) => {
   if (mode === 'hybrid') return 'text-emerald-300 bg-emerald-500/10 border-emerald-500/25';
-  if (mode === 'vector_only' || mode === 'project') return 'text-indigo-300 bg-indigo-500/10 border-indigo-500/25';
+  if (mode === 'vector_only' || mode === 'keyword_only' || mode === 'project') return 'text-indigo-300 bg-indigo-500/10 border-indigo-500/25';
   if (mode === 'explicit_context') return 'text-amber-300 bg-amber-500/10 border-amber-500/25';
   return 'text-slate-400 bg-slate-500/10 border-slate-500/25';
 };
@@ -125,6 +126,10 @@ const modeClasses = (mode: RetrievalInsights['mode']) => {
 
         <div v-if="insights.graph_fallback" class="mb-3 rounded-xl border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[9px] text-amber-300 font-mono">
           Graph retrieval was unavailable, so the answer used vector search only.
+        </div>
+
+        <div v-if="insights.embedding_coverage" class="mb-3 rounded-xl border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[9px] text-amber-300 font-mono">
+          {{ insights.embedding_coverage.done.toLocaleString() }} of {{ insights.embedding_coverage.total.toLocaleString() }} code parts had an embedding. The others were searched by keywords only.
         </div>
 
         <div v-if="insights.reranker" class="mb-3 rounded-xl border border-violet-500/20 bg-violet-500/5 px-3 py-2 text-[9px] text-violet-200 font-mono">

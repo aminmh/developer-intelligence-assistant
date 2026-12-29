@@ -37,42 +37,13 @@ class FakeRegistry:
     def adapter(self, language):
         return type("A", (), {"extensions": [".php"]})()
 
-    def index_workspace(self, language, root):
+    def index_workspace(self, language, root, **_run):
         import os
 
         self.roots.append((language, root))
         self.seen_files.append(sorted(
             os.path.relpath(os.path.join(d, f), root) for d, _, fs in os.walk(root) for f in fs))
         return dict(self.result)
-
-
-PARSER = {"definitions": [{"kind": "class", "fqn": "A", "origin": "php-parser"},
-                          {"kind": "class", "fqn": "OnlyParser", "origin": "php-parser"}],
-          "references": [{"scope": "A::f", "kind": "method_call", "to_fqn": "B", "to_member": "g",
-                          "file": "a.php", "line": 3, "origin": "php-parser"},
-                         {"scope": "x\\f", "kind": "function_call", "to_fqn": "x\\g", "file": "x.ts", "line": 1,
-                          "origin": "scip"}]}
-
-
-def test_complete_lsp_export_replaces_parser_references_but_keeps_scip():
-    export = {"status": "complete", "definitions": [{"kind": "class", "fqn": "A", "origin": "lsp"}],
-              "references": [{"scope": "A::f", "kind": "method_call", "to_fqn": "A", "origin": "lsp"}]}
-    merged = jobs.merge_into(PARSER, export)
-    assert [(d["fqn"], d["origin"]) for d in merged["definitions"]] == [("OnlyParser", "php-parser"), ("A", "lsp")]
-    assert [r["origin"] for r in merged["references"]] == ["scip", "lsp"]
-
-
-def test_partial_lsp_export_keeps_parser_references_and_writes_lsp_last():
-    export = {"status": "partial", "definitions": [{"kind": "class", "fqn": "A", "origin": "lsp"}],
-              "references": [{"scope": "A::f", "kind": "method_call", "to_fqn": "A", "origin": "lsp"}]}
-    merged = jobs.merge_into(PARSER, export)
-    assert [r["origin"] for r in merged["references"]] == ["php-parser", "scip", "lsp"]
-
-
-@pytest.mark.parametrize("export", [None, {"status": "unavailable", "definitions": [], "references": []},
-                                    {"status": "complete", "definitions": [], "references": []}])
-def test_unusable_lsp_export_leaves_parser_export_unchanged(export):
-    assert jobs.merge_into(PARSER, export) is PARSER
 
 
 def test_index_directory_reports_per_language_coverage():
@@ -145,7 +116,7 @@ def test_worker_lsp_output_is_validated_as_untrusted(monkeypatch):
         index_jobs.run_lsp_job({}, b"zip", ["app/A.php"], {"php": 1}, "rev_" + "0" * 32, None)
 
 
-# ─── Snapshot indexing: worker → API process → parser export ────────────────
+# ─── Where a revision is indexed: the analyzer worker, else this process ─────
 
 @pytest.fixture
 def lsp_env(monkeypatch):
@@ -170,7 +141,7 @@ def lsp_env(monkeypatch):
             raise state["worker"]
         return dict(state["worker"])
 
-    def api(root, languages=None, registry=None):
+    def api(root, languages=None, registry=None, previous=None, **_run):
         calls["api"] += 1
         return dict(state["api"])
 
@@ -192,87 +163,51 @@ def workdir(tmp_path):
     return str(root)
 
 
-def _with_lsp(workdir, identity=IDENTITY):
-    from index.indexing_service import IndexingService
+ARCHIVE = _zip({"app/A.php": "<?php"})
 
-    return IndexingService._with_lsp(PARSER, _zip({"app/A.php": "<?php"}), workdir, identity)
+
+def _references(workdir, identity=IDENTITY):
+    """What the references stage does for one language."""
+    try:
+        export = jobs.worker_export(ARCHIVE, identity)
+    except jobs.WorkerFailed:
+        export = None
+    return export or jobs.api_export(workdir, "php", identity)
 
 
 def test_consented_worker_is_used_first(lsp_env, workdir):
     calls, state = lsp_env
     state["worker"] = LSP_OK
-    merged = _with_lsp(workdir)
-    assert calls == {"worker": 1, "api": 0}
-    assert merged["references"][-1]["origin"] == "lsp"
+    assert _references(workdir)["references"] == LSP_OK["references"] and calls == {"worker": 1, "api": 0}
 
 
-def test_no_worker_falls_back_to_api_process(lsp_env, workdir):
+@pytest.mark.parametrize("target,worker,tried", [
+    (None, None, 0), ({"source_transfer_consent": True}, RuntimeError("worker down"), 1),
+    ({"source_transfer_consent": True}, {"status": "unavailable", "definitions": [], "references": []}, 1)])
+def test_without_a_working_worker_the_api_process_is_used(lsp_env, workdir, target, worker, tried):
     calls, state = lsp_env
+    state.update(target=target, worker=worker, api=LSP_OK)
+    assert _references(workdir)["status"] == "complete" and calls == {"worker": tried, "api": 1}
+
+
+def test_a_worker_that_failed_differs_from_no_worker(lsp_env):
+    _calls, state = lsp_env
     state["target"] = None
-    state["api"] = LSP_OK
-    merged = _with_lsp(workdir)
-    assert calls == {"worker": 0, "api": 1}
-    assert merged["references"][-1]["origin"] == "lsp"
+    assert jobs.worker_export(ARCHIVE, IDENTITY) is None
+    state["target"] = {"source_transfer_consent": True}
+    for answer in (RuntimeError("worker down"), {"status": "unavailable", "reason": "worker down"}):
+        state["worker"] = answer
+        with pytest.raises(jobs.WorkerFailed, match="worker down"):
+            jobs.worker_export(ARCHIVE, IDENTITY)
 
 
-def test_failing_worker_falls_back_to_api_process(lsp_env, workdir):
-    calls, state = lsp_env
-    state["worker"] = RuntimeError("worker down")
-    state["api"] = LSP_OK
-    _with_lsp(workdir)
-    assert calls == {"worker": 1, "api": 1}
-
-
-def test_unavailable_everywhere_keeps_parser_export(lsp_env, workdir):
-    calls, state = lsp_env
-    state["worker"] = {"status": "unavailable", "definitions": [], "references": []}
-    state["api"] = {"status": "unavailable", "definitions": [], "references": []}
-    out = _with_lsp(workdir)
-    # The parser export stands; only the LSP outcome is noted for change impact coverage (F8).
-    assert {key: value for key, value in out.items() if key != "producers"} == PARSER
-    assert out["producers"] == {"lsp": {"status": "unavailable", "languages": []}}
-    assert "producers" not in PARSER
-    assert calls == {"worker": 1, "api": 1}
-
-
-def test_upload_without_identity_indexes_in_api_process(lsp_env, workdir):
-    calls, state = lsp_env
-    state["api"] = LSP_OK
-    _with_lsp(workdir, identity=None)
-    assert calls == {"worker": 0, "api": 1}
-
-
-def test_workspace_without_lsp_language_files_is_left_alone(lsp_env, tmp_path):
-    calls, state = lsp_env
+def test_languages_in_a_tree_ignore_dependencies(lsp_env, workdir, tmp_path):
+    assert jobs.languages_in(workdir) == ["php"]
     other = tmp_path / "go-only"
-    other.mkdir()
+    (other / "vendor").mkdir(parents=True)
     (other / "main.go").write_text("package main")
-    (other / "vendor").mkdir()
-    (other / "vendor" / "X.php").write_text("<?php")  # dependency trees do not count
-    assert jobs.enrich_export(PARSER, str(other)) is PARSER
-    assert calls == {"worker": 0, "api": 0}
-
-
-def test_worker_gets_zipped_workspace_when_no_archive_is_given(lsp_env, monkeypatch, workdir):
-    calls, state = lsp_env
-    state["worker"] = LSP_OK
-    seen = {}
-    import analyzer_worker.index_jobs as index_jobs
-
-    def worker(target, zip_data, files, languages, revision_id, commit_sha, previous=None):
-        seen["names"] = sorted(zipfile.ZipFile(io.BytesIO(zip_data)).namelist())
-        return dict(LSP_OK)
-
-    monkeypatch.setattr(index_jobs, "run_lsp_job", worker)
-    jobs.enrich_export(PARSER, workdir, identity=IDENTITY)
-    assert seen["names"] == ["app/A.php"]
-
-
-def test_identity_without_revision_skips_the_worker(lsp_env, workdir):
-    calls, state = lsp_env
-    state["api"] = LSP_OK
-    jobs.enrich_export(PARSER, workdir, identity={"project_id": "pizza"})
-    assert calls == {"worker": 0, "api": 1}
+    (other / "vendor" / "X.php").write_text("<?php")
+    assert jobs.languages_in(str(other)) == []
 
 
 # --- stored exports (speed-up plan T3-T5; spec clauses 37c-37d) ------------------------------------------
@@ -302,7 +237,7 @@ def test_api_run_is_stored_by_archive_checksum(lsp_env, workdir, export_dir):
     calls, state = lsp_env
     state["target"] = None
     state["api"] = {**LSP_OK, "languages": {"php": {"status": "partial"}}, "reuse": {"php": REUSE}}
-    _with_lsp(workdir, identity={**IDENTITY, "source_archive_sha256": SHA})
+    _references(workdir, identity={**IDENTITY, "source_archive_sha256": SHA})
     stored = export_store.load_export(SHA)
     assert stored["project_id"] == "pizza" and stored["revision_id"] == IDENTITY["revision_id"]
     assert stored["languages"]["php"] == {"status": "partial", **REUSE}
@@ -314,7 +249,7 @@ def test_run_without_archive_checksum_is_not_stored(lsp_env, workdir, export_dir
     calls, state = lsp_env
     state["target"] = None
     state["api"] = {**LSP_OK, "reuse": {"php": REUSE}}
-    _with_lsp(workdir)
+    _references(workdir)
     assert not export_dir.exists() or not list(export_dir.iterdir())
 
 
@@ -418,10 +353,10 @@ def test_worker_reuse_stored_state_goes_to_the_worker_and_its_result_is_stored(l
 
     monkeypatch.setattr(index_jobs, "run_lsp_job", worker)
     identity = {**IDENTITY, "source_archive_sha256": SHA}
-    _with_lsp(workdir, identity=identity)
+    _references(workdir, identity=identity)
     assert seen == [None] and calls["api"] == 0
     assert export_store.load_export(SHA)["languages"]["php"] == {"status": "partial", **REUSE}
-    _with_lsp(workdir, identity={**identity, "source_archive_sha256": "b" * 64})
+    _references(workdir, identity={**identity, "source_archive_sha256": "b" * 64})
     assert seen[-1] == {"php": REUSE}, "the next revision's worker run builds on the stored state"
     assert export_store.load_export("b" * 64) is not None
 

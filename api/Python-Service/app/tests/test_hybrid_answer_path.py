@@ -68,7 +68,7 @@ class FakeGraph:
 
     def hybrid_retrieve(self, *, query, collection_name=None, limit=10,
                         class_name=None, file=None, trace_id=None,
-                        graph_legs=None, join_sibling=True, apply_rerank=None):
+                        graph_legs=None, join_sibling=True, apply_rerank=None, code_names=None):
         self.calls.append({
             "query": query,
             "collection_name": collection_name,
@@ -80,6 +80,7 @@ class FakeGraph:
             "join_sibling": join_sibling,
             "apply_rerank": apply_rerank,
         })
+        self.code_names = code_names
         results, searched = self.outcomes.get(
             collection_name, ([], ["global"] if collection_name is None else [])
         )
@@ -221,13 +222,10 @@ def test_knowledge_route_filename_searches_both_plan_collections(
     _patch_plan(monkeypatch,
                 _plan(["proj_knowledge_x", "chunk_code_x"], route="knowledge"))
     fake_graph.set_outcome(
-        "proj_knowledge_x",
-        [_hit("kn:route", "proj_knowledge_x", 0.95,
-              code="POST /checkout -> PaymentController::pay")],
-    )
-    fake_graph.set_outcome(
         "chunk_code_x",
-        [_hit("code:pay", "chunk_code_x", 0.9, code="function pay() {}")],
+        [_hit("kn:route", "proj_knowledge_x", 0.95,
+              code="POST /checkout -> PaymentController::pay"),
+         _hit("code:pay", "chunk_code_x", 0.9, code="function pay() {}")],
     )
 
     resp = _post_answer({
@@ -241,14 +239,10 @@ def test_knowledge_route_filename_searches_both_plan_collections(
     assert resp.status_code == 200
     data = resp.json()
     assert data["answer"] == "the answer"
-    assert [c["collection_name"] for c in fake_graph.calls] == [
-        "proj_knowledge_x", "chunk_code_x"
-    ]
-    assert all(c["graph_legs"] == ["calls", "has_knowledge"]
-               for c in fake_graph.calls)
-    # Each plan collection is searched exactly once (sibling join disabled — the
-    # plan already enumerated the sibling as its own collection).
-    assert all(c["join_sibling"] is False for c in fake_graph.calls)
+    # Code and its knowledge are ranked in one search: the scores of two searches cannot be compared.
+    call, = fake_graph.calls
+    assert call["collection_name"] == "chunk_code_x" and call["join_sibling"] is True
+    assert call["limit"] == 20 and call["graph_legs"] == ["calls", "has_knowledge"]
     assert "STRUCT: routes table" in data["context_preview"]
     assert len(data["matches"]) == 2
 
@@ -302,11 +296,8 @@ def test_results_deduped_by_node_id_keep_best_score(monkeypatch, fake_graph):
                 _plan(["chunk_code_x", "proj_knowledge_x"], route="search"))
     fake_graph.set_outcome(
         "chunk_code_x",
-        [_hit("shared", "chunk_code_x", 0.7, code="low")],
-    )
-    fake_graph.set_outcome(
-        "proj_knowledge_x",
-        [_hit("shared", "proj_knowledge_x", 0.95, code="high")],
+        [_hit("shared", "chunk_code_x", 0.7, code="low"),
+         _hit("shared", "proj_knowledge_x", 0.95, code="high")],
     )
     resp = _post_answer({
         "query": "q", "route": "search", "filename": "x.zip",
@@ -316,8 +307,15 @@ def test_results_deduped_by_node_id_keep_best_score(monkeypatch, fake_graph):
     assert len(data["matches"]) == 1
     assert data["matches"][0]["score"] == 0.95
     assert data["matches"][0]["chunk"]["id"] == "shared"
-    assert fake_graph.calls[0]["collection_name"] == "chunk_code_x"
-    assert fake_graph.calls[1]["collection_name"] == "proj_knowledge_x"
+    assert [call["collection_name"] for call in fake_graph.calls] == ["chunk_code_x"]
+
+
+def test_only_a_collection_and_its_own_knowledge_are_searched_together():
+    revision = ["knowledge_snapshot_a", "snapshot_a"]
+    assert chat_http._plan_searches(revision) == [("snapshot_a", True)]
+    assert chat_http._plan_searches(["knowledge_snapshot_a"]) == [("knowledge_snapshot_a", False)]
+    assert chat_http._plan_searches(["snapshot_a", "knowledge_snapshot_b"]) == [
+        ("snapshot_a", False), ("knowledge_snapshot_b", False)]
 
 
 # --- chat keeps today's behavior ---------------------------------------------
@@ -394,7 +392,7 @@ def test_answer_stream_project_retrieval_parity(monkeypatch, fake_graph):
 
 # --- review findings ----------------------------------------------------------
 # M1/M2 combined: two-collection plans collapse duplicate evidence and search
-# each distinct collection exactly once.
+# both collections in one retrieval.
 
 
 def test_two_collection_plan_dedupes_node_and_sym_evidence(monkeypatch,
@@ -405,8 +403,6 @@ def test_two_collection_plan_dedupes_node_and_sym_evidence(monkeypatch,
     fake_graph.set_outcome("chunk_code_x", [
         _hit("shared", "chunk_code_x", 0.7, code="low"),
         _sym_hit(graph_key, "chunk_code_x", 0.5),
-    ])
-    fake_graph.set_outcome("proj_knowledge_x", [
         _hit("shared", "proj_knowledge_x", 0.95, code="high"),
         _sym_hit(graph_key, "proj_knowledge_x", 0.6),
     ])
@@ -423,13 +419,8 @@ def test_two_collection_plan_dedupes_node_and_sym_evidence(monkeypatch,
     assert len(sym_matches) == 1
     # Best score is kept for the collapsed sym evidence.
     assert sym_matches[0]["score"] == 0.6
-    # Exactly one per-collection retrieval (each distinct qdrant collection
-    # searched once — the sibling join is disabled because the plan enumerated
-    # both collections explicitly).
-    assert [c["collection_name"] for c in fake_graph.calls] == [
-        "chunk_code_x", "proj_knowledge_x"
-    ]
-    assert all(c["join_sibling"] is False for c in fake_graph.calls)
+    # Each collection is searched once: the code and its knowledge in one retrieval.
+    assert [(c["collection_name"], c["join_sibling"]) for c in fake_graph.calls] == [("chunk_code_x", True)]
 
 
 def test_project_trace_graph_available_true_when_graph_results(
@@ -595,3 +586,24 @@ class TestJobSummaryStructureFallback:
         assert summary is not None
         assert summary["profile"]["framework"] == "django"
         assert summary["profile"]["routes_source"] == "static"
+
+
+@pytest.mark.parametrize("body, asked", [({}, True), ({"use_remote": False}, False), ({"preview": True}, False)])
+def test_names_are_guessed_only_for_an_answer_from_the_external_model(fake_graph, monkeypatch, body, asked):
+    monkeypatch.setattr(chat_http, "code_names", lambda question: f"names for {question}")
+    chat_http._answer_context({"collection": "snapshot_a", "route": "chat", **body}, "where is it?", None)
+    assert (fake_graph.code_names() if fake_graph.code_names else None) == ("names for where is it?" if asked else None)
+
+
+def test_answer_says_index_is_improving(fake_graph, monkeypatch):
+    stage = {"stage": "embeddings", "state": "running", "done": 120, "total": 13383}
+    label = {"project_id": "shop", "revision_id": "rev_" + "a" * 32}
+    for improving in ([stage], []):
+        monkeypatch.setattr("index.revision_source.resolve_revision", lambda body: {
+            **body, "resolved_revision": {**label, "improving": improving}})
+        body = {"query": "where are refunds made", "route": "chat"}
+        answer = _post_answer(body).json()["answer"]
+        streamed = [event for event in _post_stream(body)[1] if event["type"] == "done"][0]["answer"]
+        for text in (answer, streamed):
+            assert ("still improving (embeddings: 120 of 13,383)" in text) == bool(improving)
+            assert "callers" not in text

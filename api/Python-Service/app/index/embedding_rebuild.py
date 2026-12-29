@@ -45,7 +45,7 @@ def read_status(job_id: str) -> dict[str, Any] | None:
 
 
 def activate_generation(snapshot_collection: str, generation: str) -> None:
-    """Atomically publish a complete generation and retain the prior one."""
+    """Atomically publish a complete generation, retain the prior one and end the revision's embeddings stage."""
     from telemetry.registry import default_registry
 
     def publish(current: dict | None) -> dict:
@@ -59,7 +59,9 @@ def activate_generation(snapshot_collection: str, generation: str) -> None:
         return {"active": active, "retained": retained}
 
     # One locked read-modify-write: frequent revisions must not overwrite each other's update.
-    default_registry().update_runtime_setting("cohere_embedding_generations", publish)
+    registry = default_registry()
+    registry.update_runtime_setting("cohere_embedding_generations", publish)
+    registry.embeddings_published(snapshot_collection)
 
 
 def active_generation(snapshot_collection: str) -> str | None:
@@ -138,10 +140,6 @@ def _run_rebuild_locked(lock: threading.Lock, job_id: str, filename: str, archiv
         snapshot = Snapshot.from_row(identity["project_id"], identity)
         if snapshot.collection != snapshot_collection:
             raise RuntimeError("Snapshot identity changed while the rebuild was queued")
-        if not snapshot.dirty:
-            from lsp.jobs import enrich_export
-
-            exported = enrich_export(exported, str(workdir), zip_data=archive, identity=identity)
 
         def report(stage: str, completed: int, total: int) -> None:
             write_status(

@@ -16,8 +16,11 @@ INDEXING = {"revision_id": "rev_" + "e" * 32, "state": "indexing", "collection_n
 
 
 class Registry:
-    def __init__(self, latest=LATEST):
-        self.latest = latest
+    def __init__(self, latest=LATEST, improving=()):
+        self.latest, self.improving = latest, list(improving)
+
+    def unfinished_stages(self, revision_id):
+        return self.improving
 
     def latest_ready(self, project_id):
         return self.latest if project_id == "shop" else None
@@ -84,3 +87,9 @@ def test_citation_route_refuses_an_unavailable_revision(monkeypatch):
     response = TestClient(app).post("/code-tools/read", json={"project_id": "shop", "revision": "latest",
                                                                "path": "a.go", "line": 1})
     assert response.status_code == 409 and "no indexed revision" in response.json()["detail"]
+
+
+def test_a_revision_that_is_still_being_indexed_says_so():
+    stage = {"stage": "embeddings", "state": "running", "done": 120, "total": 13383}
+    body = resolve_revision({"query": "q", "project_id": "shop", "revision": "latest"}, Registry(improving=[stage]))
+    assert body["resolved_revision"]["improving"] == [stage]

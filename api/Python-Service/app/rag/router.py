@@ -8,6 +8,7 @@ default fast path; route definitions and boundary criteria come from
 
 import json
 import logging
+import re
 import urllib.request
 import uuid
 from datetime import datetime, timezone
@@ -24,7 +25,7 @@ from semantic_router.route import Route
 from infra.settings import settings
 from guardrails.secrets import GuardrailError, redact_or_block
 from index.query_normalizer import normalize_query
-from rag.code_query_signals import specific_symbol_route
+from rag.code_query_signals import infer_code_query, specific_symbol_route
 from rag.route_registry import (
     ROUTE_DESCRIPTIONS,  # noqa: F401 — re-exported for module API compatibility
     ROUTE_ENTRIES,
@@ -96,6 +97,15 @@ def _get_qdrant() -> QdrantClient:
     return QdrantClient(**kwargs)
 
 
+def _words_decide() -> bool:
+    """Whether fixed words choose the route. Without an embedding model nothing else can. The built-in model compares
+    word pieces: it scored 45 of 48 English questions about a project, and all Persian ones, closest to small talk or
+    to nothing, and those would be answered without the code."""
+    from index.embeddings import embeddings_built_in, embeddings_off
+
+    return embeddings_off() or embeddings_built_in()
+
+
 def _active_feedback_collection() -> str | None:
     if settings.embedding_provider != "cohere":
         return FEEDBACK_COLLECTION
@@ -136,6 +146,10 @@ def submit_feedback(query: str, correct_route: str) -> dict:
             "success": False,
             "error": f"Unknown route '{correct_route}'. Valid: {ROUTE_NAMES}",
         }
+
+    if _words_decide():
+        return {"success": False, "error": "Corrections are found again by an embedding model that this installation "
+                                           "does not use. Choose Ollama or a hosted embedding provider in Settings."}
 
     try:
         embedding = encoder([query])[0]
@@ -465,7 +479,32 @@ def classify(prompt: str) -> dict:
     return result
 
 
+def _classify_by_words(prompt: str) -> dict:
+    """The route for a question that no suitable model can compare. Only small talk is ``chat``: that route never reads the
+    selected project, so any other question sent there would be answered without the code."""
+    named = specific_symbol_route(prompt)
+    bare = lambda text: re.sub(r"^\W+|\W+$", "", text).lower()  # noqa: E731
+    small_talk = next(entry["utterances"] for entry in ROUTE_ENTRIES if entry["name"] == "chat")
+    if named:
+        route = named
+    elif bare(prompt) in map(bare, small_talk):
+        route = "chat"
+    else:
+        route = "search" if infer_code_query(prompt)["intent"] == "search" else "knowledge"
+    return {
+        "route": route,
+        "confidence": 1.0 if named else 0.0,
+        "source": "deterministic_symbol" if named else "words",
+        "reason": "named code symbol boundary" if named else "chosen by fixed words",
+        "needs_clarification": False,
+    }
+
+
 def _classify(prompt: str) -> dict:
+    # 0) Without an embedding model that can tell the routes apart, fixed words decide.
+    if _words_decide():
+        return _classify_by_words(prompt)
+
     # 1) Deterministic degradation: no router, no embeddings => safe chat route.
     if not _init_router():
         return {

@@ -35,6 +35,9 @@ SET s += row.properties
 RETURN count(*) AS count
 """
 
+# For a producer that comes after the parser: only a new node gets its properties.
+_NODE_ADD_CYPHER = _NODE_UPSERT_CYPHER.replace("SET s +=", "ON CREATE SET s +=")
+
 _REL_UPSERT_CYPHER = """
 UNWIND $data AS row
 MATCH (s:Symbol {id: row.source_id})
@@ -99,6 +102,14 @@ LIMIT $limit
 """
 
 # One node per collection; producers is a JSON string (Neo4j properties cannot hold maps).
+# The PHP parser's edges that a complete language-server run did not find again.
+_PARSER_REFERENCES_DELETE_CYPHER = """
+MATCH (:Symbol {collection: $collection})-[r:REFERENCES {origin: 'php-parser'}]->()
+WITH r LIMIT $limit
+DELETE r
+RETURN count(*) AS count
+"""
+
 _COVERAGE_UPSERT_CYPHER = """
 MERGE (c:SymbolCoverage {collection: $collection})
 SET c.producers = $producers
@@ -345,13 +356,14 @@ class InspectionGraph:
     def available(self) -> bool:
         return self._get_store() is not None
 
-    def upsert_nodes(self, rows: list[dict[str, Any]]) -> int:
+    def upsert_nodes(self, rows: list[dict[str, Any]], *, keep_known: bool = False) -> int:
+        """Write nodes; with ``keep_known`` a node that exists stays as it is. Returns how many of them exist now."""
         store = self._get_store()
         if store is None or not rows:
             return 0
         try:
             result = store.structured_query(
-                _NODE_UPSERT_CYPHER, param_map={"data": rows}
+                _NODE_ADD_CYPHER if keep_known else _NODE_UPSERT_CYPHER, param_map={"data": rows}
             )
             return _first_count(result)
         except Exception as exc:  # noqa: BLE001 — graph writes degrade to counts
@@ -383,6 +395,18 @@ class InspectionGraph:
         except Exception as exc:  # noqa: BLE001 — graph writes degrade to counts
             get_exception_logger().error("Inspection graph ref upsert failed: %s", exc)
             return 0
+
+    def delete_parser_references(self, collection: str) -> int:
+        """Remove the PHP parser's REFERENCES edges of one symbol graph, in bounded batches. Raises when it cannot."""
+        store = self._get_store()
+        removed = 0
+        while store is not None:
+            count = _first_count(store.structured_query(_PARSER_REFERENCES_DELETE_CYPHER, param_map={
+                "collection": collection, "limit": _MIGRATION_BATCH}))
+            removed += count
+            if count < _MIGRATION_BATCH:
+                break
+        return removed
 
     def upsert_declaration_relations(self, rows: list[dict[str, Any]]) -> int:
         store = self._get_store()

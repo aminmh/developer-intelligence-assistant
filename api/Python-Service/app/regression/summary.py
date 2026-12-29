@@ -30,6 +30,9 @@ IMPACT_REASONS = {
     "limit_nodes": "The impact walk stopped at its node limit, so some affected code may be missing.",
     "limit_depth": "The impact walk stopped at its depth limit, so distant callers may be missing.",
     "lsp_partial": "The language server resolved only part of the references.",
+    "references_pending": "References are still being found in the background; some callers can be missing.",
+    "references_failed": "References could not be found in the background; some callers can be missing.",
+    "references_stopped": "Finding references in the background was stopped; some callers can be missing.",
     "lsp_unavailable": "No language server was available, so references come from the index alone.",
 }
 

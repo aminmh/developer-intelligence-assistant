@@ -1,4 +1,4 @@
-"""Embedding client dispatch — Ollama, OpenAI-compatible, Cohere, or Cloudflare.
+"""Embedding client dispatch — Ollama, OpenAI-compatible, Cohere, Cloudflare, built-in, or none.
 
 The embedding server is configurable via the dynamic ``embedding_base_url``
 (``embeddingBaseUrl``) setting:
@@ -7,6 +7,8 @@ The embedding server is configurable via the dynamic ``embedding_base_url``
 * ``openAICompatible`` -> ``{base}/v1/embeddings`` (LM Studio, Bionic, ...),
 * ``cohere`` -> Cohere v2 ``/embed`` with role-specific models.
 * ``cloudflareWorkersAI`` -> Cloudflare Workers AI account REST endpoint.
+* ``builtIn`` -> a small model inside this process (``index/static_model.py``).
+* ``none`` -> no request is ever sent; callers ask ``embeddings_off()`` first and use keywords.
 
 Ollama and OpenAI-compatible models come from ``ollama_embedding_model``;
 Cloudflare uses ``cloudflare_embedding_model``. The low-level ``embed_texts`` path is stdlib-only (``urllib``),
@@ -27,6 +29,13 @@ from urllib.parse import quote
 from typing import Any
 
 from infra.settings import settings
+
+
+class NoEmbeddingModel(RuntimeError):
+    """The install runs without an embedding model, and this work cannot be done without one."""
+
+    def __init__(self) -> None:
+        super().__init__("No embedding model is set. Choose an embedding provider in Settings.")
 
 
 class EmbeddingProviderError(RuntimeError):
@@ -85,9 +94,31 @@ def provider_name() -> str:
     return settings.embedding_provider
 
 
+def embeddings_off() -> bool:
+    """Whether this install was set to run without an embedding model."""
+    return provider_name() == "none"
+
+
+def embeddings_built_in() -> bool:
+    """Whether embeddings come from the small model inside this process. They take seconds for a whole project, and
+    say less about a text than those of a neural network."""
+    return provider_name() == "builtIn"
+
+
+def shared_collection(name: str) -> str:
+    """The Qdrant collection that holds the embeddings of all projects' ``name`` for the selected provider. Models with
+    vectors of their own size cannot share the one that the other providers use."""
+    return name + {"cohere": "_cohere_v5", "builtIn": "_builtin"}.get(provider_name(), "")
+
+
 def embedding_profile(role: str = "search_document") -> dict[str, Any]:
     """Describe the vector space used for a document or query embedding."""
     provider = provider_name()
+    if provider == "none":
+        return {"provider": provider, "model": None}
+    if provider == "builtIn":
+        from index import static_model
+        return {"provider": provider, "model": static_model.MODEL, "dimensions": static_model.DIMENSIONS}
     if provider == "cohere":
         model = "embed-v5.0-fast" if role == "search_query" else "embed-v5.0-pro"
         return {"provider": provider, "model": model, "dimensions": 2048}
@@ -120,6 +151,11 @@ def embed_texts(
     if input_type not in {"search_document", "search_query", "classification"}:
         raise ValueError("Unsupported embedding input_type")
     provider = provider_name()
+    if provider == "none":
+        raise NoEmbeddingModel()
+    if provider == "builtIn":
+        from index import static_model
+        return static_model.embed(texts, progress)
     try:
         if provider == "cohere":
             return _embed_cohere(texts, input_type, progress, retry_rate_limits)

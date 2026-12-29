@@ -236,7 +236,7 @@ def _retrieve(monkeypatch, qdrant, store, *, sym_exists=None, **kwargs):
                         lambda trace_id, trace: traces.append(trace))
     # Every revision in these tests is ready for retrieval.
     monkeypatch.setattr("telemetry.registry.default_registry",
-                        lambda: SimpleNamespace(is_ready_collection=lambda _name: True))
+                        lambda: SimpleNamespace(is_ready_collection=lambda _name: True, embedding_coverage=lambda _name: None))
     monkeypatch.setattr(lli.settings, "embedding_provider", "openAICompatible", raising=False)
     if sym_exists is not None:
         monkeypatch.setattr(lli, "sym_collection_exists", lambda collection: sym_exists)
@@ -753,3 +753,27 @@ class TestGuards:
 
     def test_module_default_legs_stay_calls_only(self):
         assert lli._DEFAULT_GRAPH_LEGS == ["calls"]
+
+
+def test_graph_starts_from_fused_hits(monkeypatch):
+    """The combined ranking picks the symbol to expand: "near" is first by embedding, "refund" by both together."""
+    from qdrant_client import QdrantClient
+
+    qdrant = QdrantClient(":memory:")
+    graph = lli.CodePropertyGraph()
+    monkeypatch.setattr(graph, "_get_qdrant", lambda: qdrant)
+    monkeypatch.setattr(lli, "embed_texts", lambda texts, **_kwargs: [
+        [0.1] * 4 if "near" in text else [1.0, 0.0, 0.0, 0.0] for text in texts])
+    chunks = [{**_payload("", name=name, class_fqn=f"App\\{name}", code=code), "code": code}
+              for name, code in (("near", "x();"), ("refund", "pay();"), ("caller", "y();"))]
+    graph._ingest_vectors(chunks, "snapshot_a")
+    ids = {chunk["name"]: lli._chunk_node_id(chunk) for chunk in chunks}
+    store = FakeStore()
+    store.add_calls_edge(ids["caller"], ids["refund"], "snapshot_a")
+    asked = []
+    monkeypatch.setattr(store, "_q_calls", lambda params: asked.extend(params["ids"]) or [])
+
+    _retrieve(monkeypatch, qdrant, store, query="refund", collection_name="snapshot_a", limit=1,
+              graph_legs=["calls"])
+
+    assert asked == [ids["refund"]]

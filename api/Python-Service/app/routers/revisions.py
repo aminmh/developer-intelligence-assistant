@@ -1,4 +1,4 @@
-"""Work on one indexed revision from the Knowledge base: remove, re-index, cancel and progress.
+"""Work on one indexed revision from the Knowledge base: remove, re-index, cancel, continue and progress.
 
 The paths start with ``/code-quality`` because the web server has always called them there.
 """
@@ -87,6 +87,26 @@ async def cancel_revision_index(project_id: str, revision_id: str, request: Requ
     if not (upload_stopped or queued_stopped):
         raise HTTPException(409, "This revision is not being indexed.")
     return {"cancelled": True, "revision_id": revision_id}
+
+
+@router.post("/projects/{project_id}/revisions/{revision_id}/continue-index")
+async def continue_revision_index(project_id: str, revision_id: str, request: Request) -> dict:
+    """Go on with the background stages that a user stopped, or that waited for an embedding model."""
+    from telemetry.registry import default_registry
+
+    authorize_user(request)
+    try:
+        validate_project_id(project_id)
+        validate_revision_id(revision_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project revision identity.") from exc
+    registry = default_registry()
+    item = await run_in_threadpool(registry.get_by_revision_id, project_id, revision_id)
+    if item is None:
+        raise HTTPException(404, "Project revision was not found.")
+    if not await run_in_threadpool(registry.continue_index, project_id, source_reference(item)):
+        raise HTTPException(409, "Nothing is left to continue for this revision.")
+    return {"continued": True, "revision_id": revision_id}
 
 
 @router.get("/projects/{project_id}/revisions/{revision_id}/index-progress")

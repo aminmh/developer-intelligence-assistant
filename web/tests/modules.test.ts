@@ -221,6 +221,7 @@ POST /api/code-quality/projects/:projectId/git-source/sync
 POST /api/code-quality/projects/:projectId/git-source/webhook-secret
 POST /api/code-quality/projects/:projectId/performance/targets
 POST /api/code-quality/projects/:projectId/revisions/:revisionId/cancel-index
+POST /api/code-quality/projects/:projectId/revisions/:revisionId/continue-index
 POST /api/code-quality/projects/:projectId/revisions/:revisionId/reindex
 POST /api/code/impact
 POST /api/code/index

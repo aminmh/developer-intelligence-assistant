@@ -130,7 +130,9 @@ def test_git_snapshots_index_non_php_languages_with_the_shared_pipeline(tmp_path
     ingested, graphed, maps = {}, {}, []
 
     class Graph:
-        def ingest(self, chunks, collection, snapshot=None, symbol_definitions=None, symbol_references=None, progress_callback=None):
+        def ingest(self, chunks, collection, snapshot=None, symbol_definitions=None, symbol_references=None, progress_callback=None,
+                   former_references=None, embed_missing=True):
+            assert embed_missing is False   # embeddings follow once the revision is ready
             ingested.update(chunks=chunks, definitions=symbol_definitions)
             return {"chunk_count": len(chunks), "ingested": len(chunks), "graph_nodes": len(chunks)}
 
@@ -141,6 +143,7 @@ def test_git_snapshots_index_non_php_languages_with_the_shared_pipeline(tmp_path
     monkeypatch.setattr("index.llamaindex_layer.CodePropertyGraph", Graph)
     monkeypatch.setattr("inspection.service.InspectionService", Inspection)
     monkeypatch.setattr("telemetry.snapshot.resolve_registered_revision", lambda snapshot: snapshot)
+    monkeypatch.setattr("lsp.registry.index_workspace", lambda *_a, **_k: pytest.fail("a language server ran before ready"))
     monkeypatch.setattr("index.indexing_service.IndexingService._store_repo_map",
                         staticmethod(lambda sha, chunks: maps.append((sha, len(chunks)))))
 

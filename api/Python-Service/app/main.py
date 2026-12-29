@@ -11,6 +11,7 @@ from infra.bug_reporting import capture_exception, reporter
 from index.indexing_service import indexing_service
 from index.upload_service import upload_service
 from infra.settings_store import (
+    EMBEDDING_PROVIDERS,
     RAG_CONFIG_DEFAULTS,
     SECRET_KEYS,
     MASKED_VALUE,
@@ -152,6 +153,7 @@ async def lifespan(app: FastAPI):
         while True:
             try:
                 worked = await asyncio.to_thread(service.process_one)
+                improved = not worked and await asyncio.to_thread(service.process_stage)
                 now = time.monotonic()
                 if worked:
                     # A finished job may have made an older or superseded working tree removable.
@@ -178,7 +180,7 @@ async def lifespan(app: FastAPI):
                         logging.getLogger(__name__).warning("Framework release check round failed: %s", type(exc).__name__)
                     next_framework_check = now + 600
                 await module_host.run_due(now)
-                if not worked:
+                if not worked and not improved:
                     await asyncio.sleep(2)
             except asyncio.CancelledError:
                 raise
@@ -966,7 +968,12 @@ def rag_parse_code(body: dict):
                 # instead of letting the ready registry short-circuit work.
                 force_reindex = True
             if already:
-                from index.embeddings import embedding_profile
+                from index.embeddings import embedding_profile, embeddings_off
+                from index.llamaindex_layer import vector_layout
+                if embeddings_off() and not vector_layout(QdrantClient(url=settings.qdrant_url), collection_name).keywords:
+                    # Indexed before keyword search, and there is no model to search its embeddings with.
+                    already = False
+                    force_reindex = True
                 expected_size = embedding_profile("search_document").get("dimensions")
                 actual_size = collection_vector_size(collection_name)
                 if expected_size and actual_size and actual_size != expected_size:
@@ -1085,8 +1092,8 @@ def _coerce_setting(key: str, value):
             raise HTTPException(status_code=400, detail="Assessment request token limit must be a whole number between 0 and 10000000.")
         return value
     if key == "embeddingProvider":
-        if value not in {"ollama", "openAICompatible", "cohere", "cloudflareWorkersAI"}:
-            raise HTTPException(status_code=400, detail="embeddingProvider must be ollama, openAICompatible, cohere, or cloudflareWorkersAI")
+        if value not in EMBEDDING_PROVIDERS:
+            raise HTTPException(status_code=400, detail=f"embeddingProvider must be one of {', '.join(EMBEDDING_PROVIDERS)}")
         return value
     if key == "logDeletionMode":
         return value if value in {"soft", "hard"} else default
@@ -1160,8 +1167,8 @@ def update_settings(body: dict):
             status_code=400,
             detail="contextPreviewMode must be one of off, inline, gate",
         )
-    if "embeddingProvider" in incoming and incoming["embeddingProvider"] not in {"ollama", "openAICompatible", "cohere", "cloudflareWorkersAI"}:
-        raise HTTPException(status_code=400, detail="embeddingProvider must be ollama, openAICompatible, cohere, or cloudflareWorkersAI")
+    if "embeddingProvider" in incoming:
+        _coerce_setting("embeddingProvider", incoming["embeddingProvider"])
     updates = {}
     for key in RAG_CONFIG_DEFAULTS:
         if key not in incoming:
@@ -1617,10 +1624,11 @@ def render_template(name: str, body: dict):
     tags=["Code Intelligence"],
     summary="Search Across All Indexed Collections",
     description=(
-        "Embeds the query via Ollama and searches all Qdrant collections that "
-        "were created by parse-code indexing, enriching top vector hits with "
-        "direct callee/caller neighbours from the Neo4j property graph. Falls "
-        "back to vector-only search when the graph is unavailable."
+        "Searches all Qdrant collections that were created by parse-code "
+        "indexing by keywords and by the embedding of the query, enriching top "
+        "hits with direct callee/caller neighbours from the Neo4j property "
+        "graph. With the collection of a revision whose project allows the "
+        "external model, that model guesses names of the code to search for too."
     ),
 )
 def search_all(body: dict):
@@ -1632,12 +1640,16 @@ def search_all(body: dict):
     if not query:
         raise HTTPException(status_code=400, detail="Missing query")
 
+    from index.code_names import project_code_names
     from index.llamaindex_layer import CodePropertyGraph
+    from telemetry.registry import default_registry
 
+    revision = default_registry().ready_revision_for_collection(filter_collection or "")
     return CodePropertyGraph().hybrid_retrieve(
         query=query,
         collection_name=filter_collection,
         limit=limit,
         class_name=class_name,
         file=file,
+        code_names=(lambda: project_code_names(revision["project_id"], query)) if revision else None,
     )

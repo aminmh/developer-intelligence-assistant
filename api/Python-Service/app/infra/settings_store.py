@@ -53,6 +53,17 @@ RAG_CONFIG_DEFAULTS: Dict[str, Any] = {
     "agentIdentities": ["noreply@anthropic.com"],
 }
 
+# ``builtIn`` is the small model inside the API process (index/static_model.py).
+# ``none`` is a choice of its own: code is then found by keywords, and no embedding is made or asked for.
+EMBEDDING_PROVIDERS = ("ollama", "openAICompatible", "cohere", "cloudflareWorkersAI", "builtIn", "none")
+
+
+def default_embedding_provider() -> str:
+    """The provider of an install where nobody has chosen one in Settings (``EMBEDDING_PROVIDER`` in ``api/.env``)."""
+    configured = os.getenv("EMBEDDING_PROVIDER", "").strip()
+    return configured if configured in EMBEDDING_PROVIDERS else "ollama"
+
+
 # Fields returned masked by GET /settings. They are write-only: a PUT only
 # overwrites them when a non-empty value is supplied.
 SECRET_KEYS = {"qdrantApiKey", "llmRemoteApiKey", "cohereApiKey", "cloudflareApiToken"}
@@ -166,8 +177,8 @@ def build_config(store: SettingsStore) -> Dict[str, Any]:
         stored = store.get(key)
         if stored is not None:
             config[key] = stored
-    if store.get("embeddingProvider") is None and config.get("embeddingBaseUrl"):
-        config["embeddingProvider"] = "openAICompatible"
+    if store.get("embeddingProvider") is None:
+        config["embeddingProvider"] = "openAICompatible" if config.get("embeddingBaseUrl") else default_embedding_provider()
     if store.get("ollamaEvalModel") is None:
         config["ollamaEvalModel"] = config["ollamaLlmModel"]
     return config

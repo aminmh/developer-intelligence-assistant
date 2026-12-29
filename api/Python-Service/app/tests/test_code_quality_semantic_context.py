@@ -58,6 +58,20 @@ class FakeGraph:
                 "failure_code": self.failure_code}
 
 
+def test_only_business_rules_are_searched_with_guessed_names(monkeypatch):
+    import index.code_names as code_names
+    import index.llamaindex_layer as index_layer
+
+    graph = FakeGraph([_hit()])
+    monkeypatch.setattr(index_layer, "CodePropertyGraph", lambda: graph)
+    monkeypatch.setattr(code_names, "project_code_names", lambda project, text: f"{project}:{text}" if "refund" in text else "")
+    rules = [{"rule_id": name, "enabled": True, "category": "business_rule", "title": name, "statement": text}
+             for name, text in (("a", "refund once"), ("b", "no names for this"))]
+    retrieve_revision_context(PROJECT, REVISION, _snapshot(), ["src/PasswordController.php"], rules)
+    assert len(graph.calls) == 12
+    assert [call["code_names"]() if "code_names" in call else None for call in graph.calls] == [None] * 10 + [f"{PROJECT}:a refund once", None]
+
+
 def test_retrieval_is_bounded_and_pinned_to_selected_revision(monkeypatch):
     import index.llamaindex_layer as index_layer
 
@@ -103,6 +117,50 @@ def test_category_searches_run_before_optional_business_rule_queries(monkeypatch
     assert {row["category"] for row in evidence} >= {
         "security", "clean_code", "maintainability", "reliability", "performance",
     }
+
+
+def test_keyword_only_is_used_and_reported(monkeypatch):
+    import index.llamaindex_layer as index_layer
+
+    graph = FakeGraph([{**_hit(), "match": "keyword"}], mode="keyword_only", failure_code="embedding_unavailable")
+    monkeypatch.setattr(index_layer, "CodePropertyGraph", lambda: graph)
+
+    summary, evidence = retrieve_revision_context(PROJECT, REVISION, _snapshot(), ["src/PasswordController.php"])
+
+    assert summary["status"] == "available" and summary["failure_code"] is None
+    assert summary["embeddings_used"] is False and "embeddings were not used" in summary["reason"]
+    assert evidence and all("keyword match" in item["message"] for item in evidence)
+
+    graph.mode, graph.failure_code = "vector_only", None
+    summary, _ = retrieve_revision_context(PROJECT, REVISION, _snapshot(), ["src/PasswordController.php"])
+    assert summary["embeddings_used"] is True and summary["reason"] is None
+
+
+def test_a_query_without_a_keyword_match_keeps_what_the_others_found(monkeypatch):
+    """The embedding model is down. One rule shares no word with the code; the category searches do."""
+    import index.llamaindex_layer as index_layer
+
+    class Graph(FakeGraph):
+        def hybrid_retrieve(self, **kwargs):
+            found = super().hybrid_retrieve(**kwargs)
+            return found if "پرداخت" not in kwargs["query"] and self.results else {
+                **found, "results": [], "mode": "vector_only", "failure_detail": "Connection refused"}
+
+    graph = Graph([{**_hit(), "match": "keyword"}], mode="keyword_only", failure_code="embedding_unavailable")
+    monkeypatch.setattr(index_layer, "CodePropertyGraph", lambda: graph)
+    rules = [{"enabled": True, "rule_id": "rule-1", "category": "business_rule", "title": "پرداخت", "statement": "پرداخت سفارش"}]
+
+    def retrieve():
+        return retrieve_revision_context(PROJECT, REVISION, _snapshot(), ["src/PasswordController.php"], rules)
+
+    summary, evidence = retrieve()
+    assert summary["status"] == "available" and summary["embeddings_used"] is False and evidence
+    assert summary["query_count"] == len(graph.calls) == 11
+
+    graph.results = []
+    summary, evidence = retrieve()
+    assert (summary["status"], summary["failure_code"], evidence) == ("unavailable", "embedding_unavailable", [])
+    assert summary["diagnostic_detail"] == "Connection refused"
 
 
 def test_retrieval_discards_hits_from_other_revision_or_archive(monkeypatch):

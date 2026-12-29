@@ -106,6 +106,25 @@ class ConfigTest(unittest.TestCase):
         self.config.generate()
         self.assertEqual((self.state.STATE / "backups/api.env").read_bytes(), original_api)
 
+    def test_an_install_without_an_embedding_model_starts_with_provider_none(self):
+        self.choices["models"] = []
+        self.save_choices()
+        self.config.generate()
+        api = self.read_env("api")
+        self.assertEqual((api["EMBEDDING_PROVIDER"], api["OLLAMA_EMBED_MODEL"]), ("none", "bge-m3"))
+
+        self.choices["embedding_provider"] = "builtIn"
+        self.save_choices()
+        self.config.generate()
+        self.assertEqual(self.read_env("api")["EMBEDDING_PROVIDER"], "builtIn")
+
+        self.choices.update(models=["nomic-embed-text"], use_model=True)
+        self.save_choices()
+        self.config.generate()
+        api = self.read_env("api")
+        self.assertEqual((api["EMBEDDING_PROVIDER"], api["OLLAMA_EMBED_MODEL"]), ("", "nomic-embed-text"))
+        self.assertNotIn("use_model", self.state.load(self.state.STATE / "choices.json"), "applied once")
+
     def test_empty_credentials_are_filled(self):
         self.write_env("api", {"NEO4J_PASSWORD": "", "MINIO_ROOT_PASSWORD": ""})
         self.write_env("web", {"SESSION_SECRET": ""})

@@ -51,6 +51,8 @@ class Graph:
 
 
 class Registry:
+    gap = None
+
     def get_by_revision_id(self, project_id, revision_id):
         if project_id == "pizza" and revision_id == "rev_1":
             return dict(ROW)
@@ -60,6 +62,9 @@ class Registry:
 
     def latest_ready(self, project_id):
         return dict(ROW) if project_id == "pizza" else None
+
+    def references_gap(self, revision_id):
+        return self.gap
 
 
 def _root():
@@ -118,6 +123,13 @@ def test_service_paths_outside_the_revision_are_dropped(deps):
     deps.caller["file"] = "/etc/passwd"
     report = run_impact("pizza", "rev_1", {"symbols": ["App\\Repo::find"]})
     assert report["impacted"][0]["path"] == ""
+
+
+@pytest.mark.parametrize("gap", ["pending", "failed", "stopped"])
+def test_references_pending_is_partial(deps, monkeypatch, gap):
+    monkeypatch.setattr(Registry, "gap", gap)
+    report = run_impact("pizza", "rev_1", {"symbols": ["App\\Repo::find"]})
+    assert report["coverage"] == "partial" and f"references_{gap}" in report["coverage_reasons"]
 
 
 # --- T15: HTTP route ------------------------------------------------------------------------------

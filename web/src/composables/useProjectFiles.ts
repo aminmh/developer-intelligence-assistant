@@ -227,7 +227,7 @@ export function useProjectFiles({ triggerToast, getUploadIdentity }: UseProjectF
           await fetchFiles();
         } else if (status.status === 'error') {
           clearInterval(poll);
-          triggerToast(status.error || 'Embedding failed. Check the API service and retry.', false);
+          triggerToast(status.error || 'Indexing failed. Check the API service and retry.', false);
           parsingFileId.value = null;
         } else if (Date.now() - lastChange > INDEX_STALL_MS) {
           clearInterval(poll);

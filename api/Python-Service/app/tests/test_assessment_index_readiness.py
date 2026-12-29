@@ -14,8 +14,9 @@ REVISION = "rev_" + "b" * 32
 SNAPSHOT = Snapshot(PROJECT, "a" * 40, "c" * 64, revision_id=REVISION)
 
 
-def registry_for(snapshot, archive="source.zip"):
-    return SimpleNamespace(get_by_revision_id=lambda *_: snapshot, archive_key=lambda *_: archive)
+def registry_for(snapshot, archive="source.zip", improving=()):
+    return SimpleNamespace(get_by_revision_id=lambda *_: snapshot, archive_key=lambda *_: archive,
+                           unfinished_stages=lambda *_: improving)
 
 
 def test_unindexed_and_pending_revisions_do_not_probe_backends():
@@ -53,6 +54,14 @@ def test_readiness_requires_matching_persisted_revision_indexes(monkeypatch, exi
             "project_id": PROJECT, "revision_id": REVISION, "commit_sha": SNAPSHOT.commit_sha,
             "source_archive_sha256": SNAPSHOT.source_archive_sha256, "collection": SNAPSHOT.collection, "dirty": False,
         }
+
+
+def test_unfinished_stage_blocks():
+    snapshot = {**SNAPSHOT.metadata(), "state": "ready", "collection_name": SNAPSHOT.collection}
+    improving = [{"stage": "embeddings", "state": "running", "done": 120, "total": 13383}]
+    result = assessment_index_readiness(PROJECT, REVISION, registry_for(snapshot, improving=improving))
+    assert (result["ready"], result["status"]) == (False, "index_improving")
+    assert "embeddings: 120 of 13,383" in result["reason"]
 
 
 def test_backend_failure_is_distinct_from_absent_index(monkeypatch):

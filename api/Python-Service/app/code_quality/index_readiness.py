@@ -1,4 +1,5 @@
 """Check the selected revision's persisted index before assessment starts."""
+from telemetry.registry import describe_stages
 from telemetry.snapshot import Snapshot, source_filter, source_reference
 
 
@@ -26,6 +27,13 @@ def assessment_index_readiness(project_id, revision_id, registry):
     if not registry.archive_key(project_id, source_reference(snapshot)):
         return {**result, "status": "source_required",
                 "reason": "The source archive is missing. Upload and index this revision again in Knowledge Base before assessment."}
+    improving = registry.unfinished_stages(revision_id)
+    if improving:
+        # Scores of one project are compared with each other, so each is made from a finished index.
+        left = describe_stages(improving)
+        return {**result, "status": "index_improving",
+                "reason": f"This revision is usable, but its index is still improving ({left}). Assessment starts from a "
+                          "finished index. Follow the progress in Knowledge Base, then check again."}
     from index.llamaindex_layer import CodePropertyGraph
     from qdrant_client.models import FieldCondition, Filter, MatchValue
 

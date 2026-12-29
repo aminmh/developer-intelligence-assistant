@@ -1,7 +1,13 @@
 from telemetry.http import project_scope
 
 
+STAGE = {"stage": "embeddings", "state": "running", "done": 1, "total": 5, "error": None}
+
+
 class FakeRegistry:
+    def index_stages(self):
+        return {"rev_" + "a" * 32: [STAGE], "rev_" + "b" * 32: [STAGE]}
+
     def revisions_by_project(self):
         return {
             "pizza": [
@@ -24,6 +30,7 @@ def test_ready_revision_without_vectors_is_not_indexed():
     assert pizza["indexed"] is True
     assert [rev["indexed"] for rev in pizza["revisions"]] == [True, False]
     assert pizza["revisions"][1]["vectors_missing"] is False
+    assert [item["stages"] for item in pizza["revisions"]] == [[STAGE], []]   # only a ready revision improves
     assert pizza["revisions"][0]["requested"] == "pinned"
 
     stale = projects["Pizza"]

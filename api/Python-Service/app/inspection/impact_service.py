@@ -129,6 +129,7 @@ def run_impact(project_id: str, revision_id: str | None, args: dict[str, Any]) -
     head = RevisionRef(project_id, row["revision_id"], _collection(project_id, row), ready=True)
     query = _graph_query()
     options: dict[str, Any] = {**limits, "static_routes": _static_routes(project_id, head.revision_id)}
+    gaps = {registry.references_gap(row["revision_id"])}
     try:
         if kind == "symbols":
             report = analyze_symbols(query, head, value, **options)
@@ -138,6 +139,7 @@ def run_impact(project_id: str, revision_id: str | None, args: dict[str, Any]) -
                                   **options)
         else:
             base_row = _ready_row(registry, project_id, value)
+            gaps.add(registry.references_gap(base_row["revision_id"]))
             base = RevisionRef(project_id, base_row["revision_id"], _collection(project_id, base_row), ready=True)
             head_revision = _load_revision(project_id, head.revision_id)
             base_revision = _load_revision(project_id, base.revision_id)
@@ -147,6 +149,10 @@ def run_impact(project_id: str, revision_id: str | None, args: dict[str, Any]) -
                                        base_archive=base_revision.archive_loader, **options)
     except ImpactError as exc:
         raise ImpactRequestError(str(exc)) from exc
+    for gap in sorted(gaps - {None}):   # callers that only a language server or SCIP finds are missing
+        report["coverage_reasons"].append(f"references_{gap}")
+        if report["coverage"] == "complete":
+            report["coverage"] = "partial"
     _relativize(report, _source_root(project_id, head.revision_id))
     _add_sentry_errors(report, _sentry_errors(project_id, [
         row.get("canonical_symbol_id") for row in [*report.get("changed", []), *report.get("impacted", [])]]))

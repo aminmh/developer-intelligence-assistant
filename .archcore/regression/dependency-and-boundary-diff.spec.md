@@ -51,9 +51,10 @@ Not covered: building the symbol graph (@.archcore/agent-tools/change-impact-ana
 1. IF graph edges are missing for either revision, THEN the report MUST list `module_dependencies` in `partial` and add no boundary finding.
 2. IF the impact walk was truncated, THEN the structure differ MUST still diff full revision edges and say so in `notes`.
 3. IF a boundary rule has an invalid pattern, THEN the rules API MUST refuse it with the pattern error.
+4. IF the background search for references of either revision is unfinished, failed or stopped, THEN the structure differ MUST report `module_dependencies` as unavailable with that reason (@.archcore/knowledge-base/staged-indexing.spec.md clause 26).
 
 ## Conformance
 
 Given rule `forbid Controller -> Repository` and a candidate controller that newly calls a repository, When the check runs, Then `boundary_findings` cites the rule, and an agent verification returns `block` for severity `error`.
 
-Check map: `test_regression_structure_diff.py` (1–5, 12, F1–F2), `test_regression_boundaries.py` (6–10, 13, F3), `test_regression_check.py -k new_packages` (11).
+Check map: `test_regression_structure_diff.py` (1–5, 12, F1–F2, F4), `test_regression_boundaries.py` (6–10, 13, F3), `test_regression_check.py -k new_packages` (11).

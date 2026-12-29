@@ -108,12 +108,30 @@ def _graph_edges(project_id: str, row: dict[str, Any]) -> list[dict[str, Any]] |
         return None
 
 
+def _references_gap(row: dict[str, Any]) -> str | None:
+    from telemetry.registry import default_registry
+
+    return default_registry().references_gap(row["revision_id"])
+
+
+# A revision with a language server's edges and one without always differ, whatever changed in the source.
+_GAPS = {"pending": "References of the {side} revision are still being found in the background. Run the check again "
+                    "when its index is complete.",
+         "failed": "References of the {side} revision could not be found. They are tried again in the background.",
+         "stopped": "Finding references of the {side} revision was stopped. Re-index it to compare its dependencies."}
+
+
 def structure(project_id: str, base_row: dict[str, Any], candidate_row: dict[str, Any], *, modules: list[Any],
               roles: list[Any], prefix: str, rules: list[dict[str, Any]],
-              edges: Callable[[str, dict[str, Any]], list[dict[str, Any]] | None] = _graph_edges) -> dict[str, Any]:
+              edges: Callable[[str, dict[str, Any]], list[dict[str, Any]] | None] = _graph_edges,
+              references_gap: Callable[[dict[str, Any]], str | None] = _references_gap) -> dict[str, Any]:
     """The report's ``module_edges`` and ``boundary_findings``, or ``unavailable`` with the reason (F1)."""
     from regression.boundaries import evaluate
 
+    for side, row in (("candidate", candidate_row), ("base", base_row)):
+        gap = references_gap(row)
+        if gap:
+            return {"state": "unavailable", "reason": _GAPS[gap].format(side=side)}
     before, after = edges(project_id, base_row), edges(project_id, candidate_row)
     if before is None or after is None:
         side = "base" if before is None else "candidate"

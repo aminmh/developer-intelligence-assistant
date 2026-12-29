@@ -1,7 +1,7 @@
 from pydantic import BaseModel
 import os
 
-from infra.settings_store import settings_store
+from infra.settings_store import default_embedding_provider, settings_store
 from infra.log_paths import configured_log_dir
 
 CONTEXT_PREVIEW_MODES = {"off", "inline", "gate"}
@@ -180,7 +180,7 @@ class RuntimeSettings:
                 return configured
             # Preserve pre-provider UI config which selected OpenAI-compatible
             # embeddings by setting a base URL.
-            return "openAICompatible" if self.embedding_base_url else "ollama"
+            return "openAICompatible" if self.embedding_base_url else default_embedding_provider()
         if name == "ollama_eval_model":
             return self.ollama_llm_model
         value = getattr(self._env, name)

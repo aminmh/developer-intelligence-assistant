@@ -41,6 +41,7 @@ Assessment revision selection includes Knowledge Base uploads and registered sou
 17. WHEN listing revision options, the UI MUST show working-tree revisions as disabled and never select one by default.
 18. WHEN checking a working-tree revision, the precheck MUST block assessment with status `working_tree_unavailable` and its reason.
 19. WHEN reusing vectors from earlier revisions, the indexer MUST read only each revision's active Cohere generation, never a retained one.
+20. WHILE a ready revision has a pending or running index stage, the precheck MUST block assessment with status `index_improving` and that stage's done and total counts. [assumption: the user has not yet decided whether an assessment may start earlier]
 
 ## Constraints & Invariants
 
@@ -56,5 +57,7 @@ Project and commit scope distinguish revisions. The API verifies project, revisi
 6. IF the directory archive exceeds its metadata preview limit and no indexed paths are available, THEN the API MUST report unavailable folder choices.
 
 ## Conformance
+
+Clause 20: `test_assessment_index_readiness.py::test_unfinished_stage_blocks`. The stages are defined in @.archcore/knowledge-base/staged-indexing.spec.md.
 
 Regression checks cover uploads without snapshots, revision identity isolation, missing vectors or graph symbols, unavailable backends, authorization, and rejection before assessment work.

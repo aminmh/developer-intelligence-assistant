@@ -51,7 +51,7 @@ def _take_worker_lock(registry, project_id: str, reference: str, handle, *,
     * lock free: take it;
     * another revision's job holds it: that job never touches this revision's data, and while it holds
       the lock no job for this revision can start, so removal goes on without the lock (False);
-    * this revision's own job holds it: cancel it (it stops between batches) and wait for the lock.
+    * this revision's own job or stage holds it: cancel it (it stops between batches) and wait for the lock.
     """
     def free() -> bool:
         try:
@@ -103,12 +103,14 @@ def remove_revision(project_id: str, revision_id: str) -> bool:
                     with registry._connect() as db:
                         db.execute("BEGIN IMMEDIATE")
                         if not holds_worker and db.execute(
-                                "SELECT 1 FROM index_jobs WHERE project_id=? AND commit_sha=? AND state='running'",
-                                (project_id, reference)).fetchone():
+                                "SELECT 1 FROM index_jobs WHERE project_id=? AND commit_sha=? AND state='running' "
+                                "UNION SELECT 1 FROM index_stages WHERE project_id=? AND commit_sha=? AND state='running'",
+                                (project_id, reference, project_id, reference)).fetchone():
                             # The other job finished and the worker took this revision before it was marked.
                             raise RevisionBusy("The indexing job for this revision just started. Retry in a minute.")
                         db.execute("UPDATE snapshots SET state='deleting', updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND revision_id=?", (project_id, revision_id))
                         db.execute("DELETE FROM index_jobs WHERE project_id=? AND commit_sha=?", (project_id, reference))
+                        db.execute("DELETE FROM index_stages WHERE project_id=? AND commit_sha=?", (project_id, reference))
 
                     graph = CodePropertyGraph()
                     qdrant = graph._get_qdrant()

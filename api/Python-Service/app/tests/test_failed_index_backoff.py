@@ -76,3 +76,27 @@ def test_a_cancelled_revision_is_not_paused(world):
         registry.cancel_index("shop", commit)
         registry.finish_job("shop", commit, success=False)
         assert registry.queue_source_index("shop", commit) is True
+
+
+def _run_stage(registry, commit, state, **kwargs):
+    assert registry.claim_stage() == ("shop", commit, "embeddings")
+    registry.end_stage("shop", commit, "embeddings", state, **kwargs)
+
+
+def test_embeddings_stage_backs_off(world):
+    registry, service = world
+    commit = "d" * 40
+    service.upload_git_snapshot("shop", commit, archive())
+    registry.claim_job()
+    registry.finish_job("shop", commit, success=True, embeddings=(0, 5))
+    registry.end_stage(*registry.claim_stage(), "complete")   # references come first
+    for _ in range(3):
+        _run_stage(registry, commit, "failed", error="model stopped")
+    assert registry.claim_stage() is None, "paused for 10 minutes, and the revision stays usable"
+    assert registry.get("shop", commit)["state"] == "ready"
+
+    with registry._connect() as db:
+        db.execute("UPDATE index_stages SET updated_at=datetime('now', '-11 minutes')")
+    _run_stage(registry, commit, "failed", error="daily limit", progressed=True)
+    _run_stage(registry, commit, "complete")       # a run that made embeddings starts the pauses again
+    assert registry.claim_stage() is None

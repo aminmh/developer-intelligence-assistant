@@ -32,9 +32,9 @@ import subprocess
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from lsp.client import LspClient, LspConnectionError, LspTimeoutError
 
@@ -104,6 +104,9 @@ class _Symbol:
     end: int            # 1-based last line of the full range
 
 
+MIN_RUN_SECONDS = 30.0  # with less time left, a run that was stopped is not continued
+
+
 @dataclass
 class _Run:
     root: Path
@@ -121,6 +124,13 @@ class _Run:
     window: float = 0.0  # seconds left when reference collection started
     servers: int = 1
     lines: Dict[str, List[str]] = field(default_factory=dict)
+    # Told how many definitions are answered and how many there are; False asks the run to stop.
+    control: Optional[Callable[[int, int], bool]] = None
+    stopped: bool = False
+    symbols_cut: bool = False  # the run ended before every file's symbols were read
+    cut_files: Set[str] = field(default_factory=set)  # changed files whose use sites were not all looked up
+    total: int = 0             # definitions of the revision
+    reused: int = 0            # those answered by an earlier run
 
     def token(self, relpath: str, rng: Dict[str, Any]) -> str:
         """Source text at a single-line LSP range ('' when the range spans lines)."""
@@ -134,7 +144,10 @@ class _Run:
     reasons: List[str] = field(default_factory=list)
 
     def out_of_time(self) -> bool:
-        return time.monotonic() >= self.deadline
+        """The run must end: its time is over, or ``control`` asked for it. Checked before every request."""
+        if self.control is not None and not self.stopped:
+            self.stopped = not self.control(min(self.total, self.reused + len(self.queried)), self.total)
+        return self.stopped or time.monotonic() >= self.deadline
 
     def retry_reserve(self) -> float:
         """Seconds before the deadline kept for the waiting retries."""
@@ -147,6 +160,8 @@ class _Run:
         return time.monotonic() >= self.deadline - self.retry_reserve()
 
     def limit(self, reason: str) -> None:
+        if self.stopped and reason == "run_timeout":
+            reason = "stopped"
         if reason not in self.reasons:
             self.reasons.append(reason)
 
@@ -278,19 +293,28 @@ def _enclosing(scopes: List[_Symbol], line: int) -> Optional[_Symbol]:
 
 
 def _prepare(adapter: Any, argv: List[str], settings: Dict[str, Any], root: Path,
-             env: Dict[str, str], timeout: float) -> Optional[str]:
-    """Run the adapter's prepare command; returns an error text or None."""
+             env: Dict[str, str], timeout: float, ended: Callable[[], bool] = lambda: False) -> Optional[str]:
+    """Run the adapter's prepare command until it is done or the run has ``ended``; returns an error text or None."""
     command = adapter.prepare_argv(argv, settings) if hasattr(adapter, "prepare_argv") else None
     if not command:
         return None
     try:
-        proc = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return f"prepare step timed out after {timeout:g}s"
+        proc = subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     except OSError as exc:
         return f"prepare step could not start: {exc}"
+    deadline = time.monotonic() + timeout
+    with proc:
+        while True:
+            try:
+                output, errors = proc.communicate(timeout=1)
+                break
+            except subprocess.TimeoutExpired:
+                late = time.monotonic() >= deadline
+                if late or ended():
+                    proc.kill()
+                    return f"prepare step timed out after {timeout:g}s" if late else "The run ended in its prepare step."
     if proc.returncode != 0:
-        return f"prepare step exited {proc.returncode}: {(proc.stderr or proc.stdout).strip()[:300]}"
+        return f"prepare step exited {proc.returncode}: {(errors or output).strip()[:300]}"
     return None
 
 
@@ -302,8 +326,13 @@ def index_workspace(
     limits: Optional[IndexLimits] = None,
     client_factory: Any = LspClient,
     previous: Optional[Dict[str, Any]] = None,
+    spent: float = 0.0,
+    control: Optional[Callable[[int, int], bool]] = None,
 ) -> Dict[str, Any]:
     """Index one extracted revision with a language server. Never raises.
+
+    ``spent`` seconds of the run time are already used by earlier runs on this revision. ``control`` can stop
+    the run; what it found until then is returned, and the next run continues from its ``reuse`` state.
 
     ``server_argv`` is the full server command (interpreter, binary, args). ``previous`` is
     an earlier run's ``reuse`` state: its answers for unchanged files are kept, and only the
@@ -313,10 +342,15 @@ def index_workspace(
     ``reuse`` is the state the next run builds on (``lsp.export_store``).
     """
     limits = limits or IndexLimits()
+    limits = replace(limits, run_timeout=max(0.0, limits.run_timeout - spent))
     root_path = Path(root).resolve()
     result: Dict[str, Any] = {"name": "lsp", "origin": ORIGIN, "language": language_id, "status": "unavailable",
                               "definitions": [], "references": [], "truncated": False, "stats": {},
                               "limits_reached": []}
+    if spent and limits.run_timeout < MIN_RUN_SECONDS:
+        # Preparing the server would use all of it.
+        result.update(status="partial", truncated=True, limits_reached=["run_timeout"])
+        return result
     if not root_path.is_dir():
         result["reason"] = "Revision root is not a directory."
         return result
@@ -327,7 +361,7 @@ def index_workspace(
     home = tempfile.mkdtemp(prefix=f"lsp-index-{language_id}-")
     client = None
     started = time.monotonic()
-    run = _Run(root=root_path, limits=limits, deadline=started + limits.run_timeout)
+    run = _Run(root=root_path, limits=limits, deadline=started + limits.run_timeout, control=control)
     try:
         env = isolated_env(home)
         settings = adapter.index_settings()
@@ -338,7 +372,7 @@ def index_workspace(
             result.update(status="complete", reason="No source files for this language.")
             return result
 
-        error = _prepare(adapter, server_argv, settings, root_path, env, limits.prepare_timeout)
+        error = _prepare(adapter, server_argv, settings, root_path, env, limits.prepare_timeout, run.out_of_time)
         if error:
             result["reason"] = error
             return result
@@ -363,6 +397,7 @@ def index_workspace(
         definitions = _limit_definitions(symbols, run)
         order, reuse = _plan_reuse(definitions, previous, files, root_path, run,
                                    by_call_site=client.supports("definition"))
+        run.total, run.reused = len(definitions), len(reuse.reused)
         run.stats["symbols_s"], mark = round(time.monotonic() - mark, 2), time.monotonic()
         extra = _start_extra_servers(limits.servers - 1, adapter, server_argv, language_id, settings, root_path,
                                      limits, client_factory) if limits.servers > 1 else []
@@ -396,9 +431,13 @@ def index_workspace(
         covered = (run.queried | reuse.reused) & {_key(symbol) for symbol in definitions}
         if len(covered) < len(definitions):
             run.limit("not_queried")  # clause 37g: complete only when every definition is queried or reused
-        result["reuse"] = {"files": reuse.files, "queried": sorted(covered),
-                           "references": [{**{k: v for k, v in r.items() if k != "_target"}, "target": r["_target"]}
-                                          for r in references if r.get("_target")]}
+        if not (run.symbols_cut and previous):
+            # Without all definitions, references an earlier run found look as if their target were gone.
+            # A cut file is left out, so the next run sees it as changed and looks up all of its use sites.
+            result["reuse"] = {"files": {path: digest for path, digest in reuse.files.items() if path not in run.cut_files},
+                               "queried": sorted(covered),
+                               "references": [{**{k: v for k, v in r.items() if k != "_target"}, "target": r["_target"]}
+                                              for r in references if r.get("_target")]}
         run.stats["definitions"] = len(records)
         run.stats["references"] = len(references)
         run.stats["prepare_s"] = round(prepared - started, 2)
@@ -430,6 +469,7 @@ def _collect_symbols(client: Any, adapter: Any, files: List[Path], run: _Run):
     for path in files:
         if run.out_of_time():
             run.limit("run_timeout")
+            run.symbols_cut = True
             break
         relpath = path.relative_to(run.root).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -564,12 +604,14 @@ def _collect_call_sites(clients: List[Any], sites: List[_Site], definitions: Lis
     for symbol in definitions:
         at.setdefault((symbol.file, symbol.line), []).append(symbol)
     constructors = {d.owner: d for d in definitions if d.kind == "method" and d.name == "__construct"}
+    looked_up: Set[int] = set()
 
     def handle(client: Any, opened: "_OpenFile", site: _Site) -> Optional[str]:
         if run.out_of_time():
             run.limit("run_timeout")
             return "stop"
         with run.lock:
+            looked_up.add(id(site))
             run.stats["definition_requests"] += 1
         try:
             locations = client.definition(opened.uri(site.file), site.line, site.character,
@@ -618,6 +660,7 @@ def _collect_call_sites(clients: List[Any], sites: List[_Site], definitions: Lis
         return None
 
     _drain(clients, sites, run, handle)
+    run.cut_files = {site.file for site in sites if id(site) not in looked_up}
     return references
 
 

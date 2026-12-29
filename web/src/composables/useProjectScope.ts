@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue';
 import { makeRequest } from '../ui/makeRequest';
 import type { RevisionView } from '../utils/chatRevisions';
+import type { IndexStage } from '../utils/indexStages';
 
 /** A revision as the project switcher sees it. `indexed` is false when its vectors are missing. */
 export interface ScopeRevision extends RevisionView {
@@ -9,6 +10,8 @@ export interface ScopeRevision extends RevisionView {
   error_code?: string | null;
   indexed: boolean;
   vectors_missing?: boolean;
+  /** Work on the index that goes on after the revision is ready. */
+  stages?: IndexStage[];
 }
 
 export interface ScopeProject {

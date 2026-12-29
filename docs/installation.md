@@ -58,7 +58,10 @@ Start Ollama before the model stage: open Ollama or use
 and restart Ollama; restrict host access using your firewall. The final model
 probe checks the connection from inside the API container.
 
-The installer downloads the embedding model only (`bge-m3`). It downloads no
+The installer downloads the embedding model only (`bge-m3`). Answer `none` to its
+question about the embedding model to leave it out: code is then found by
+keywords, and an embedding provider can be chosen in Settings later. Ollama itself
+is still installed, for local chat models. The installer downloads no
 generation model. To chat with a local model, run `ollama pull gemma3:4b`
 yourself, or choose an external model in **Settings**.
 
@@ -235,7 +238,9 @@ chmod 600 .install/choices.json
 Edit `optional` (`outline`, `drawio`), each `hosts` entry,
 `bolt_port`, `grpc_port`, and the model list before starting. The first model is
 the fresh embedding default and the only one downloaded from the list. An
-existing `OLLAMA_EMBED_MODEL` takes precedence and is also downloaded.
+existing `OLLAMA_EMBED_MODEL` takes precedence and is also downloaded. An empty
+list (`"models": []`) installs no embedding model and sets
+`EMBEDDING_PROVIDER=none` in `api/.env`.
 
 ## Uninstall
 

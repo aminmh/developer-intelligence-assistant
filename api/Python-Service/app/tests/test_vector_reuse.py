@@ -20,7 +20,7 @@ class _Qdrant:
     def delete_collection(self, name):
         self.points.pop(name, None)
 
-    def create_collection(self, collection_name, vectors_config):
+    def create_collection(self, collection_name, vectors_config, **_kwargs):
         self.points.setdefault(collection_name, [])
 
     def create_payload_index(self, collection_name, field_name, field_schema):
@@ -108,6 +108,23 @@ def test_a_failed_lookup_falls_back_to_embedding(graph):
     qdrant.scroll = broken
     cpg._ingest_vectors([_chunk("f", "return 1")], "rev2", replace=False, reuse_from=["gone"])
     assert len(embedded) == 1 and cpg._last_vector_stats == {"embedded": 1, "reused": 0}
+
+
+def test_reads_unnamed_and_dense_layouts(graph):
+    cpg, qdrant, embedded = graph
+    cpg._ingest_vectors([_chunk("f", "return 1"), _chunk("g", "return 2")], "rev1", replace=False)
+    embedded.clear()
+    # A revision indexed before keyword search: one unnamed embedding, no keywords.
+    qdrant.points["old"] = [_Record(p.payload, p.vector["dense"]) for p in qdrant.points["rev1"]]
+
+    for source in ("rev1", "old"):
+        cpg._ingest_vectors([_chunk("f", "return 1"), _chunk("g", "return 2")], f"from-{source}",
+                            replace=False, reuse_from=[source])
+        assert embedded == [] and cpg._last_vector_stats == {"embedded": 0, "reused": 2}
+        assert [p.vector["dense"] for p in qdrant.points[f"from-{source}"]] == [
+            p.vector["dense"] for p in qdrant.points["rev1"]]
+    assert layer.stored_embedding({"": [1.0], "keywords": object()}) == [1.0]  # a point without a name in a named reply
+    assert layer.stored_embedding({"keywords": object()}) is None and layer.stored_embedding(None) is None
 
 
 def test_mixed_vector_sizes_are_never_reused():

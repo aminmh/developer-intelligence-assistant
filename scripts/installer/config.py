@@ -45,7 +45,7 @@ def validate(choices: dict) -> dict:
         raise ValueError("The mode must be local or server")
     if is_server(choices):
         return validate_server(choices)
-    if (not isinstance(choices.get("models"), list) or not choices["models"] or
+    if (not isinstance(choices.get("models"), list) or  # an empty list: no local embedding model
             any(not isinstance(m, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]*", m) for m in choices["models"])):
         raise ValueError("Invalid Ollama model name")
     endpoints = set()
@@ -137,6 +137,7 @@ def choose(edit: bool = False) -> dict:
             entry["port"] = int(input(f"{name} HTTPS port [{entry['port']}]: ").strip() or entry["port"])
         for key in ("bolt_port", "grpc_port"):
             choices[key] = int(input(f"{key} [{choices[key]}]: ").strip() or choices[key])
+        choose_embedding_model(choices)
         choose_modules(choices)
         validate(choices)
         save(path, choices)
@@ -149,6 +150,45 @@ def module_names() -> list[str]:
     body = text.split("\nmodules:\n", 1)[1]
     body = re.split(r"(?m)^(?=[a-z])", body)[0]
     return [name for name in re.findall(r"(?m)^  ([a-z][a-z-]*):$", body) if name != "core"]
+
+
+# What the installer calls the choices that need no download, and what api/.env calls them.
+NO_DOWNLOAD = {"none": "none", "built-in": "builtIn"}
+
+
+def embedding_provider(c: dict, env: dict) -> str:
+    """"none", "builtIn", or empty for a model that Ollama runs."""
+    if not c["models"]:
+        return c.get("embedding_provider", "none")
+    return env.get("EMBEDDING_PROVIDER", "") if env.get("EMBEDDING_PROVIDER") in NO_DOWNLOAD.values() else ""
+
+
+def embedding_models(c: dict) -> list[str]:
+    """The embedding models an installation downloads; none when it runs without one or with the built-in one. A
+    generation model is the operator's choice."""
+    from state import env_read
+    env = env_read(ROOT / "api/.env")
+    if embedding_provider(c, env):
+        return []
+    return sorted({c["models"][0], env.get("OLLAMA_EMBED_MODEL")} - {None, ""})
+
+
+def choose_embedding_model(choices: dict) -> None:
+    """Ask for the embedding model. The answer goes to api/.env when the configuration is written."""
+    model = (choices["models"] or defaults()["models"])[0]
+    env = env_read(ROOT / "api/.env")
+    provider = embedding_provider(choices, env)
+    current = next((name for name, value in NO_DOWNLOAD.items() if value == provider), None) \
+        or env.get("OLLAMA_EMBED_MODEL") or model
+    print("\nEmbedding model: finds code by meaning."
+          "\n  bge-m3: best results, downloads 1.2 GB; without a GPU a large project takes hours, in the background."
+          "\n  built-in: no download and no GPU, a large project takes seconds; needs an external chat model to do well."
+          "\n  none: code is found by keywords only, or choose a hosted provider in Settings later.")
+    answer = input(f"Local embedding model, built-in or none [{current}]: ").strip() or current
+    if answer.lower() in NO_DOWNLOAD:
+        choices.update(models=[], embedding_provider=NO_DOWNLOAD[answer.lower()])
+    elif answer != current or not choices["models"]:
+        choices.update(models=[answer], use_model=True)
 
 
 def choose_modules(choices: dict) -> None:
@@ -232,8 +272,14 @@ def generate() -> None:
         save(STATE / "choices.json", choices)
     api["MINIO_ROOT_USER"] = api.get("MINIO_ROOT_USER") or "devassistant"
     api["NEO4J_USER"] = api.get("NEO4J_USER") or "neo4j"
-    models = choices.get("models") or defaults()["models"]
-    api.setdefault("OLLAMA_EMBED_MODEL", models[0])
+    models = choices.get("models", defaults()["models"])
+    api.setdefault("OLLAMA_EMBED_MODEL", (models or defaults()["models"])[0])
+    if not models:
+        api["EMBEDDING_PROVIDER"] = embedding_provider(choices, api)
+    elif choices.pop("use_model", False):
+        # Applied once, like the modules: this model replaces the one, "none" or "built-in" of an earlier answer.
+        api.update(OLLAMA_EMBED_MODEL=models[0], EMBEDDING_PROVIDER="")
+        save(STATE / "choices.json", choices)
     api.update(WEB_ORIGIN=url(choices, "app"))
     web.setdefault("KEYCLOAK_ADMIN_USERNAME", "admin")
     web.setdefault("OIDC_CLIENT_ID", "developer-assistant-web")

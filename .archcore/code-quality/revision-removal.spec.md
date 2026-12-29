@@ -35,6 +35,7 @@ Remove one immutable revision and its application-owned source and index data wh
 9. WHEN retention runs, it MUST NOT remove the project's latest ready revision, a revision with an assessment report, a revision with a running deployment, a revision pinned in Project access, a Git source's last synced revision, a revision held by an active handoff hold (project-handoff-and-re-entry spec, clause 34).
 9a. (Removed with the release gate: @.archcore/release/release-gate-is-removed.adr.md.)
 10. WHEN retention runs, it MUST run between index jobs and leave a busy or failing revision for the next pass.
+11. WHEN removal of a revision with a running background index stage is requested, the service MUST stop that stage and then remove the revision and its stage records.
 
 ## Constraints & Invariants
 
@@ -47,5 +48,7 @@ Shared project settings and other revisions remain available. Runtime tables mus
 3. IF the assessment reports or the handoff holds cannot be read, THEN retention MUST select no new revision of that project in this pass, log it, and still finish interrupted removals.
 
 ## Conformance
+
+Clause 11: `test_revision_removal_hooks.py::test_removal_stops_background_stage`. A background stage does not hold the revision lock of clause 4; see @.archcore/knowledge-base/staged-indexing.spec.md.
 
 Verification covers authorization, confirmation, scoped deletion, active job exclusion, partial failure, and retry. Clause 9, and failure 3 for handoff holds: @api/Python-Service/app/tests/test_retention.py. Clause 5 for registered removals, and what each feature registers: @api/Python-Service/app/tests/test_revision_removal_hooks.py. Clause 2a: the same file, and against a real graph @api/Python-Service/app/tests/test_neo4j_integration.py. Clause 6a, and that app imports in shell scripts exist: @scripts/tests/test_scripts.py.

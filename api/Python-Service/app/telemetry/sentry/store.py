@@ -180,7 +180,9 @@ def point_id(project_id: str, issue_id: str) -> str:
 def write_exception_vectors(project_id: str, issues: list[dict[str, Any]], revisions: dict[str, dict[str, Any]], *,
                             qdrant: Any = None, embed: Callable[[list[str]], list[list[float]]] | None = None) -> int:
     """Upsert one ``runtime_exceptions`` point per issue with ``source: sentry``."""
-    if not issues:
+    from index.embeddings import embeddings_off, shared_collection
+
+    if not issues or (embed is None and embeddings_off()):
         return 0
     from qdrant_client import models
 
@@ -192,7 +194,7 @@ def write_exception_vectors(project_id: str, issues: list[dict[str, Any]], revis
         qdrant = QdrantClient(url=settings.qdrant_url)
     if embed is None:
         from index.embeddings import embed_texts as embed
-    collection = "runtime_exceptions_cohere_v5" if settings.embedding_provider == "cohere" else "runtime_exceptions"
+    collection = shared_collection("runtime_exceptions")
     frames_text = [[f.get("symbol_id") or f"{f.get('path')}:{f.get('line')}" for f in issue["frames"]] for issue in issues]
     vectors = embed([f"{i['exception_type']} {i['normalized_message']} {' '.join(t)}"
                      for i, t in zip(issues, frames_text)])

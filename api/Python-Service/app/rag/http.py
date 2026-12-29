@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import json
 import re
+from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
+from index.code_names import code_names
 from infra.bug_reporting import capture_exception
 from infra.exception_logger import get_exception_logger
 from infra.settings import CONTEXT_PREVIEW_MODES, settings
@@ -100,6 +102,18 @@ def _index_plan_for(body: dict, query: str, route: str) -> dict:
             "has_sym": False,
             "notes": ["plan error"],
         }
+
+
+def _plan_searches(collections: list[str]) -> list[tuple[str, bool]]:
+    """``(collection, join its knowledge sibling)`` for each search of a plan.
+
+    A result's ``score`` is a rank within one search, so the best hit of a second search would score as high as the
+    best of the first, however weak it is. A revision and its saved knowledge are therefore ranked in one search.
+    """
+    from index.llamaindex_layer import knowledge_sibling
+
+    joined = {sibling for name in collections if (sibling := knowledge_sibling(name)) in collections}
+    return [(name, knowledge_sibling(name) in joined) for name in collections if name not in joined]
 
 
 def _merge_plan_results(outputs: list[dict]) -> tuple[list, list[str]]:
@@ -226,6 +240,9 @@ def _answer_context(
         return [], [], extra_context
 
     is_project_route = route in PROJECT_ROUTES
+    # Only for an answer from the external model: the project's consent for it was checked before this.
+    asks_model = body.get("use_remote", True) is True and body.get("preview") is not True
+    names = partial(code_names, query) if asks_model else None
 
     # Chat + filename only (no pinned collection): chat never grounds from the
     # planned project indexes — structure text still flows through.
@@ -246,6 +263,7 @@ def _answer_context(
             class_name=class_name,
             file=file,
             trace_id=x_rag_trace_id,
+            code_names=names,
         )
         results = result.get("results", []) or []
         contexts = [(r.get("payload") or {}) for r in results]
@@ -260,6 +278,7 @@ def _answer_context(
             class_name=class_name,
             file=file,
             trace_id=x_rag_trace_id,
+            code_names=names,
         )
         results = result.get("results", []) or []
         contexts = [(r.get("payload") or {}) for r in results]
@@ -267,10 +286,8 @@ def _answer_context(
 
     # Project context + non-chat route: ground from the persisted indexes the
     # plan resolves (Qdrant collections; sym graph leg when it exists). Each
-    # plan collection is searched ONCE: ``join_sibling=False`` disables
-    # hybrid_retrieve's internal knowledge-sibling join because the planner
-    # already enumerated the sibling as its own collection — otherwise a
-    # two-collection plan would scan the knowledge collection twice.
+    # plan collection is searched ONCE: a revision and its knowledge sibling in
+    # one call that ranks them together, any other collection on its own.
     plan = _index_plan_for(body, query, route)
     plan_collections = plan.get("collections") or []
     if not plan_collections:
@@ -286,18 +303,19 @@ def _answer_context(
         graph_legs.append("sym")
 
     outputs = []
-    for col in plan_collections:
+    for col, join_sibling in _plan_searches(plan_collections):
         outputs.append(
             CodePropertyGraph().hybrid_retrieve(
                 query=query,
                 collection_name=col,
-                limit=10,
+                limit=20 if join_sibling else 10,
                 class_name=class_name,
                 file=file,
                 trace_id=x_rag_trace_id,
                 graph_legs=list(graph_legs),
-                join_sibling=False,
+                join_sibling=join_sibling,
                 apply_rerank=False,
+                code_names=names,
             )
         )
     results, searched = _merge_plan_results(outputs)
@@ -330,6 +348,7 @@ def _answer_context(
             "has_sym": bool(plan.get("has_sym")),
             "plan_notes": plan.get("notes") or [],
             "searched_collections": searched,
+            "embedding_coverage": next((out["embedding_coverage"] for out in outputs if out.get("embedding_coverage")), None),
             "vector_result_count": vector_count,
             "graph_neighbor_count": graph_count,
             "graph_context_count": graph_count,

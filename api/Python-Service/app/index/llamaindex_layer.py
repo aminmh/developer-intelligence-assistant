@@ -2,11 +2,12 @@
 
 This module ingests PHP code chunks (MCP `chunk_code` output) into:
   * Neo4j        — code symbols as `CodeSymbol` nodes, linked by `CALLS` edges.
-  * Qdrant       — embeddable text (signature + code) keyed by the SAME
-                   deterministic SHA-1 node id as the graph.
+  * Qdrant       — embeddable text (signature + code) and a keyword vector, keyed by
+                   the SAME deterministic SHA-1 node id as the graph.
 
-Retrieval is a hybrid vector + graph pipeline:
-  1. vector search in Qdrant for semantically similar symbols,
+Retrieval is a hybrid text + graph pipeline
+(@.archcore/knowledge-base/code-search-with-keywords-and-embeddings.spec.md):
+  1. embedding and keyword search in Qdrant, combined by rank; either one works alone,
   2. graph traversal to pull related evidence (one-hop neighbours, persisted
      knowledge links, and — when opted in — Tier-4 ``sym_*`` symbol edges),
   3. merge + dedup + rerank.
@@ -26,18 +27,29 @@ import logging
 import threading
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
-from index.embeddings import EmbeddingProviderError, embed_texts, get_llamaindex_embed_model
+from index import static_model
+from index.embeddings import (
+    EmbeddingProviderError, embed_texts, embeddings_built_in, embeddings_off, get_llamaindex_embed_model,
+)
+from index.keywords import KEYWORD_FORMAT, keyword_vector, query_vector
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
+    DenseVectorConfig,
+    DenseVectorNameConfig,
     Distance,
     FieldCondition,
     Filter,
     MatchText,
     MatchValue,
+    Modifier,
     PointStruct,
     PayloadSchemaType,
+    SparseVector,
+    SparseVectorParams,
     VectorParams,
 )
 
@@ -289,11 +301,11 @@ _REVISION_KNOWLEDGE_PREFIX = "knowledge_snapshot_"
 _GENERATION_SUFFIX = re.compile(r"_cohere_[0-9a-f]{32}$")
 
 
-_SHARED_GENERATION_SUFFIX = re.compile(r"_cohere_(?:v5|[0-9a-f]{32})$")
+_SHARED_GENERATION_SUFFIX = re.compile(r"(?:_cohere_(?:v5|[0-9a-f]{32})|_builtin)$")
 
 
 def _is_shared_collection(name: str) -> bool:
-    """A collection shared by all projects (or one of its Cohere generations)."""
+    """A collection shared by all projects, or its copy for Cohere or the built-in model."""
     from data_admin.ownership import SHARED_COLLECTIONS
 
     return _SHARED_GENERATION_SUFFIX.sub("", name or "") in SHARED_COLLECTIONS
@@ -439,13 +451,76 @@ def _sym_candidates_from_hits(hit_payloads: List[Dict[str, Any]]) -> List[str]:
 _LOGGER = logging.getLogger(__name__)
 
 
-def qdrant_vector_search(client: Any, collection_name: str, vector: List[float], limit: int,
-                         query_filter: Optional[Filter] = None) -> list:
-    """Nearest-neighbour search across qdrant-client versions.
+# Names of a chunk's two vectors. Collections made before keyword search hold one unnamed embedding instead.
+EMBEDDING_VECTOR = "dense"
+KEYWORD_VECTOR = "keywords"
+# Payload field with the text to embed. Only a chunk that has no embedding yet carries it (index/embedding_stage.py).
+PENDING_TEXT = "embed_text"
+# Payload field that says why such a chunk stays without an embedding: the model refused its text.
+REFUSED_TEXT = "embed_refused"
+# Reciprocal rank fusion: a hit's score is the sum of weight / (offset + rank) over both searches. Measured with
+# scripts/retrieval_eval.py on a PHP project: with equal weights, keywords push out what embeddings find for a
+# question in other words than the code's; with half the weight, they rarely do.
+_FUSION_OFFSET = 10
+_KEYWORD_WEIGHT = 0.5
+# The built-in model finds less than that by itself, so its hits weigh no more than those of the keywords.
+_BUILT_IN_KEYWORD_WEIGHT = 1.0
+# Hits each search contributes before they are combined.
+_FUSION_DEPTH = 50
+# When keywords can answer, a question waits this long for its embedding. Loading a model on a CPU takes seconds.
+QUERY_EMBEDDING_LIMIT_SECONDS = 15
+
+
+def query_to_embed(query: str, names: str) -> str:
+    """The text whose embedding is searched. The built-in model averages word pieces and cannot tell what a question
+    means, so the names guessed for the code bring it near that code; other models find more with the question alone."""
+    return f"{query} {names}" if names and embeddings_built_in() else query
+
+
+class VectorLayout(NamedTuple):
+    """Which vectors a collection holds: ``embedding`` is the vector's name, empty for the unnamed one and None
+    while no chunk has an embedding."""
+
+    embedding: Optional[str] = ""
+    keywords: bool = False
+
+
+def vector_layout(client: Any, collection_name: str) -> VectorLayout:
+    """The layout of a collection; an unreadable one counts as made before keyword search."""
+    try:
+        config = client.get_collection(collection_name).config
+        dense = config.params.vectors
+        embedding = "" if dense and not isinstance(dense, dict) else EMBEDDING_VECTOR if EMBEDDING_VECTOR in (dense or {}) else None
+        keywords = (KEYWORD_VECTOR in (config.params.sparse_vectors or {})
+                    and (config.metadata or {}).get("keyword_format") == KEYWORD_FORMAT)
+    except Exception:  # noqa: BLE001 — the search that follows reports an unreachable collection
+        return VectorLayout()
+    return VectorLayout(embedding, keywords)
+
+
+def add_embedding_vector(client: Any, collection_name: str, size: int) -> None:
+    """Make room for embeddings in a collection that was created with keywords alone."""
+    client.create_vector_name(collection_name=collection_name, vector_name=EMBEDDING_VECTOR,
+                              vector_name_config=DenseVectorNameConfig(
+                                  dense=DenseVectorConfig(size=size, distance=Distance.COSINE)))
+
+
+def stored_embedding(vector: Any) -> Optional[List[float]]:
+    """The embedding of a stored point, from the unnamed or the named layout; None when it has none."""
+    if isinstance(vector, dict):
+        vector = vector.get(EMBEDDING_VECTOR) or vector.get("")
+    return list(vector) if vector else None
+
+
+def qdrant_vector_search(client: Any, collection_name: str, vector: Any, limit: int,
+                         query_filter: Optional[Filter] = None, using: str = "") -> list:
+    """Nearest-neighbour search across qdrant-client versions; ``using`` names the vector to compare with.
 
     qdrant-client 1.16 removed ``search()``; ``query_points()`` returns the same scored points.
     """
-    extra = {"query_filter": query_filter} if query_filter is not None else {}
+    extra: Dict[str, Any] = {"query_filter": query_filter} if query_filter is not None else {}
+    if using:
+        extra["using"] = using
     if hasattr(client, "query_points"):
         return client.query_points(collection_name=collection_name, query=vector, limit=limit,
                                    with_payload=True, **extra).points
@@ -561,6 +636,29 @@ def _chunk_node_id(chunk: Dict[str, Any]) -> str:
     return node_id_for(fqn, name)
 
 
+def _symbol_identity(chunk: Dict[str, Any]) -> str:
+    """The name references use for the definition a chunk holds."""
+    return str(chunk.get("fq_symbol_name") or chunk.get("class_fqn") or chunk.get("name") or "").strip().lstrip("\\")
+
+
+def _reference_target(reference: Dict[str, Any]) -> str:
+    to_fqn = str(reference.get("to_fqn") or "").strip().lstrip("\\")
+    member = str(reference.get("to_member") or "").strip()
+    return f"{to_fqn}::{member}" if to_fqn and member else to_fqn
+
+
+def references_by_scope(references: Any) -> Dict[str, List[str]]:
+    """The names each definition refers to. Taken from the parser's export before language servers add theirs, so
+    that a chunk's embedded text does not depend on them (staged-indexing spec clause 13)."""
+    names: Dict[str, Dict[str, None]] = {}
+    for reference in references or []:
+        if isinstance(reference, dict):
+            scope, target = str(reference.get("scope") or "").strip().lstrip("\\"), _reference_target(reference)
+            if scope and target:
+                names.setdefault(scope, {})[target] = None
+    return {scope: list(targets) for scope, targets in names.items()}
+
+
 def enrich_chunks_with_symbol_index(
     chunks: List[dict],
     definitions: List[Dict[str, Any]],
@@ -597,12 +695,7 @@ def enrich_chunks_with_symbol_index(
         if not isinstance(original, dict):
             continue
         chunk = dict(original)
-        identity = str(
-            chunk.get("fq_symbol_name")
-            or chunk.get("class_fqn")
-            or chunk.get("name")
-            or ""
-        ).strip().lstrip("\\")
+        identity = _symbol_identity(chunk)
         definition = definitions_by_fqn.get(identity)
         if definition:
             chunk["symbol_identity"] = identity
@@ -619,9 +712,7 @@ def enrich_chunks_with_symbol_index(
                 reference_kinds.add(kind)
             if reference.get("unresolved"):
                 unresolved += 1
-            to_fqn = str(reference.get("to_fqn") or "").strip().lstrip("\\")
-            member = str(reference.get("to_member") or "").strip()
-            target = f"{to_fqn}::{member}" if to_fqn and member else to_fqn
+            target = _reference_target(reference)
             if target and target not in referenced:
                 referenced.append(target)
             evidence.append(
@@ -669,6 +760,10 @@ def embed_profile_key() -> str:
 
 def embed_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+# The references a chunk's text named while language servers ran before the embeddings (``ingest``).
+_FORMER_REFERENCES = "former_references"
 
 
 def build_embeddable_text(chunk: Dict[str, Any]) -> str:
@@ -856,6 +951,11 @@ def _payload(chunk: Dict[str, Any], collection_name: str) -> Dict[str, Any]:
     )
 
 
+def _shown_payload(point: Any) -> Dict[str, Any]:
+    """A stored point's payload for callers, without what only the embeddings stage needs."""
+    return {key: value for key, value in (point.payload or {}).items() if key not in (PENDING_TEXT, REFUSED_TEXT)}
+
+
 def _build_query_filter(
     class_name: Optional[str] = None,
     file: Optional[str] = None,
@@ -935,8 +1035,14 @@ class CodePropertyGraph:
         vector_collection_name: str | None = None,
         force_reindex: bool = False,
         reuse: bool = True,
+        former_references: Optional[List[Dict[str, Any]]] = None,
+        embed_missing: bool = True,
     ) -> Dict[str, Any]:
         """Ingest code chunks into the Neo4j graph and Qdrant vectors.
+
+        ``embed_missing=False`` calls no embedding model but the built-in one: a chunk without a reusable embedding is
+        stored with its keywords, and ``missing`` in the result counts those. With ``former_references``
+        (``lsp.jobs.former_references``), an embedding made from the text that named them can be reused too.
 
         ``symbol_definitions`` and ``symbol_references`` are optional facts
         from the precise PHP exporter. They enrich chunk payloads without
@@ -947,6 +1053,11 @@ class CodePropertyGraph:
         if snapshot is None and collection_name.startswith("snapshot_"):
             raise ValueError("Snapshot collections require explicit snapshot indexing")
 
+        if former_references:
+            named = references_by_scope(former_references)
+            chunks = [{**chunk, _FORMER_REFERENCES: list(dict.fromkeys(
+                [*(chunk.get("referenced_symbols") or []), *named.get(_symbol_identity(chunk), [])]))}
+                for chunk in chunks if isinstance(chunk, dict)]
         chunks = enrich_chunks_with_symbol_index(
             chunks,
             symbol_definitions or [],
@@ -981,6 +1092,7 @@ class CodePropertyGraph:
                 deduped, vector_collection_name or collection_name,
                 replace=force_reindex, progress_callback=progress_callback,
                 reuse_from=self._reuse_sources(snapshot) if reuse else None,
+                embed_missing=embed_missing,
             )
             if graph_nodes != len(deduped) or ingested != len(deduped) or embed_fails:
                 raise RuntimeError(
@@ -1233,11 +1345,9 @@ class CodePropertyGraph:
                     )
                     for record in records:
                         key = (record.payload or {}).get("embed_hash")
-                        vector = record.vector
-                        if isinstance(vector, dict):  # named vectors are not used here
-                            continue
+                        vector = stored_embedding(record.vector)
                         if isinstance(key, str) and key in wanted and vector and key not in found:
-                            found[key] = list(vector)
+                            found[key] = vector
             except Exception as exc:  # a missing or old collection only costs a re-embed
                 get_exception_logger().warning("Vector reuse lookup skipped for %s: %s", source, type(exc).__name__)
         if found:
@@ -1267,14 +1377,46 @@ class CodePropertyGraph:
             get_exception_logger().warning("Vector reuse sources unavailable: %s", type(exc).__name__)
             return []
 
+    @staticmethod
+    def _create_chunk_collection(qdrant: Any, collection_name: str, embedding_size: Optional[int]) -> None:
+        """Create the collection for keywords and, once their size is known, embeddings; keep one that already
+        has this layout."""
+        dense = {EMBEDDING_VECTOR: VectorParams(size=embedding_size, distance=Distance.COSINE)} if embedding_size else {}
+
+        def create() -> None:
+            qdrant.create_collection(
+                collection_name=collection_name,
+                vectors_config=dense,
+                sparse_vectors_config={KEYWORD_VECTOR: SparseVectorParams(modifier=Modifier.IDF)},
+                metadata={"keyword_format": KEYWORD_FORMAT},
+            )
+
+        try:
+            create()
+        except Exception:  # noqa: BLE001 — it exists, or Qdrant is down and the first upsert reports that
+            layout = vector_layout(qdrant, collection_name)
+            if layout == VectorLayout(None, True):
+                if embedding_size:
+                    add_embedding_vector(qdrant, collection_name, embedding_size)
+            elif layout != VectorLayout(EMBEDDING_VECTOR, True):
+                # Left by an index run of an older version. Every chunk is written again, so nothing is lost.
+                try:
+                    qdrant.delete_collection(collection_name)
+                    create()
+                except Exception as exc:  # noqa: BLE001 — as above
+                    get_exception_logger().warning("Could not recreate collection %s: %s", collection_name,
+                                                   type(exc).__name__)
+
     def _ingest_vectors(
         self, chunks: List[Dict[str, Any]], collection_name: str, *, replace: bool = True,
-        progress_callback=None, reuse_from: Optional[List[str]] = None,
+        progress_callback=None, reuse_from: Optional[List[str]] = None, embed_missing: bool = True,
     ) -> tuple[int, int]:
         """Embed and upsert chunk vectors; ``reuse_from`` lists collections to copy unchanged vectors from.
 
         A chunk whose embeddable text and embedding profile match a point in one of those
-        collections gets that point's vector instead of a provider call.
+        collections gets that point's vector instead of a provider call. The others are embedded, or with
+        ``embed_missing=False`` stored with keywords and the text that is still to embed. The built-in model takes
+        seconds for a whole project, so its embeddings are made at once either way.
         """
         qdrant = self._get_qdrant()
         self._last_embedding_error: str | None = None
@@ -1292,7 +1434,7 @@ class CodePropertyGraph:
         batch_bytes = 0
         ingested = 0
         embed_fails = 0
-        vector_size: Optional[int] = None
+        created = False
 
         def flush_batch() -> bool:
             nonlocal ingested, batch, batch_bytes
@@ -1317,31 +1459,35 @@ class CodePropertyGraph:
         embeddable = [(chunk, text) for chunk, text in embeddable if text.strip()]
         profile = embed_profile_key()
         hashes = {id(chunk): embed_hash(text) for chunk, text in embeddable}
-        reused = self._reusable_vectors(qdrant, reuse_from or [], profile, set(hashes.values()), collection_name)
+        former = {id(chunk): embed_hash(build_embeddable_text({**chunk, "referenced_symbols": chunk[_FORMER_REFERENCES]}))
+                  for chunk, _ in embeddable
+                  if chunk.get(_FORMER_REFERENCES, chunk.get("referenced_symbols")) != chunk.get("referenced_symbols")}
+        reused = self._reusable_vectors(qdrant, reuse_from or [], profile, {*hashes.values(), *former.values()},
+                                        collection_name)
 
-        def add_point(chunk: Dict[str, Any], embedding: List[float]) -> bool:
-            """Queue one point, flushing first when the batch is full; False once an upsert fails."""
-            nonlocal vector_size, batch_bytes
-            if vector_size is None:
-                vector_size = len(embedding)
-                try:
-                    qdrant.create_collection(
-                        collection_name=collection_name,
-                        vectors_config=VectorParams(size=vector_size, distance=Distance.COSINE),
-                    )
-                except Exception:
-                    pass
+        def add_point(chunk: Dict[str, Any], embedding: Optional[List[float]], text: str = "") -> bool:
+            """Queue one point, flushing first when the batch is full; False once an upsert fails.
+
+            Without an ``embedding`` the point keeps the ``text`` that is still to embed."""
+            nonlocal created, batch_bytes
+            if not created:
+                created = True
+                self._create_chunk_collection(qdrant, collection_name, len(embedding) if embedding else None)
                 ensure_payload_indexes(qdrant, collection_name)
+            word_ids, weights = keyword_vector(chunk)
+            vectors: Dict[str, Any] = {KEYWORD_VECTOR: SparseVector(indices=word_ids, values=weights)}
+            if embedding:
+                vectors[EMBEDDING_VECTOR] = embedding
             point = PointStruct(
                 id=_point_id_for(_chunk_node_id(chunk)),
-                vector=embedding,
+                vector=vectors,
                 payload={**_payload(chunk, collection_name), "embed_hash": hashes[id(chunk)],
-                         "embed_profile": profile},
+                         **({"embed_profile": profile} if embedding else {PENDING_TEXT: text})},
             )
             # Payload size dominates these requests; the vector estimate
             # keeps the cap safe without depending on pydantic internals.
             point_bytes = len(json.dumps(point.payload or {}, ensure_ascii=False, default=str).encode("utf-8"))
-            point_bytes += len(point.vector) * 8 + 512
+            point_bytes += (len(embedding or ()) + 2 * len(word_ids)) * 8 + 512
             if batch and (
                 len(batch) >= _QDRANT_UPSERT_MAX_POINTS
                 or batch_bytes + point_bytes > _QDRANT_UPSERT_MAX_BYTES
@@ -1354,7 +1500,7 @@ class CodePropertyGraph:
 
         missing = []
         for chunk, text in embeddable:
-            vector = reused.get(hashes[id(chunk)])
+            vector = reused.get(hashes[id(chunk)]) or reused.get(former.get(id(chunk), ""))
             if vector is not None:
                 if not add_point(chunk, vector):
                     return ingested, embed_fails
@@ -1366,6 +1512,17 @@ class CodePropertyGraph:
             progress_callback("embedding", len(embeddable) - len(missing), len(embeddable))
         completed = len(embeddable) - len(missing)
         embeddable_total = len(embeddable)
+        at_once = embed_missing or (embeddings_built_in() and static_model.installed())
+        if not embed_missing:
+            self._last_vector_stats["missing"] = 0
+        if not at_once or embeddings_off():
+            self._last_vector_stats["missing"] = len(missing)
+            for stored, (chunk, text) in enumerate(missing, completed):
+                if progress_callback and not stored % _QDRANT_UPSERT_MAX_POINTS:
+                    progress_callback("upserting", stored, embeddable_total)  # outside any try: it may stop ingest
+                if not add_point(chunk, None, text):
+                    return ingested, embed_fails
+            completed, missing = embeddable_total, []
         embeddable = missing
         batch_size = 96
         for offset in range(0, len(embeddable), batch_size):
@@ -1413,16 +1570,95 @@ class CodePropertyGraph:
 
     # --- retrieval ----------------------------------------------------------
 
+    def _embed_query(self, query: str, limit_seconds: Optional[float]) -> List[float]:
+        """Embed a question; with a limit, a model that is slow to answer raises ``TimeoutError``."""
+        model = self._get_embed_model()
+        if limit_seconds is None:
+            return model.get_query_embedding(query)
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            return pool.submit(model.get_query_embedding, query).result(timeout=limit_seconds)
+        except FutureTimeout as exc:
+            raise TimeoutError(f"The embedding model did not answer within {limit_seconds:g} seconds") from exc
+        finally:
+            pool.shutdown(wait=False)
+
+    def _text_search(
+        self,
+        qdrant: Any,
+        layouts: Dict[str, VectorLayout],
+        query_vec: Optional[List[float]],
+        query_words: tuple[List[int], List[float]],
+        limit: int,
+        query_filter: Optional[Filter] = None,
+    ) -> tuple[Dict[str, List[Dict[str, Any]]], set[str]]:
+        """The best ``limit`` hits of each collection, and the collections that could not be searched.
+
+        ``query_vec`` is None when the question has no embedding, and ``query_words`` is empty when keywords
+        are not used. Without keywords the score is the similarity. With them it is a rank score between
+        0 and 1, where 1 is first in every search that ran; ranks are taken over all collections together.
+        """
+        words = SparseVector(indices=query_words[0], values=query_words[1]) if query_words[0] else None
+        depth = max(limit, _FUSION_DEPTH) if words else limit
+        by_embedding: List[tuple[str, Any]] = []
+        by_keyword: List[tuple[str, Any]] = []
+        failed: set[str] = set()
+        for name, layout in layouts.items():
+            searches = []
+            if query_vec is not None and layout.embedding is not None:
+                searches.append((by_embedding, query_vec, layout.embedding))
+            if words and layout.keywords:
+                searches.append((by_keyword, words, KEYWORD_VECTOR))
+            attempts, errors = 0, 0
+            # A filtered search that finds nothing is repeated without the filter.
+            for active_filter in ([query_filter, None] if query_filter is not None else [None]):
+                found = 0
+                for ranking, vector, using in searches:
+                    hits, search_failed = self._search(qdrant, name, vector, depth, active_filter, using)
+                    ranking.extend((name, hit) for hit in hits)
+                    found += len(hits)
+                    attempts += 1
+                    errors += int(search_failed)
+                if found:
+                    break
+            if attempts and errors == attempts:
+                failed.add(name)
+
+        rows: Dict[tuple[str, str], Dict[str, Any]] = {}
+        rankings = [(by_embedding, "embedding", 1.0)] if query_vec is not None else []
+        if words:
+            rankings.append((by_keyword, "keyword",
+                             _BUILT_IN_KEYWORD_WEIGHT if embeddings_built_in() else _KEYWORD_WEIGHT))
+        total_weight = sum(weight for *_, weight in rankings)
+        for ranking, match, weight in rankings:
+            ranking.sort(key=lambda item: float(item[1].score or 0.0), reverse=True)
+            for rank, (name, hit) in enumerate(ranking, start=1):
+                row = rows.setdefault((name, str(hit.id)), {
+                    "collection": name, "score": 0.0, "payload": {**_shown_payload(hit), "collection": name},
+                    "via_graph": False, "match": match, "similarity": None, "point_id": str(hit.id)})
+                if row["match"] != match:
+                    row["match"] = "both"
+                if match == "embedding":
+                    row["similarity"] = float(hit.score or 0.0)
+                row["score"] += (weight / total_weight * (_FUSION_OFFSET + 1) / (_FUSION_OFFSET + rank) if words
+                                 else float(hit.score or 0.0))
+        best: Dict[str, List[Dict[str, Any]]] = {name: [] for name in layouts}
+        for row in sorted(rows.values(), key=lambda item: item["score"], reverse=True):
+            if len(best[row["collection"]]) < limit:
+                best[row["collection"]].append(row)
+        return best, failed
+
     @staticmethod
     def _search(
         qdrant: QdrantClient,
         col_name: str,
-        query_vec: List[float],
+        query_vec: Any,
         limit: int,
         query_filter: Optional[Filter],
+        using: str = "",
     ) -> tuple[list, bool]:
         try:
-            return qdrant_vector_search(qdrant, col_name, query_vec, max(1, limit), query_filter), False
+            return qdrant_vector_search(qdrant, col_name, query_vec, max(1, limit), query_filter, using), False
         except Exception as exc:
             get_exception_logger().warning(
                 "Qdrant search failed for collection=%s error_type=%s",
@@ -1442,10 +1678,17 @@ class CodePropertyGraph:
         graph_legs: Optional[List[str]] = None,
         join_sibling: bool = True,
         apply_rerank: Optional[bool] = None,
+        code_names: Optional[Callable[[], str]] = None,
     ) -> Dict[str, Any]:
-        """Hybrid vector + graph retrieval with graceful vector-only fallback.
+        """Text search by keywords and embeddings, expanded through the graph.
 
-        ``graph_legs`` selects which graph-expansion legs run after vector
+        Each search works without the other. ``match`` says which one found a result, and
+        ``similarity`` is its cosine similarity (None when embeddings did not find it). ``score``
+        only orders the results of one response. ``mode`` is ``keyword_only`` when embeddings
+        found nothing or were unavailable; ``failure_code`` then says why. ``embedding_coverage``
+        (``done``, ``total``) is set while chunks of the searched revision have no embedding yet.
+
+        ``graph_legs`` selects which graph-expansion legs run after text
         search (``calls``/``has_knowledge``/``sym``). ``None`` keeps the
         default CALLS-only leg so pre-existing callers observe unchanged
         results; richer legs are opt-in. Unknown leg names raise immediately.
@@ -1459,6 +1702,9 @@ class CodePropertyGraph:
 
         ``apply_rerank`` lets callers that merge multiple collection results
         defer reranking until the complete candidate pool is available.
+
+        ``code_names`` returns likely names of the code the query asks for. The keyword search looks for
+        them too. It is called only when a searched collection has keywords.
         """
         legs = _resolve_graph_legs(graph_legs)
         qdrant = self._get_qdrant()
@@ -1549,6 +1795,9 @@ class CodePropertyGraph:
                     continue
                 target_collections.append(col.name)
         trace["searched_collections"] = target_collections
+        if graph_collection_name and graph_collection_name in target_collections and graph_collection_name.startswith("snapshot_"):
+            from telemetry.registry import default_registry
+            trace["embedding_coverage"] = default_registry().embedding_coverage(graph_collection_name)
 
         if not target_collections:
             trace["mode"] = "no_results"
@@ -1557,21 +1806,31 @@ class CodePropertyGraph:
             return {"results": [], "searched_collections": [], "mode": trace["mode"],
                     "failure_code": trace["failure_code"]}
 
+        layouts = {name: vector_layout(qdrant, name) for name in target_collections}
+        query_words: tuple[List[int], List[float]] = ([], [])
+        names = ""
+        if any(layout.keywords for layout in layouts.values()):
+            names = code_names() if code_names else ""
+            trace["code_names"] = len(names.split())
+            query_words = query_vector(f"{query} {names}")
+        query_vec: Optional[List[float]] = None
         try:
-            query_vec = self._get_embed_model().get_query_embedding(query)
+            # Without a model, only a search that keywords cannot do is reported as failed.
+            if any(layout.embedding is not None for layout in layouts.values()) and not (embeddings_off() and query_words[0]):
+                query_vec = self._embed_query(query_to_embed(query, names), QUERY_EMBEDDING_LIMIT_SECONDS if query_words[0] else None)
         except Exception as exc:
             get_exception_logger().warning(
                 "Query embedding failed error_type=%s",
                 type(exc).__name__,
             )
-            failure_detail = str(exc).strip()[:300] or type(exc).__name__
-            trace["mode"] = "vector_unavailable"
             trace["failure_code"] = "embedding_unavailable"
-            trace["failure_detail"] = failure_detail
-            record_retrieval_trace(trace_id or "", trace)
-            return {"results": [], "searched_collections": target_collections,
-                    "mode": trace["mode"], "failure_code": trace["failure_code"],
-                    "failure_detail": failure_detail}
+            trace["failure_detail"] = str(exc).strip()[:300] or type(exc).__name__
+            if not query_words[0]:
+                trace["mode"] = "vector_unavailable"
+                record_retrieval_trace(trace_id or "", trace)
+                return {"results": [], "searched_collections": target_collections,
+                        "mode": trace["mode"], "failure_code": trace["failure_code"],
+                        "failure_detail": trace["failure_detail"]}
 
         # Optional metadata filter (from extracted intent entities).
         query_filter = _build_query_filter(class_name=class_name, file=file)
@@ -1620,32 +1879,17 @@ class CodePropertyGraph:
         seen_ids: set[str] = set()
         seen_sym: set[tuple[Any, ...]] = set()
         vector_hit_payloads: List[Dict[str, Any]] = []
-        failed_searches = 0
+        hits, failed_collections = self._text_search(
+            qdrant, layouts, query_vec, query_words, candidate_limit, query_filter)
 
         for col_name in target_collections:
-            hits, search_failed = self._search(qdrant, col_name, query_vec, candidate_limit, query_filter)
-            if not hits and query_filter is not None:
-                # Filtered search found nothing — fall back to unfiltered.
-                hits, fallback_failed = self._search(qdrant, col_name, query_vec, candidate_limit, None)
-                search_failed = search_failed and fallback_failed
-            failed_searches += int(search_failed)
-
             vector_ids = []
-            for h in hits:
-                payload = dict(h.payload or {})
-                payload["collection"] = col_name
-                node_id = payload.get("node_id") or str(h.id)
+            for row in hits[col_name]:
+                node_id = row["payload"].get("node_id") or row["point_id"]
                 seen_ids.add(node_id)
                 vector_ids.append(node_id)
-                vector_hit_payloads.append(payload)
-                all_results.append(
-                    {
-                        "collection": col_name,
-                        "score": float(h.score or 0.0),
-                        "payload": payload,
-                        "via_graph": False,
-                    }
-                )
+                vector_hit_payloads.append(row["payload"])
+                all_results.append({key: value for key, value in row.items() if key != "point_id"})
                 trace["vector_result_count"] += 1
 
             if store is None or not vector_ids:
@@ -1717,11 +1961,14 @@ class CodePropertyGraph:
                 ),
                 reverse=True,
             )
-        if trace["graph_context_count"] > 0:
+        text_hits = [row for rows in hits.values() for row in rows]
+        if text_hits and all(row["match"] == "keyword" for row in text_hits):
+            trace["mode"] = "keyword_only"
+        elif trace["graph_context_count"] > 0:
             trace["mode"] = "hybrid"
         elif trace["mode"] == "hybrid":
             trace["mode"] = "vector_only"
-        if failed_searches == len(target_collections):
+        if len(failed_collections) == len(target_collections):
             trace["failure_code"] = "qdrant_search_failed"
         trace["sources"] = [
             {
@@ -1730,6 +1977,7 @@ class CodePropertyGraph:
                 "name": (r.get("payload") or {}).get("name", ""),
                 "via_graph": bool(r.get("via_graph")),
                 "score": round(float(r.get("score", 0.0)), 4),
+                "match": r.get("match"),
             }
             for r in all_results[:final_limit]
         ]
@@ -1739,12 +1987,14 @@ class CodePropertyGraph:
             "searched_collections": target_collections,
             "mode": trace["mode"],
             "failure_code": trace.get("failure_code"),
+            "failure_detail": trace.get("failure_detail"),
+            "embedding_coverage": trace.get("embedding_coverage"),
             "candidate_count": trace["vector_result_count"],
         }
 
     @staticmethod
     def _graph_neighbour_score(results: List[Dict[str, Any]]) -> float:
-        """Graph neighbours rank just below the weakest vector hit."""
+        """Graph neighbours rank just below the weakest text hit."""
         vector_scores = [r["score"] for r in results if not r.get("via_graph")]
         if not vector_scores:
             return 0.0
@@ -1854,7 +2104,7 @@ class CodePropertyGraph:
             records = qdrant.retrieve(collection_name=collection_name, ids=point_ids)
             fetched: Dict[str, Dict[str, Any]] = {}
             for rec in records:
-                p = dict(rec.payload or {})
+                p = _shown_payload(rec)
                 if p.get("node_id"):
                     fetched[p["node_id"]] = p
             return fetched

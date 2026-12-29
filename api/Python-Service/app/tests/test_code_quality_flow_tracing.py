@@ -119,6 +119,34 @@ def test_unknown_edges_and_graph_limits_mark_trace_partial():
     assert "unresolved" in summary["reason"]
 
 
+def test_a_call_the_language_server_resolved_is_no_gap():
+    chunks = [
+        _chunk("App\\Controller::create", "src/Controller.php", 10, "$_POST['value']; $service->save();",
+               unresolved_reference_count=1),
+        _chunk("App\\Service::save", "src/Service.php", 20, "$db->query($value);"),
+    ]
+    edges = [{"caller": "App\\Controller::create", "callee": "App\\Service::save", "origin": "lsp"}]
+
+    def trace(**kwargs):
+        return traces(PROJECT, REVISION, _snapshot(), chunks, BUSINESS_FILES, **kwargs)[0]
+
+    done = trace(graph_edges=edges, resolved_languages=frozenset({"php"}))
+    assert (done["status"], done["unresolved_edge_count"], done["trace_count"]) == ("complete", 0, 1)
+    assert trace(graph_edges=edges)["unresolved_edge_count"] == 1, "a partial run leaves the parser's gaps"
+    assert trace(graph_edges=edges, resolved_languages=frozenset({"typescript"}))["unresolved_edge_count"] == 1
+    assert trace(resolved_languages=frozenset({"php"}))["unresolved_edge_count"] == 1, "without the graph nothing is resolved"
+
+
+def test_the_graph_says_which_languages_are_resolved(monkeypatch):
+    from types import SimpleNamespace
+    from code_quality.flow_tracing import _resolved_languages
+
+    coverage = {"lsp": {"status": "partial", "languages": ["go", "php"], "replaced_parser": ["php"]}}
+    monkeypatch.setattr("inspection.service.InspectionService", lambda: SimpleNamespace(
+        query=SimpleNamespace(producer_coverage=lambda collection: coverage if collection == "sym_" + COLLECTION else None)))
+    assert _resolved_languages(COLLECTION) == {"php"} and _resolved_languages("other") == frozenset()
+
+
 def test_wrong_snapshot_and_missing_business_files_are_unavailable():
     summary, evidence = traces(
         PROJECT, REVISION, _snapshot(state="indexing"), [], BUSINESS_FILES,

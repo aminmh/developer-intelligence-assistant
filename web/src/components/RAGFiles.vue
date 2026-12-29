@@ -19,7 +19,7 @@ import {
   Archive,
   X,
 } from 'lucide-vue-next';
-import type { UploadedFile, RuntimeProjectRecord } from '../types';
+import type { RAGConfig, UploadedFile, RuntimeProjectRecord } from '../types';
 import { makeRequest } from '../ui/makeRequest';
 import ConfirmModal from './ConfirmModal.vue';
 import { useProjectScope } from '../composables/useProjectScope';
@@ -30,7 +30,7 @@ const props = defineProps<{
   parsingFileId: string | null;
   indexingProgress: { total: number; indexed: number; status: string; stage?: string; error?: string; graph_status?: string; graph_index_complete?: boolean; graph_nodes?: number; graph_relations?: number };
   indexedFileIds: Set<string>;
-  embeddingProvider: 'ollama' | 'openAICompatible' | 'cohere' | 'cloudflareWorkersAI';
+  embeddingProvider: RAGConfig['embeddingProvider'];
 }>();
 
 const emit = defineEmits<{
@@ -53,7 +53,7 @@ const scope = useProjectScope();
 const progressStageMessage: Record<string, string> = {
   queued: 'Queueing Cohere rebuild…',
   extracting: 'Preparing source revision…',
-  embedding: 'Embedding project chunks…',
+  embedding: 'Preparing project chunks…',
   graph_indexing: 'Checking Neo4j and writing the project graph…',
   upserting: 'Saving embeddings…',
   activating: 'Activating new embeddings…',
@@ -135,9 +135,12 @@ const indexingPercent = computed(() => (props.indexingProgress.total > 0
 const indexingLabel = computed(() => {
   const stage = props.indexingProgress.stage || props.indexingProgress.status;
   if (props.indexingProgress.total > 0) {
+    const count = `${props.indexingProgress.indexed.toLocaleString()} / ${props.indexingProgress.total.toLocaleString()}`;
+    // Only a Cohere rebuild reports stages and makes embeddings here; an upload's embeddings follow in the background.
+    if (!props.indexingProgress.stage) return `Storing chunks: ${count}`;
     if (stage === 'upserting') return 'Saving embeddings…';
     if (stage === 'activating') return 'Activating Cohere embeddings…';
-    return `Embedding chunks: ${props.indexingProgress.indexed.toLocaleString()} / ${props.indexingProgress.total.toLocaleString()}`;
+    return `Embedding chunks: ${count}`;
   }
   return progressStageMessage[stage] || 'Extracting PHP code…';
 });
@@ -242,7 +245,7 @@ const handleDeleteCancel = () => {
             </p>
           </div>
           <p v-if="indexingProgress.status === 'error' && lastIndexedId === file.id && parsingFileId !== file.id" role="alert" class="kb-rev-note" data-tone="bad">
-            <TriangleAlert aria-hidden="true" />{{ indexingProgress.error || 'Embedding failed. Check the API service and retry.' }}
+            <TriangleAlert aria-hidden="true" />{{ indexingProgress.error || 'Indexing failed. Check the API service and retry.' }}
           </p>
         </div>
 
