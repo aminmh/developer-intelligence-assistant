@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Index and search a project without a GPU or a cloud model — Developer Intelligence Assistant guide"><title>Index without a GPU · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Index without a GPU or a cloud model</h1><p class="lede">Any computer that runs the app can index a project and answer questions about it within minutes. Meaning-based search can follow in the background, come later, or be left out.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="git-sign-in.html">Sign in with Git</a><a href="workflows.html">Index and Chat</a><a href="indexing-without-gpu.html">Index without a GPU</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="jetbrains-plugin.html">JetBrains plugin</a><a href="schema.html">Database schema</a><a href="data-checks.html">Data checks</a><a href="quality.html">Code Quality</a><a href="live-checks.html">Live checks</a><a href="regression-tracker.html">Regression tracker</a><a href="coding-agents.html">Coding agents (MCP)</a><a href="agent-tests.html">Tests written by agents</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="planning.html">Planning</a><a href="project-handoff.html">Project handoff</a><a href="runtime.html">Runtime telemetry</a><a href="live-screens.html">Live screens</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#choose">Choose how code is found</a><a href="#without">Run without an embedding model</a><a href="#ask">Ask questions that find code</a><a href="#progress">Follow, stop and continue the work</a><a href="#later">Add embeddings later</a><a href="#limits">What does not work without a model</a></nav></details></header><main><div class="callout"><strong>New after Release 1.12.0.</strong> This feature comes with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/212">pull request #212</a> and is not released yet.</div>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Index and search a project without a GPU or a cloud model — Developer Intelligence Assistant guide"><title>Index without a GPU · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Index without a GPU or a cloud model</h1><p class="lede">Any computer that runs the app can index a project and answer questions about it within minutes. Meaning-based search can follow in the background, come later, or be left out.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="git-sign-in.html">Sign in with Git</a><a href="workflows.html">Index and Chat</a><a href="indexing-without-gpu.html">Index without a GPU</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="jetbrains-plugin.html">JetBrains plugin</a><a href="schema.html">Database schema</a><a href="data-checks.html">Data checks</a><a href="quality.html">Code Quality</a><a href="live-checks.html">Live checks</a><a href="regression-tracker.html">Regression tracker</a><a href="coding-agents.html">Coding agents (MCP)</a><a href="agent-tests.html">Tests written by agents</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="planning.html">Planning</a><a href="project-handoff.html">Project handoff</a><a href="runtime.html">Runtime telemetry</a><a href="live-screens.html">Live screens</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#choose">Choose how code is found</a><a href="#built-in">Use the built-in model</a><a href="#without">Run without an embedding model</a><a href="#ask">Ask questions that find code</a><a href="#progress">Follow, stop and continue the work</a><a href="#later">Add embeddings later</a><a href="#limits">What does not work without a larger model</a></nav></details></header><main><div class="callout"><strong>New after Release 1.12.0.</strong> This feature comes with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/212">pull request #212</a> and is not released yet.</div>
 
 <p>To index a project, the app reads your code and stores it in small parts. As soon as that is done, you can ask questions: parts are found by the words they contain. Two slower jobs can follow in the background:</p>
 <ul>
@@ -10,11 +10,26 @@
 <div class="table-scroll"><table>
 <thead><tr><th>Choice</th><th>Good for</th><th>Cost</th></tr></thead>
 <tbody>
+<tr><td><strong>Built-in</strong> (<code>blink-code-16M</code>)</td><td>A computer without a GPU, when an external model answers your chats</td><td>No download and no waiting: a large project takes seconds. The model is part of the app, and your code stays on the computer</td></tr>
 <tr><td><strong>None:</strong> keywords only</td><td>A small computer, or a team that asks with the names in its code</td><td>No model, no waiting</td></tr>
 <tr><td><strong>Ollama</strong> on this computer (<code>bge-m3</code>)</td><td>Questions in your own words or another language, with no code leaving the computer</td><td>1.2 GB download, about 4 GB of memory while it works, and hours in the background for a large project without a GPU</td></tr>
 <tr><td><strong>A hosted provider</strong></td><td>The same questions, without the wait</td><td>Your code is sent to that provider</td></tr>
 </tbody></table></div>
-<p><strong>One measured example:</strong> a PHP project of about 13,300 parts, on a desktop with an Intel i7-11700 and no GPU, could be used after 39 seconds. Its embeddings with <code>bge-m3</code> were projected to take 1.6 to 2.4 hours.</p>
+<p><strong>One measured example:</strong> a PHP project of about 13,300 parts, on a desktop with an Intel i7-11700 and no GPU, could be used after 39 seconds. Its embeddings with <code>bge-m3</code> were projected to take 1.6 to 2.4 hours. With the built-in model, the project and all its embeddings were ready after 44 seconds.</p>
+
+<h2 id="built-in">Use the built-in model</h2>
+<p>The built-in model is small and fast. By itself it understands little more than words. An external chat model makes the difference: it guesses names from your question, such as <code>cancelSession</code>, and the app searches for those names in both ways.</p>
+<h3>In a new installation</h3>
+<p>The installer asks for the local embedding model. Type <code>built-in</code>.</p>
+<h3>In an installation you already have</h3>
+<ol>
+<li>Open <strong>Settings &rarr; Models and providers</strong>.</li>
+<li>Under <strong>Embedding Provider</strong>, choose <strong>Built-in: fast, no GPU</strong>.</li>
+<li>Choose <strong>Test embedding</strong>. If it says that the model is missing, rebuild the API image.</li>
+<li>Choose <strong>Apply and save</strong>.</li>
+<li>Open <strong>Knowledge base &rarr; Files and indexing</strong> and choose <strong>Re-index</strong> beside each revision that was indexed with another model. For one that was indexed without a model, <strong>Add embeddings</strong> is enough.</li>
+</ol>
+<p><strong>Names are also used</strong> for business rules in the Code Quality assessment, for drafted data checks, and for suggested links between rules and code. This happens only when the project allows the external model. For suggested links, the project must also allow it for rule text.</p>
 
 <h2 id="without">Run without an embedding model</h2>
 <h3>In a new installation</h3>
@@ -38,15 +53,15 @@
 </ul>
 <p>In a test with 66 questions about that PHP project, the expected code was among the first ten results this often:</p>
 <div class="table-scroll"><table>
-<thead><tr><th>Questions</th><th>Keywords only</th><th>Keywords and embeddings</th></tr></thead>
+<thead><tr><th>Questions</th><th>None: keywords only</th><th>Built-in</th><th>Ollama (<code>bge-m3</code>)</th></tr></thead>
 <tbody>
-<tr><td>In the words of the code (26)</td><td>88%</td><td>96%</td></tr>
-<tr><td>In other words (22)</td><td>5%</td><td>59%</td></tr>
-<tr><td>In Persian (18)</td><td>6%</td><td>83%</td></tr>
-<tr><td>All 66</td><td>38%</td><td>80%</td></tr>
-<tr><td>All 66, with names guessed by an external model</td><td>67%</td><td>85%</td></tr>
+<tr><td>In the words of the code (26)</td><td>88%</td><td>96%</td><td>96%</td></tr>
+<tr><td>In other words (22)</td><td>5%</td><td>9%</td><td>59%</td></tr>
+<tr><td>In Persian (18)</td><td>6%</td><td>11%</td><td>83%</td></tr>
+<tr><td>All 66</td><td>38%</td><td>44%</td><td>80%</td></tr>
+<tr><td>All 66, with names guessed by an external model</td><td>67%</td><td>79%</td><td>85%</td></tr>
 </tbody></table></div>
-<p>This is one project and one set of questions. Yours will differ.</p>
+<p>So the built-in model is worth choosing together with an external chat model, and gains little without one. This is one project and one set of questions. Yours will differ.</p>
 
 <h2 id="progress">Follow, stop and continue the work</h2>
 <p>Under <strong>Knowledge base &rarr; Files and indexing</strong>, a revision marked <strong>Usable, improving</strong> can already be used everywhere. The line below it shows how far the background work is.</p>
@@ -65,7 +80,13 @@
 </ol>
 <p>With <strong>Cohere</strong>, use <strong>Rebuild Cohere</strong> on the same page instead.</p>
 
-<h2 id="limits">What does not work without a model</h2>
+<h2 id="limits">What does not work without a larger model</h2>
+<h3>With the built-in model</h3>
+<dl>
+<dt><strong>Wrong route?</strong> in Chat</dt><dd>Corrections cannot be saved or used. Simple word rules decide how a question is handled.</dd>
+<dt>Business rules in Chat</dt><dd>A question finds a rule only when both are in the same language.</dd>
+</dl>
+<h3>With None</h3>
 <dl>
 <dt>Suggested links between rules and code</dt><dd>They compare meaning, so the app asks you to choose a provider or link the code by hand. Searching the rules works by keywords.</dd>
 <dt><strong>Wrong route?</strong> in Chat</dt><dd>Corrections cannot be saved or used. Simple word rules decide how a question is handled.</dd>
