@@ -176,9 +176,9 @@ action is in the `just` menu under **PHP telemetry → Set up a PHP project (one
 - Labels, the Runtime network, and a read-only mount of a local library checkout are added through a
   generated `compose.indexr.yaml`, loaded by `COMPOSE_FILE` in `.env` and listed in
   `.git/info/exclude`. The project's own Compose files are not edited.
-- It refuses to run when the checkout has other uncommitted changes, because the indexed source must
-  match what runs. The generated hook manifest (`indexer-otel-hooks.json`) and its refresh stamp do
-  not count, even when the project tracks the manifest in Git. `--no-commit` stops instead of committing the Composer changes; `--no-restart`
+- Your uncommitted changes stay as they are. The committed source is what gets indexed, so Runtime may
+  show wrong lines for files you changed. It refuses only when `composer.json`, `composer.lock` or
+  `config/bundles.php` already have uncommitted changes, because it commits those files. `--no-commit` stops instead of committing the Composer changes; `--no-restart`
   leaves the restart to you.
 - After new commits, run it again: it indexes the new revision, updates `.env`, and restarts at that
   commit. Rerunning on an unchanged commit reuses the same revision.

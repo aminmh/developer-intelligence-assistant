@@ -1944,17 +1944,16 @@ def composer_auth_problem(output: str, directory: str) -> dict | None:
             "message": (f"Composer cannot read packages from {host}, a private registry listed in {directory}/composer.json (HTTP 401). "
                         "Composer asks every registry about the library's own dependencies, so this happens even though the library is on "
                         "Packagist, and a local copy of the library would not avoid it. Nothing was committed. "
-                        f"Give Composer a token for {host} on this computer, then install again. For GitLab, create a personal access token "
-                        f"with the read_api scope and run: composer config --global gitlab-token.{host} <your-token>. "
-                        "The same token lets you run composer install for this project on your machine.")}
+                        f"Give Composer a token for {host}, then install again. For GitLab, create a personal access token with the "
+                        f"read_api scope and add it to {directory}/auth.json under gitlab-token for {host}. Do not commit that file.")}
 
 
 def install_indexr_library(project_name: str, project_id: str, version: str, approve=None) -> dict:
     """Install the Indexr library in a Compose project's app with the one-step setup script, after approval.
 
     The script installs it with Composer, commits composer.json and composer.lock, writes the telemetry settings into
-    the app's .env, labels and restarts the services, and waits for indexing. It refuses a dirty checkout and changes
-    nothing in that case. A Composer HTTP 401 from a private registry is reported with what to do about it.
+    the app's .env, labels and restarts the services, and waits for indexing. Uncommitted changes are kept out of
+    that commit; it refuses only when the files it commits already have some. A Composer HTTP 401 from a private registry is reported with what to do about it.
     """
     if not isinstance(project_id, str) or not SLUG.fullmatch(project_id):
         raise SetupInputError("Project ID must be 1–128 letters, numbers, dots, dashes, or underscores.")
@@ -1989,7 +1988,7 @@ def install_indexr_library(project_name: str, project_id: str, version: str, app
         *([f"Create local development certificates under {CERT_DIR} and start the telemetry agent and Runtime ingress"] if creates_agent else []),
     ], summary=f"Project: {project_id} · {project['name']}\nPackage: {package} {version}")
     ensure_host_agent()
-    # Composer runs on the host, whose PHP and extensions can differ from the app's container: skip platform checks there.
+    # Composer runs in the project's PHP container when it can (composer-host.sh), else on this computer.
     env = {**os.environ, "COMPOSER_NO_INTERACTION": "1", "COMPOSER_BIN": str(ROOT / "scripts" / "composer-host.sh")}
     result = run(command, cwd=ROOT, env=env, capture=True, check=False, timeout=INSTALL_TIMEOUT_SECONDS,
                  on_line=report_setup_progress("Installing the Indexr library"))
