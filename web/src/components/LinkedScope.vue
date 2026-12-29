@@ -31,6 +31,6 @@ watch(() => props.projectId, async (projectId) => {
 .linked-scope { max-width: 28rem; }
 .linked-scope span { flex-shrink: 0; }
 .linked-scope b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.linked-scope select { width: auto; min-width: max-content; padding: 0 4px; color: inherit; background: transparent; border: 0; border-bottom: 1px dashed currentColor; font: inherit; cursor: pointer; appearance: auto; }
-.linked-scope option { color: initial; background: initial; }
+.linked-scope select { width: auto; min-width: max-content; padding: 0 4px; color: inherit; background: transparent; border: 0; border-bottom: 1px dashed currentColor; font: inherit; cursor: pointer; }
+.linked-scope select::picker-icon { display: inline; }
 </style>

@@ -89,6 +89,67 @@ select:not([multiple]) {
   background-size: 1rem;
 }
 
+/* Dropdown lists. Without this the browser draws them itself, and on Linux that is a square, unpadded box
+   that ignores the theme. Customizable select draws the same themed list everywhere; browsers without it
+   (Firefox, Safari) keep their own. The closed control keeps its own styles and chevron. */
+@supports (appearance: base-select) {
+  select:not([multiple]):not([size]),
+  select:not([multiple]):not([size])::picker(select) {
+    appearance: base-select;
+  }
+  select:not([multiple]):not([size]) {
+    align-items: center;
+    min-block-size: 0;
+    min-inline-size: 0;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  select::picker-icon { display: none; }
+
+  select::picker(select) {
+    min-inline-size: anchor-size(width);
+    max-inline-size: min(40rem, 92vw);
+    max-block-size: 20rem;
+    margin-block: 0.375rem;
+    padding: 0.3125rem;
+    overflow-y: auto;
+    border: 1px solid var(--shell-line-strong, rgb(148 163 255 / 0.24));
+    border-radius: 0.75rem;
+    background: #10152a;
+    color: #e6ebf5;
+    box-shadow: 0 18px 40px rgb(0 0 0 / 0.45);
+    font-family: var(--font-sans);
+    font-size: 0.8125rem;
+  }
+  select option {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-block-size: 0;
+    padding: 0.4375rem 0.625rem;
+    border-radius: 0.5rem;
+    background: transparent !important;
+    color: inherit !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  select option::checkmark { order: 1; margin-inline-start: auto; color: rgb(var(--shell-grad-a-rgb, 99 102 241)); }
+  select option:hover,
+  select option:focus-visible { background: rgb(var(--shell-grad-a-rgb, 99 102 241) / 0.2) !important; outline: none; }
+  select option:checked { background: rgb(var(--shell-grad-a-rgb, 99 102 241) / 0.14) !important; }
+  select option:disabled { opacity: 0.5; cursor: not-allowed; }
+  select optgroup { font-weight: 600; }
+  .app-shell[data-theme="light"] select::picker(select) {
+    background: #fff;
+    color: #0f172a;
+    box-shadow: 0 18px 40px rgb(15 23 42 / 0.18);
+  }
+  /* These boxes hold an icon beside the select: the list lines up with the whole box. */
+  :is(.rt-select, .cq-rev, .sc-pick, .chat-pick) { anchor-name: --select-box; anchor-scope: --select-box; }
+  :is(.rt-select, .cq-rev, .sc-pick, .chat-pick) select::picker(select) { position-anchor: --select-box; }
+}
+
 /* ===================================================================
    Theme: palette, accent and neon settings feed these variables.
    ========================================================================== */
