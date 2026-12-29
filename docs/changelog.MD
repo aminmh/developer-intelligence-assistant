@@ -1,5 +1,6 @@
 **Linked repositories**
 
+- Installing the Runtime library no longer requires a clean checkout. Your uncommitted changes are kept and are not committed.
 - Installing the Runtime library now runs Composer in your project's PHP container, so your computer needs neither PHP nor Composer. A changed `auth.json` no longer blocks the install; it is never committed.
 - Resetting a password with `just menu` now signs that account out of the app at once, on every device.
 - `just menu` has **Connect a coding agent (MCP)**, which adds Developer Assistant to Claude Code, Codex or Cursor.

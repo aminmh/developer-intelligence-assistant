@@ -1934,8 +1934,8 @@ def install_indexr_library(project_name: str, project_id: str, version: str, app
     """Install the Indexr library in a Compose project's app with the one-step setup script, after approval.
 
     The script installs it with Composer, commits composer.json and composer.lock, writes the telemetry settings into
-    the app's .env, labels and restarts the services, and waits for indexing. It refuses a dirty checkout and changes
-    nothing in that case. A Composer HTTP 401 from a private registry is reported with what to do about it.
+    the app's .env, labels and restarts the services, and waits for indexing. Uncommitted changes are kept out of
+    that commit; it refuses only when the files it commits already have some. A Composer HTTP 401 from a private registry is reported with what to do about it.
     """
     if not isinstance(project_id, str) or not SLUG.fullmatch(project_id):
         raise SetupInputError("Project ID must be 1–128 letters, numbers, dots, dashes, or underscores.")
