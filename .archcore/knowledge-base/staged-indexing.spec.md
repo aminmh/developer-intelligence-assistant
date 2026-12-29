@@ -19,7 +19,7 @@ Not covered: how search ranks results (`code-search-with-keywords-and-embeddings
 
 ### Configuration
 
-- `embeddingProvider` in @api/Python-Service/app/infra/settings_store.py gains the value `none`. `EMBEDDING_PROVIDER` in `api/.env` sets the provider of an installation where nobody has chosen one in Settings.
+- `embeddingProvider` in @api/Python-Service/app/infra/settings_store.py gains the values `none` and `builtIn`. `EMBEDDING_PROVIDER` in `api/.env` sets the provider of an installation where nobody has chosen one in Settings.
 - `run_timeout` and `enabled` per language in @api/Python-Service/app/config/lsps.yml keep their meaning.
 
 ### Limits and Health
@@ -44,7 +44,8 @@ Entry points: `index_source` and `SourceService.process_one` in @api/Python-Serv
 
 1. WHEN the core stage runs, the index worker MUST store every chunk with its payload and keyword vector.
 2. WHEN the core stage runs, the index worker MUST copy the embeddings of unchanged chunks from the project's earlier revisions.
-3. WHILE the core stage runs, the index worker MUST NOT call an embedding model or a language server.
+3. WHILE the core stage runs, the index worker MUST NOT call a language server, or an embedding model that another program or service runs.
+3a. WHEN the core stage runs with the provider `builtIn`, the index worker MUST make the missing embeddings in that stage. Rationale: 13,383 chunks take seconds, and the embeddings stage waits for the references. IF the model's files are missing, THEN the embeddings stage MUST be queued as for other providers.
 4. WHEN the core stage completes, the registry MUST mark the revision `ready`.
 5. WHEN a revision becomes `ready`, the registry MUST queue its references stage and then its embeddings stage.
 6. WHILE a core stage is queued, the index worker MUST NOT start a background stage.
