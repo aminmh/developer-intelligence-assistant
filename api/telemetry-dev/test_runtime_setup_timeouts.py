@@ -87,5 +87,14 @@ class RuntimeHelperGumTests(unittest.TestCase):
         self.assertEqual(run_process.call_args.kwargs["timeout"], timeout)
 
 
+class DesktopSessionTests(unittest.TestCase):
+    def test_a_helper_without_a_display_borrows_the_desktop_session(self):
+        shown = runtime_setup.subprocess.CompletedProcess([], 0, "DISPLAY=:0\nWAYLAND_DISPLAY=wayland-0\nHOME=/elsewhere\n", "")
+        with patch.object(runtime_setup.sys, "platform", "linux"), patch.dict(runtime_setup.os.environ, {}, clear=True), \
+                patch.object(runtime_setup.subprocess, "run", return_value=shown):
+            runtime_setup.adopt_desktop_session()
+            self.assertEqual(dict(runtime_setup.os.environ), {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"})
+
+
 if __name__ == "__main__":
     unittest.main()
