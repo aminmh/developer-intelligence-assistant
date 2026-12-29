@@ -142,3 +142,31 @@ def test_a_superseded_index_stops_between_embedding_batches(registry, monkeypatc
     with pytest.raises(Superseded):
         cpg._ingest_vectors(chunks, "c", replace=False, progress_callback=stop)
     assert len(calls) == 1  # the second batch never reached the embedding provider
+
+
+def test_newer_tree_stops_background_stages(registry):
+    service = SourceService(registry, Storage())
+    refs = []
+    for text in ("v1", "v2"):
+        revision = service.upload_working_tree("shop", archive(text))
+        refs.append(next(ref for _project, ref in [registry.claim_job()]))
+        registry.finish_job("shop", refs[-1], success=True, embeddings=(3, 5))
+        assert registry.get("shop", refs[-1])["revision_id"] == revision["revision_id"]
+    stages = lambda ref: registry.index_stages()[registry.get("shop", ref)["revision_id"]]
+    stage = lambda ref: stages(ref)[1]
+    assert (stage(refs[0])["state"], stage(refs[0])["error"]) == ("partial", "superseded")
+    assert registry.get("shop", refs[0])["state"] == "ready" and stage(refs[1])["state"] == "pending"
+    assert registry.advance_stage("shop", refs[0], "embeddings", done=4, total=5) == "stop"
+
+    service.upload_working_tree("shop", archive("v1"))   # the folder is back at its first state
+    assert stage(refs[0])["state"] == "pending" and stage(refs[1])["state"] == "partial"
+
+
+def test_working_tree_skips_references(registry):
+    service = SourceService(registry, Storage())
+    revision = service.upload_working_tree("shop", archive("v1"))
+    registry.finish_job("shop", registry.claim_job()[1], success=True, embeddings=(0, 5))
+    references, embeddings = registry.index_stages()[revision["revision_id"]]
+    assert (references["stage"], references["state"], references["error"]) == ("references", "skipped", None)
+    assert registry.claim_stage()[2] == embeddings["stage"] == "embeddings"
+    assert registry.references_gap(revision["revision_id"]) is None, "nothing is missing that will ever come"

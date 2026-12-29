@@ -6,18 +6,15 @@ import hashlib
 import fcntl
 import io
 import logging
-import math
 from pathlib import Path
 import stat
 import tempfile
-import threading
-import time
 from typing import Any, Callable
 import zipfile
 
 from infra.php_cli import PhpCliError
 from infra.php_tools import extract_zip_safely
-from telemetry.registry import SnapshotRegistry, default_registry
+from telemetry.registry import REFERENCES, SnapshotRegistry, default_registry
 from telemetry.snapshot import Snapshot
 from telemetry.symbols import relative_path
 from index.job_status import IndexCancelled
@@ -80,54 +77,24 @@ def _unavailable_semantic_index(reason: str) -> dict:
             "embed_fails": 0, "semantic_index_status": "unavailable", "semantic_index_reason": reason}
 
 
-def _workspace_archive(workspace: str) -> bytes:
-    """The extracted revision as ZIP bytes, for steps that read an archive (SCIP)."""
-    buffer = io.BytesIO()
-    root = Path(workspace)
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as bundle:
-        for path in sorted(root.rglob("*")):
-            if path.is_file() and not path.is_symlink():
-                bundle.write(path, path.relative_to(root).as_posix())
-    return buffer.getvalue()
-
-
-@contextlib.contextmanager
-def _heartbeat(report, stage: str, start: int, end: int, interval: float = 5.0, cancelled=None):
-    """Keep a long stage that has no inner count visibly alive: elapsed time, and a bar that creeps toward ``end``."""
-    stop = threading.Event()
-    began = time.monotonic()
-
-    def beat() -> None:
-        while not stop.wait(interval):
-            if cancelled is not None and cancelled():
-                # A language server gives this stage no checkpoint, so stopping it is how a cancel takes effect.
-                from lsp.client import stop_all_servers
-                stop_all_servers()
-                continue
-            elapsed = time.monotonic() - began
-            percent = start + int((end - start) * (1 - math.exp(-elapsed / 300)))
-            report(stage, percent, f"running for {int(elapsed // 60)}m {int(elapsed % 60):02d}s")
-
-    thread = threading.Thread(target=beat, daemon=True)
-    thread.start()
-    try:
-        yield
-    finally:
-        stop.set()
-        thread.join(timeout=1)
+def _embedding_counts(result: dict) -> tuple[int, int] | None:
+    """How many chunks have an embedding, and how many there are; None when the source has no chunks."""
+    total = int(result.get("chunk_count") or 0)
+    return (total - int(result["missing"]), total) if total and "missing" in result else None
 
 
 def index_source(workspace: str, snapshot: Snapshot, force_reindex: bool = False) -> dict:
     """Index a Git or CI snapshot with the same pipeline as uploads, for every supported language.
 
     Every language with a registered producer is indexed (PHP CLI, Python AST, Tree-sitter); the
-    PHP CLI stays strict (no partial parses). SCIP adds TS/JS/Python references when the project
-    has a consented analyzer worker; the repo map is stored for code_repo_map. A revision with no
-    producer-readable source is published with semantic indexing marked unavailable.
+    PHP CLI stays strict (no partial parses). SCIP and language servers add their references once
+    the revision is ready (``index.reference_stage``); the repo map is stored for code_repo_map. A
+    revision with no producer-readable source is published with semantic indexing marked unavailable.
     """
     from index.indexing_service import IndexingService
     from index.llamaindex_layer import CodePropertyGraph
     from inspection.service import InspectionService
+    from lsp.jobs import former_references
     from telemetry.snapshot import resolve_registered_revision
 
     registry = default_registry()
@@ -149,7 +116,6 @@ def index_source(workspace: str, snapshot: Snapshot, force_reindex: bool = False
         return _unavailable_semantic_index(error or "No supported language indexer found source to index.")
     _normalize_exported_paths(exported, workspace)
     registered = resolve_registered_revision(snapshot)
-    # Overall share per stage; the language-server stage has no inner count and is the slowest on large projects.
     last_percent = -1
 
     def progress(stage: str = "", done: int = 0, total: int = 0, *_):
@@ -164,26 +130,8 @@ def index_source(workspace: str, snapshot: Snapshot, force_reindex: bool = False
             if percent != last_percent:
                 last_percent = percent
                 report("Embedding chunks" if stage == "embedding" else "Saving vectors", percent, f"{done}/{total}")
-    # SCIP is skipped for working trees: they change every few minutes and SCIP is slow.
-    if registered.revision_id and not snapshot.dirty:
-        identity = {"project_id": snapshot.project_id, "commit_sha": snapshot.commit_sha,
-                    "revision_id": registered.revision_id,
-                    "source_archive_sha256": snapshot.source_archive_sha256}
-        report("Reference analysis", 6)
-        exported = IndexingService._with_scip(exported, _workspace_archive(workspace), identity)
-    if not snapshot.dirty:
-        # Language servers (origin `lsp`): the consented worker for registered revisions, else this process.
-        from lsp.jobs import enrich_export
-
-        report("Language servers (the slowest step)", 12)
-        with _heartbeat(report, "Language servers (the slowest step)", 12, 58,
-                        cancelled=lambda: registry.is_cancelled(snapshot.project_id, snapshot.reference)):
-            exported = enrich_export(exported, workspace, identity={
-                "project_id": snapshot.project_id, "commit_sha": snapshot.commit_sha,
-                "revision_id": registered.revision_id,
-                "source_archive_sha256": snapshot.source_archive_sha256} if registered.revision_id else None)
-    progress()  # raises IndexCancelled if the user cancelled while the language servers ran
-    report("Writing the graph", 62)
+    progress()
+    report("Writing the graph", 30)
     IndexingService._store_repo_map(snapshot.source_archive_sha256, chunks)
     IndexingService._store_language_facts(snapshot.source_archive_sha256, workspace)
     graph = CodePropertyGraph()
@@ -199,7 +147,9 @@ def index_source(workspace: str, snapshot: Snapshot, force_reindex: bool = False
     result = graph.ingest(
         chunks, snapshot.collection, snapshot=snapshot,
         symbol_definitions=exported["definitions"], symbol_references=exported["references"],
-        progress_callback=progress,
+        progress_callback=progress, embed_missing=False,
+        former_references=former_references(exported["references"], {
+            "project_id": snapshot.project_id, "source_archive_sha256": snapshot.source_archive_sha256}),
         **({"force_reindex": True} if force_reindex else {}),
     )
     progress()
@@ -213,6 +163,20 @@ class SourceService:
     def __init__(self, registry: SnapshotRegistry, storage: Any,
                  indexer: Callable[[str, Snapshot], dict] = index_source):
         self.registry, self.storage, self.indexer = registry, storage, indexer
+
+    @contextlib.contextmanager
+    def _worker_lock(self):
+        """Yield True while this process is the one index worker, False when another one is."""
+        with (self.registry.root / "index-worker.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                yield False
+                return
+            try:
+                yield True
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
 
     def upload(self, project_id: str, commit_sha: str | None, data: bytes, *,
                commit: dict[str, str] | None = None, index_now: bool = False) -> dict:
@@ -276,10 +240,8 @@ class SourceService:
 
     def process_one(self) -> bool:
         """Run one durable job. A running job is reclaimable after process restart."""
-        with (self.registry.root / "index-worker.lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+        with self._worker_lock() as is_worker:
+            if not is_worker:
                 return False
             job = self.registry.claim_job()
             if job is None:
@@ -306,7 +268,7 @@ class SourceService:
                 if (not semantic_unavailable and (not count or result.get("ingested") != count
                         or result.get("graph_nodes") != count or result.get("embed_fails", 0))):
                     raise RuntimeError("Incomplete snapshot indexing")
-                self.registry.finish_job(project_id, commit_sha, success=True)
+                self.registry.finish_job(project_id, commit_sha, success=True, embeddings=_embedding_counts(result))
                 announce_ready(project_id, commit_sha)
             except (Superseded, IndexCancelled):
                 self.registry.finish_job(project_id, commit_sha, success=False)  # recorded as superseded or cancelled
@@ -318,8 +280,23 @@ class SourceService:
                     str(exc)[:500],
                 )
                 self.registry.finish_job(project_id, commit_sha, success=False)
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
+            return True
+
+    def process_stage(self) -> bool:
+        """Work on what a ready revision still lacks until its run ends; False when nothing is left or a job waits."""
+        with self._worker_lock() as is_worker:
+            claimed = self.registry.claim_stage() if is_worker else None
+            if claimed is None:
+                return False
+            project_id, source_ref, stage = claimed
+            if stage == REFERENCES:
+                from index.reference_stage import find_references
+
+                find_references(self.registry, self.storage, project_id, source_ref)
+            else:
+                from index.embedding_stage import make_embeddings
+
+                make_embeddings(self.registry, project_id, source_ref)
             return True
 
     def expire_unmatched(self) -> None:
@@ -366,7 +343,8 @@ def index_uploaded_snapshot(
                     or int(result.get("graph_nodes", 0) or 0) != count
                     or int(result.get("embed_fails", 0) or 0)):
                 raise RuntimeError("Incomplete snapshot indexing")
-            registry.finish_job(snapshot.project_id, snapshot.reference, success=True)
+            registry.finish_job(snapshot.project_id, snapshot.reference, success=True,
+                                embeddings=_embedding_counts(result))
             announce_ready(snapshot.project_id, snapshot.reference)
             return result
         except Exception as exc:

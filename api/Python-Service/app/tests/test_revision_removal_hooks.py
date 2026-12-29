@@ -105,3 +105,25 @@ def test_unreadable_reports_pause_cleanup_of_the_project_but_finish_interrupted_
 
     plan = retention.plan_cleanup(registry=shop.registry, store=policy)
     assert [row["revision_id"] for row in plan["shop"]] == [shop.revisions[0]]
+
+
+def test_removal_stops_background_stage(shop, monkeypatch):
+    """The worker looks for this revision's references: it is told to stop, and removal goes on once it has."""
+    import fcntl
+
+    from index import revision_removal
+
+    registry, reference = shop.registry, "a" * 40
+    registry.finish_job("shop", reference, success=True, embeddings=(0, 5))
+    with (registry.root / "index-worker.lock").open("a") as worker:
+        fcntl.flock(worker, fcntl.LOCK_EX)
+        assert registry.claim_stage() == ("shop", reference, "references")
+
+        def worker_sees_it(_seconds):
+            assert registry.advance_stage("shop", reference, "references", done=1, total=5) == "stop"
+            fcntl.flock(worker, fcntl.LOCK_UN)
+
+        monkeypatch.setattr(revision_removal._take_worker_lock, "__kwdefaults__", {"wait": 5, "sleep": worker_sees_it})
+        assert revision_removal.remove_revision("shop", shop.revisions[0]) is True
+    with registry._connect() as db:
+        assert db.execute("SELECT count(*) FROM index_stages").fetchone()[0] == 0

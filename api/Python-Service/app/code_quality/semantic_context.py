@@ -9,13 +9,14 @@ import logging
 from inspection.revisions import SEARCH_FAILURE_REASONS
 from telemetry.snapshot import Snapshot, source_filter, validate_project_id, validate_revision_id
 
-RETRIEVER_VERSION = "revision-context-7"
+RETRIEVER_VERSION = "revision-context-8"
 MAX_QUERIES = 10
 MAX_RESULTS_PER_QUERY = 1
 MAX_RULE_QUERIES = 20
 # One slot for each of the two targeted searches across the five categories.
 MAX_CONTEXTS = 10
 MAX_SNIPPET_CHARS = 1_400
+KEYWORDS_ONLY_REASON = "Code was found by keyword search only; embeddings were not used."
 logger = logging.getLogger(__name__)
 
 _CATEGORY_QUERIES = (
@@ -126,6 +127,7 @@ def retrieve_revision_context(
         candidate_count = 0
         rejected_revision_count = 0
         rejected_source_count = 0
+        keywords_only = False
         ordered_rules = sorted(
             (rule for rule in (business_rules or []) if isinstance(rule, dict)
              and rule.get("enabled") is True and isinstance(rule.get("rule_id"), str)
@@ -171,7 +173,9 @@ def retrieve_revision_context(
             )
             searched.update(result.get("searched_collections") or [])
             failure_code = result.get("failure_code")
-            if failure_code or result.get("mode") not in {"hybrid", "vector_only"}:
+            if result.get("mode") == "keyword_only":
+                keywords_only = True
+            elif failure_code or result.get("mode") not in {"hybrid", "vector_only"}:
                 failure_code = failure_code or "qdrant_unavailable"
                 return _unavailable(
                     revision_id,
@@ -235,7 +239,8 @@ def retrieve_revision_context(
                      f"{project_id}:{revision_id}:{category}:{identity}").encode("utf-8")
                 ).hexdigest()[:16]
                 symbol = str(payload.get("fq_symbol_name") or payload.get("symbol_name") or payload.get("name") or "")[:160]
-                source_kind = "graph neighbor" if hit.get("via_graph") else "vector match"
+                source_kind = ("graph neighbor" if hit.get("via_graph")
+                               else "keyword match" if hit.get("match") == "keyword" else "vector match")
                 collected[key] = {
                     "evidence_id": evidence_id,
                     "kind": "semantic_context",
@@ -301,7 +306,7 @@ def retrieve_revision_context(
 
         evidence = list(collected.values())
         status = "available" if evidence else "available_no_matches"
-        reason = None if evidence else "The revision index was searched, but the bounded queries found no matching code context."
+        reason = (KEYWORDS_ONLY_REASON if keywords_only else None) if evidence else "The revision index was searched, but the bounded queries found no matching code context."
         return ({
             "status": status,
             "revision_id": revision_id,
@@ -316,6 +321,7 @@ def retrieve_revision_context(
             "rejected_revision_count": rejected_revision_count,
             "rejected_source_count": rejected_source_count,
             "category_search": category_search,
+            "embeddings_used": not keywords_only,
             "reason": reason,
         }, evidence)
     except Exception as exc:

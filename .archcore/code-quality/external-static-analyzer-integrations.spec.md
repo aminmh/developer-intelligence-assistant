@@ -50,10 +50,14 @@ Defines optional SonarQube, SCIP, LSP indexer, and Rector analyzer integrations 
 29. WHEN Rector runs, the worker MUST use dry-run mode on the assessed source without the project's autoloader or dependencies.
 29a. WHEN Rector runs, the worker MUST NOT change any file.
 30. WHEN Rector reports a change, the normalizer MUST record the rule, path, and line range as an upgrade finding, without applying the diff.
+31. WHEN a revision becomes ready, the index worker MUST run its SCIP and LSP indexers in the background `references` stage, not before (@.archcore/knowledge-base/staged-indexing.spec.md).
+31a. WHEN an index job arrives during an LSP run in the API process, the driver MUST end the run and return what it found.
+31b. WHEN a stopped LSP run continues, the driver MUST count the time of the revision's earlier runs against `run_timeout`.
+31c. WHEN a run stops before it looked up every use site of a changed file, the driver MUST leave that file out of the stored export's file list.
 32. WHEN an LSP indexer runs, the driver MUST start the language server on one immutable revision's extracted source.
-32a. WHEN a project has a consented analyzer worker, the indexing service MUST run the LSP indexer on that worker.
-32b. WHEN a project has no consented analyzer worker, the indexing service MUST run the LSP indexer in the API process.
-32c. WHEN the LSP indexer is unavailable or fails, the indexing service MUST keep the parser's symbol export.
+32a. WHEN a project has a consented analyzer worker, the references stage MUST run the LSP indexer on that worker.
+32b. WHEN a project has no consented analyzer worker, the references stage MUST run the LSP indexer in the API process.
+32c. WHEN the LSP indexer is unavailable or fails, the references stage MUST keep the parser's references in the symbol graph.
 33. WHEN an LSP indexer starts a language server, the adapter MUST disable project builds, build scripts, procedural macros, editor plugins, and dependency downloads.
 33a. WHEN an LSP indexer starts a language server, the driver MUST give it empty home and configuration directories.
 34. WHEN an LSP indexer collects symbols, the driver MUST discard locations outside the revision.
@@ -64,8 +68,8 @@ Defines optional SonarQube, SCIP, LSP indexer, and Rector analyzer integrations 
 37. WHEN an LSP indexer reaches its request, time, or output limit, the registry MUST report that language's LSP coverage as partial.
 37a. WHEN a `references` request exceeds the short timeout, the driver MUST retry that definition after all others with the long timeout. While retries wait, the first pass MUST stop at a reserve before the run deadline: `retry_share` of the references time, at most one long timeout per waiting definition per server. Reserve time the retries do not use MUST go back to the definitions not yet asked.
 37b. WHEN the host's server count is above one, the driver MUST run that many language-server processes over one shared definition queue.
-37c. WHEN an LSP run ends, the indexing service MUST store its export with each definition's query state, keyed by the source archive checksum.
-37d. WHEN a previous revision of the project has a stored export, the indexing service MUST keep its references whose source file is unchanged and whose target is still defined, unless this run answered for that target.
+37c. WHEN an LSP run ends, the references stage MUST store its export with each definition's query state, keyed by the source archive checksum.
+37d. WHEN a previous revision of the project has a stored export, the driver MUST keep its references whose source file is unchanged and whose target is still defined, unless this run answered for that target.
 37e. WHEN files changed since that revision, the driver MUST look up the definition of every identifier in a changed file that spells a project definition, record each answer as a reference from that file, and query `references` first for the definitions no earlier run answered. WHEN the server lacks go-to-definition, the driver MUST instead query every definition whose name appears in a changed file.
 37f. WHEN run time remains after the changed set, the driver MUST query definitions that no earlier run queried.
 37g. WHEN an export builds on a previous one, the registry MUST report coverage complete only when every definition is queried or reused.

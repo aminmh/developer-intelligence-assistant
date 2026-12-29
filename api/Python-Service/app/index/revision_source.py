@@ -56,7 +56,8 @@ def resolve_revision(body: dict[str, Any], registry: Any = None) -> dict[str, An
 
     if active_vector_collection(row["collection_name"]) is None:
         raise RevisionUnavailable("This revision needs a Cohere embedding rebuild before it can answer.")
+    improving = registry.unfinished_stages(row["revision_id"])
     resolved = {key: value for key, value in body.items() if key not in _REPLACED_FIELDS}
     resolved.update(project_id=project_id, revision_id=row["revision_id"], commit_sha=row.get("commit_sha"),
-                    collection=row["collection_name"], resolved_revision=revision_label(row, requested))
+                    collection=row["collection_name"], resolved_revision={**revision_label(row, requested), **({"improving": improving} if improving else {})})
     return resolved

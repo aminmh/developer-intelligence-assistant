@@ -62,15 +62,16 @@ def suggest_links(project_id: str, revision: Revision, doc_ids: list[str] | None
                 continue
             definition = revision.definitions.get(symbol_id, {})
             file = definition.get("file") or payload.get("file_path") or ""
-            score = hit.get("score")
+            # Not ``score``: that only orders one response and says nothing about how alike two texts are.
+            similarity = hit.get("similarity")
             # Tests show a rule is checked (the Tested badge), not where it is implemented.
             if _TEST_PATH.search(file) or symbol_id.startswith("closure@tests/"):
                 continue
-            if isinstance(score, (int, float)) and score < MIN_SUGGESTION_SCORE:
+            if similarity is None or similarity < MIN_SUGGESTION_SCORE:
                 continue
             if len(items) >= MAX_SUGGESTIONS_PER_RULE:
                 break
-            items.append({"symbol_id": symbol_id, "score": score,
+            items.append({"symbol_id": symbol_id, "score": similarity,
                           "file": definition.get("file") or payload.get("file_path"),
                           "line": definition.get("line") or payload.get("start_line"),
                           "revision_id": revision.revision_id})

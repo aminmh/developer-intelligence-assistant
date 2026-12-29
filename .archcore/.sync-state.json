@@ -1261,6 +1261,46 @@
       "source": "linked-repositories/linked-repositories.spec.md",
       "target": "agent-tools/remote-model-source-access-requires-project-consent.adr.md",
       "type": "depends_on"
+    },
+    {
+      "source": "knowledge-base/index-usable-first-on-cpu-only-machines.plan.md",
+      "target": "knowledge-base/staged-indexing.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "knowledge-base/index-usable-first-on-cpu-only-machines.plan.md",
+      "target": "knowledge-base/code-search-with-keywords-and-embeddings.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "knowledge-base/staged-indexing.spec.md",
+      "target": "knowledge-base/revisions-become-usable-before-language-servers-and-embeddings.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "knowledge-base/code-search-with-keywords-and-embeddings.spec.md",
+      "target": "knowledge-base/revisions-become-usable-before-language-servers-and-embeddings.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "knowledge-base/code-search-with-keywords-and-embeddings.spec.md",
+      "target": "knowledge-base/staged-indexing.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "knowledge-base/revisions-become-usable-before-language-servers-and-embeddings.adr.md",
+      "target": "knowledge-base/sync-creates-new-revisions-and-reuses-unchanged-vectors.adr.md",
+      "type": "extends"
+    },
+    {
+      "source": "knowledge-base/revisions-become-usable-before-language-servers-and-embeddings.adr.md",
+      "target": "agent-tools/language-servers-feed-the-symbol-graph-at-index-time.adr.md",
+      "type": "extends"
+    },
+    {
+      "source": "knowledge-base/revisions-become-usable-before-language-servers-and-embeddings.adr.md",
+      "target": "installation/local-mode-fits-an-8-gb-machine-with-hosted-models.adr.md",
+      "type": "depends_on"
     }
   ]
 }

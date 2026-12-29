@@ -137,7 +137,7 @@ class IndexingService:
         snapshot: Any = None,
         vector_collection_name: str | None = None,
         force_reindex: bool = False,
-        symbol_producers: dict[str, Any] | None = None,
+        former_references: list[dict[str, Any]] | None = None,
     ) -> None:
         logger.info("Background indexing started: collection=%s count=%s", collection_name, len(chunks))
         self.write_status(download_id, "embedding", len(chunks), 0, collection_name)
@@ -167,6 +167,9 @@ class IndexingService:
                     chunks, collection_name, snapshot=snapshot,
                     progress_callback=report_progress,
                     vector_collection_name=vector_collection_name,
+                    former_references=former_references,
+                    # A Cohere generation is published complete; any other revision gets its embeddings afterwards.
+                    embed_missing=snapshot is None or bool(vector_collection_name),
                     **ingest_kwargs,
                 )
                 result["symbol_index"] = self._index_symbol_graph(
@@ -175,7 +178,6 @@ class IndexingService:
                     symbol_definitions,
                     symbol_references,
                     snapshot,
-                    producers=symbol_producers,
                 )
                 return result
 
@@ -199,7 +201,8 @@ class IndexingService:
                     result = ingest_snapshot()
                     if current.get("state") != "ready":
                         registry.transition(snapshot, "indexing")
-                        registry.finish_job(snapshot.project_id, snapshot.reference, success=True)
+                        registry.finish_job(snapshot.project_id, snapshot.reference, success=True,
+                                            embeddings=(result["ingested"], result["ingested"]))
                         from index.revision_hooks import announce_ready
                         announce_ready(snapshot.project_id, snapshot.reference)
                     from index.embedding_rebuild import activate_generation
@@ -268,12 +271,6 @@ class IndexingService:
             if index.get("languages"):
                 self._languages[download_id] = index["languages"]
             raise_if_cancelled(download_id)
-            if chunks and identity:
-                index = self._with_scip(index, zip_data, identity)
-            raise_if_cancelled(download_id)
-            if chunks:
-                index = self._with_lsp(index, zip_data, str(workdir), identity)
-            raise_if_cancelled(download_id)
             snapshot = None
             if identity:
                 from telemetry.snapshot import Snapshot
@@ -301,6 +298,8 @@ class IndexingService:
             definitions = index.get("definitions", [])
             references = index.get("references", [])
             if definitions or references:
+                from lsp.jobs import former_references
+
                 self.index_chunks_background(
                     download_id,
                     filename,
@@ -312,7 +311,7 @@ class IndexingService:
                     snapshot=snapshot,
                     vector_collection_name=vector_collection_name,
                     force_reindex=force_reindex,
-                    symbol_producers=index.get("producers"),
+                    former_references=former_references(references, identity) if identity else None,
                 )
             else:
                 self.index_chunks_background(
@@ -340,49 +339,6 @@ class IndexingService:
             # Drop this job's chunks and symbol export before returning freed memory to the OS.
             chunks = index = definitions = references = zip_data = None  # noqa: F841
             release_memory()
-
-    @staticmethod
-    def _with_scip(index: dict[str, Any], zip_data: bytes, identity: dict[str, Any]) -> dict[str, Any]:
-        """Add SCIP definitions and references for the revision's TS/JS and Python. Best-effort.
-
-        Runs on the analyzer worker only when the project has a consented worker target
-        (Developer Mode or the deployment-owned worker); otherwise the parser graph stands.
-        """
-        try:
-            from analyzer_worker.index_jobs import run_scip_job, scip_inventory
-            from analyzer_worker.settings import ExternalAnalyzerSettingsStore, effective_worker_target
-
-            files, languages = scip_inventory(zip_data)
-            if not files:
-                return index
-            target = effective_worker_target(ExternalAnalyzerSettingsStore().get(identity["project_id"]))
-            if not target:
-                logger.info("SCIP skipped for %s: no analyzer worker with source-transfer consent",
-                            identity["project_id"])
-                return index
-            export = run_scip_job(target, zip_data, files, languages, identity["revision_id"],
-                                  identity.get("commit_sha"))
-        except Exception as exc:  # noqa: BLE001 — precise references are an enhancement
-            logger.warning("SCIP indexing skipped for %s: %s", identity.get("project_id"), exc)
-            return index
-        logger.info("SCIP added %s definitions and %s references for %s (%s)", len(export["definitions"]),
-                    len(export["references"]), identity["project_id"], export["languages"])
-        from lsp.jobs import record_producer
-
-        definitions = list(index.get("definitions") or [])
-        known = {(d.get("kind"), d.get("fqn")) for d in definitions}
-        definitions += [d for d in export["definitions"] if (d.get("kind"), d.get("fqn")) not in known]
-        return record_producer({**index, "definitions": definitions,
-                                "references": [*(index.get("references") or []), *export["references"]]},
-                               "scip", export)
-
-    @staticmethod
-    def _with_lsp(index: dict[str, Any], zip_data: bytes, workdir: str,
-                  identity: dict[str, Any] | None) -> dict[str, Any]:
-        """Add language-server definitions and references (origin `lsp`); see ``lsp.jobs.enrich_export``."""
-        from lsp.jobs import enrich_export
-
-        return enrich_export(index, workdir, zip_data=zip_data, identity=identity)
 
     @staticmethod
     def _store_language_facts(archive_sha256: str | None, workdir: str) -> None:
@@ -428,7 +384,6 @@ class IndexingService:
         definitions: list[dict[str, Any]] | None,
         references: list[dict[str, Any]] | None,
         snapshot: Any = None,
-        producers: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Best-effort precise symbol graph indexing alongside vectors."""
         if not workspace_path or not definitions and not references:
@@ -443,7 +398,6 @@ class IndexingService:
                 exported={
                     "definitions": definitions or [],
                     "references": references or [],
-                    **({"producers": producers} if producers else {}),
                 },
                 snapshot=snapshot,
             )

@@ -452,7 +452,7 @@ export interface AgentTrace {
 export interface RetrievalInsights {
   trace_id: string;
   query_hash: string;
-  mode: 'hybrid' | 'vector_only' | 'no_results' | 'vector_unavailable' | 'explicit_context' | 'project' | 'no_index' | 'chat_no_index';
+  mode: 'hybrid' | 'vector_only' | 'keyword_only' | 'no_results' | 'vector_unavailable' | 'explicit_context' | 'project' | 'no_index' | 'chat_no_index';
   collection?: string | null;
   searched_collections: string[];
   vector_result_count: number;
@@ -462,6 +462,8 @@ export interface RetrievalInsights {
   graph_available: boolean;
   graph_fallback: boolean;
   sources: RetrievalInsightSource[];
+  /** Set while chunks of the searched revision have no embedding yet; keywords find those. */
+  embedding_coverage?: { done: number; total: number } | null;
   timestamp: string;
   available?: boolean;
   reranker?: {

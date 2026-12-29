@@ -109,12 +109,14 @@ def test_symbol_hash_changes_only_when_its_lines_change():
 def test_suggestions_keep_only_hits_with_a_canonical_symbol(index):
     def retrieve(**kwargs):
         return {"results": [
-            {"score": 0.8, "payload": {"symbol_id": "App\\OrderController::store", "project_id": PROJECT}},
-            {"score": 0.7, "payload": {"symbol_id": None, "project_id": PROJECT}},
-            {"score": 0.7, "payload": {"symbol_id": "Other\\X::y", "project_id": "someone-else"}},
-            {"score": 0.9, "payload": {"symbol_id": "closure@tests/Feature/OrderTest.php:12", "project_id": PROJECT,
+            {"score": 0.9, "similarity": 0.8, "payload": {"symbol_id": "App\\OrderController::store", "project_id": PROJECT}},
+            {"score": 0.9, "similarity": 0.7, "payload": {"symbol_id": None, "project_id": PROJECT}},
+            {"score": 0.9, "similarity": 0.7, "payload": {"symbol_id": "Other\\X::y", "project_id": "someone-else"}},
+            {"score": 0.9, "similarity": 0.9, "payload": {"symbol_id": "closure@tests/Feature/OrderTest.php:12", "project_id": PROJECT,
                                        "file_path": "tests/Feature/OrderTest.php"}},
-            {"score": 0.4, "payload": {"symbol_id": "App\\OrderController::show", "project_id": PROJECT}},
+            {"score": 0.9, "similarity": 0.4, "payload": {"symbol_id": "App\\OrderController::show", "project_id": PROJECT}},
+            # Found by keywords alone: a high rank is no sign that it implements the rule.
+            {"score": 0.9, "similarity": None, "payload": {"symbol_id": "App\\OrderController::show", "project_id": PROJECT}},
         ]}
     result = suggest_links(PROJECT, _revision(), [DOC], index=index, retrieve=retrieve)
     assert result["suggestions_written"] == 1

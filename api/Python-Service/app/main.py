@@ -152,6 +152,7 @@ async def lifespan(app: FastAPI):
         while True:
             try:
                 worked = await asyncio.to_thread(service.process_one)
+                improved = not worked and await asyncio.to_thread(service.process_stage)
                 now = time.monotonic()
                 if worked:
                     # A finished job may have made an older or superseded working tree removable.
@@ -178,7 +179,7 @@ async def lifespan(app: FastAPI):
                         logging.getLogger(__name__).warning("Framework release check round failed: %s", type(exc).__name__)
                     next_framework_check = now + 600
                 await module_host.run_due(now)
-                if not worked:
+                if not worked and not improved:
                     await asyncio.sleep(2)
             except asyncio.CancelledError:
                 raise

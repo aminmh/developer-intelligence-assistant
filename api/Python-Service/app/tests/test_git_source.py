@@ -283,19 +283,6 @@ class GitSourceTests(unittest.TestCase):
         self.assertEqual(self.registry.index_progress("sample", "c" * 40)["state"], "missing")
         self.assertTrue(revision_id)
 
-    def test_heartbeat_reports_elapsed_time_during_a_long_stage_and_stops(self):
-        from telemetry.source import _heartbeat
-        seen = []
-        with _heartbeat(lambda stage, percent, detail=None: seen.append((stage, percent, detail)), "Slow", 10, 50, interval=0.01):
-            import time
-            time.sleep(0.08)
-        count = len(seen)
-        self.assertGreater(count, 0)
-        self.assertTrue(all(10 <= percent <= 50 and "running for" in detail for _, percent, detail in seen))
-        import time
-        time.sleep(0.05)
-        self.assertEqual(len(seen), count)
-
     def test_reindex_http_route_queues_a_ready_git_revision_and_reports_conflicts(self):
         from routers.revisions import router
         git = GitSourceService(self.registry, self.source_service, lambda *_a: ("a" * 40, self.archived))

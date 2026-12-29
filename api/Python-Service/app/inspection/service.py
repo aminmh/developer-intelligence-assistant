@@ -208,6 +208,22 @@ class InspectionService:
             "via": via_counts,
         }
 
+    def add_references(self, snapshot: Snapshot, export: dict[str, Any], producers: dict[str, Any], *,
+                       replaces_parser: bool = False) -> None:
+        """Add a precise producer's definitions and references to the revision's existing graph.
+
+        An edge the parser also found takes the precise origin. ``replaces_parser``: the PHP language server answered
+        for every definition, so the parser's remaining edges are wrong and go. ``producers`` is
+        ``{name: {status, languages}}`` of every precise producer so far.
+        """
+        collection = "sym_" + snapshot.collection
+        if export.get("definitions"):
+            self.index("", snapshot.key, exported={"definitions": export["definitions"],
+                                                   "references": export.get("references") or []}, snapshot=snapshot)
+            if replaces_parser:
+                self._graph.delete_parser_references(collection)
+        self._graph.upsert_coverage(collection, producers)
+
     # --- graph queries ------------------------------------------------------
 
     @property

@@ -14,10 +14,22 @@ from typing import Any
 
 from guardrails.injection import flag_instructions
 from guardrails.secrets import GuardrailError, Redaction, notice as secret_notice, redact_or_block
+from telemetry.registry import describe_stages
 
 
 def _notice_markdown(notice: str) -> str:
     return f"> ⚠️ {notice}\n\n"
+
+
+def _improving_notice(body: dict) -> str:
+    """Says that the revision answering is still being indexed (code-search spec clause 15)."""
+    stages = (body.get("resolved_revision") or {}).get("improving") or []
+    if not stages:
+        return ""
+    limits = {"references": "some callers and usages can be missing",
+              "embeddings": "questions that use the code's own words get the best answers"}
+    until = ", and ".join(text for name, text in limits.items() if any(stage["stage"] == name for stage in stages))
+    return f"> ℹ️ The index of this project is still improving ({describe_stages(stages)}). Until then, {until}.\n\n"
 
 
 class InvalidAnswerRequest(ValueError):
@@ -93,8 +105,9 @@ class AnswerService:
         response["revision"] = body.get("resolved_revision")
         guard = self._guardrails(redaction, results)
         response["guardrails"] = guard
-        if guard["notice"] and response.get("answer"):
-            response["answer"] = _notice_markdown(guard["notice"]) + response["answer"]
+        if response.get("answer"):
+            response["answer"] = ((_notice_markdown(guard["notice"]) if guard["notice"] else "")
+                                  + _improving_notice(body) + response["answer"])
         return response
 
     def stream(self, body: dict, trace_id: str | None = None, owner: str | None = None) -> Iterator[str]:
@@ -121,7 +134,8 @@ class AnswerService:
 
         tool_context, tools = self._tools(body)
         guard = self._guardrails(redaction, results)
-        notice = _notice_markdown(guard["notice"]) if guard["notice"] else ""
+        notice = ((_notice_markdown(guard["notice"]) if guard["notice"] else "")
+                  + ("" if preview_only else _improving_notice(body)))
         if guard["notice"] or guard["flagged_sources"]:
             yield f"data: {json.dumps({'type': 'guardrail', **guard})}\n\n"
         if notice:

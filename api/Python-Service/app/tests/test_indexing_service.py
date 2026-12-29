@@ -43,7 +43,6 @@ def test_parse_and_index_cleans_workspace_and_delegates(monkeypatch, tmp_path):
     monkeypatch.setattr(module.settings, "download_dir", str(tmp_path))
     monkeypatch.setattr(module, "extract_zip_safely", lambda data, path: 1)
     monkeypatch.setattr(module.IndexingService, "_parse_source", staticmethod(lambda *_args: ([{"name": "x"}], {}, None)))
-    monkeypatch.setattr(module.IndexingService, "_with_lsp", lambda _self, index, *_args: index)
 
     calls = []
     service = module.IndexingService()

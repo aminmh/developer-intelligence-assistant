@@ -99,11 +99,17 @@ def clean_reuse_states(states: Any, selected: Optional[Set[str]] = None) -> Opti
     return found
 
 
-def store_export(archive_sha256: Optional[str], identity: Dict[str, Any], export: Dict[str, Any]) -> bool:
-    """Persist a run's reuse state; skips revisions without a verified archive or exports without one."""
+def store_export(archive_sha256: Optional[str], identity: Dict[str, Any], export: Dict[str, Any], *,
+                 latest: bool = True) -> bool:
+    """Persist a run's reuse state; skips revisions without a verified archive or exports without one.
+
+    Languages stored earlier for this archive stay. The project's next revision builds on the ``latest`` export."""
     languages = reuse_state(export)
     if not _valid(archive_sha256) or not identity.get("project_id") or not languages:
         return False
+    stored = load_export(archive_sha256)
+    if stored and stored.get("project_id") == str(identity["project_id"]):
+        languages = {**(stored.get("languages") or {}), **languages}
     record = {"version": EXPORT_VERSION, "project_id": str(identity["project_id"]),
               "revision_id": identity.get("revision_id"), "commit_sha": identity.get("commit_sha"),
               "stored_at": time.time(), "languages": languages}
@@ -113,10 +119,11 @@ def store_export(archive_sha256: Optional[str], identity: Dict[str, Any], export
     staging = target.with_suffix(".tmp")
     staging.write_text(json.dumps(record), encoding="utf-8")
     os.replace(staging, target)
-    latest = _latest_path(str(identity["project_id"]))
-    staging = latest.with_suffix(".tmp")
-    staging.write_text(json.dumps({"archive_sha256": archive_sha256}), encoding="utf-8")
-    os.replace(staging, latest)
+    pointer = _latest_path(str(identity["project_id"]))
+    if latest or not pointer.exists():
+        staging = pointer.with_suffix(".tmp")
+        staging.write_text(json.dumps({"archive_sha256": archive_sha256}), encoding="utf-8")
+        os.replace(staging, pointer)
     return True
 
 

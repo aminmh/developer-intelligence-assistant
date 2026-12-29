@@ -6,8 +6,8 @@ the analyzer worker when the project has one with source-transfer consent, else 
 API process; when both fail, the parser's export stands.
 
 `run_lsp` is the worker's entry point (it extracts a source bundle and indexes it);
-`index_directory` indexes an already-extracted tree; `merge_into` combines an LSP
-export with the parser (and SCIP) export that snapshot indexing already built.
+`index_directory` indexes an already-extracted tree. `index.reference_stage` runs them for a
+revision that is already usable and adds what they find to its symbol graph.
 """
 
 from __future__ import annotations
@@ -44,8 +44,10 @@ def language_extensions(registry: Any = None) -> Dict[str, List[str]]:
 
 
 def index_directory(root: str, languages: Optional[List[str]] = None, registry: Any = None,
-                    previous: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                    previous: Optional[Dict[str, Any]] = None, **run: Any) -> Dict[str, Any]:
     """Index an extracted tree for every index-enabled language. Never raises.
+
+    ``run`` holds ``spent`` and ``control`` for a run that can be stopped (``lsp.indexer.index_workspace``).
 
     ``previous`` is a stored export (``lsp.export_store``) whose per-language state the
     driver reuses for unchanged files (clauses 37d-37f).
@@ -60,9 +62,9 @@ def index_directory(root: str, languages: Optional[List[str]] = None, registry: 
     for language in wanted:
         try:
             if isinstance(earlier.get(language), dict):
-                out = reg.index_workspace(language, root, previous=earlier[language])
+                out = reg.index_workspace(language, root, previous=earlier[language], **run)
             else:
-                out = reg.index_workspace(language, root)
+                out = reg.index_workspace(language, root, **run)
         except Exception as exc:  # noqa: BLE001 - index_workspace should not raise; stay safe
             out = {"status": "unavailable", "reason": f"LSP indexing failed: {exc}"[:300],
                    "definitions": [], "references": []}
@@ -123,53 +125,6 @@ def run_lsp(archive_data: bytes, files: List[str], languages: Dict[str, int], re
         return index_directory(root, wanted, registry)
 
 
-def record_producer(index: Dict[str, Any], name: str, export: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Note a precise producer's outcome on the export so the graph keeps it (change impact F8).
-
-    ``producers[name] = {status, languages}``; the input export is left unchanged.
-    """
-    if not export:
-        return index
-    languages = export.get("languages") or {}
-    names = sorted(languages) if isinstance(languages, (dict, list, tuple, set)) else []
-    producers = {**(index.get("producers") or {}),
-                 name: {"status": str(export.get("status") or "unavailable"), "languages": names}}
-    return {**index, "producers": producers}
-
-
-def merge_into(index: Dict[str, Any], export: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Combine an LSP export with the parser (and SCIP) export.
-
-    Definitions: LSP's, plus earlier ones LSP does not have. References: when LSP
-    covered its languages completely, it replaces the PHP parser's references (the
-    Phase 0/1 checks found every linked parser edge among LSP's); SCIP and other
-    producers' references stay. On partial coverage both are kept, LSP last, so the
-    graph writer stores LSP's origin on edges both report.
-    """
-    if not export or export.get("status") not in ("complete", "partial") or not export.get("definitions"):
-        return index
-    lsp_definitions = list(export.get("definitions") or [])
-    lsp_keys = {(d.get("kind"), d.get("fqn")) for d in lsp_definitions}
-    earlier = [d for d in index.get("definitions") or [] if (d.get("kind"), d.get("fqn")) not in lsp_keys]
-    references = list(index.get("references") or [])
-    if export.get("status") == "complete":
-        references = [r for r in references if r.get("origin") != "php-parser"]
-    return {**index, "definitions": [*earlier, *lsp_definitions],
-            "references": [*references, *(export.get("references") or [])]}
-
-
-def _workspace_zip(root: str, extensions: Dict[str, List[str]]) -> bytes:
-    """The workspace's files for the LSP languages as ZIP bytes (worker transfer input)."""
-    wanted = {suffix for suffixes in extensions.values() for suffix in suffixes}
-    buffer = io.BytesIO()
-    base = Path(root)
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as bundle:
-        for path in sorted(base.rglob("*")):
-            if path.is_file() and not path.is_symlink() and path.suffix.lower() in wanted:
-                bundle.write(path, path.relative_to(base).as_posix())
-    return buffer.getvalue()
-
-
 def _on_worker(zip_data: bytes, extensions: Dict[str, List[str]], identity: Dict[str, Any],
                previous: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     """The worker's LSP export, or None when the project has no consented worker or it failed.
@@ -201,10 +156,8 @@ def _on_worker(zip_data: bytes, extensions: Dict[str, List[str]], identity: Dict
         return None
 
 
-def _previous(identity: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """The stored export this run builds on, if any (clause 37d)."""
-    if not identity:
-        return None
+def previous_state(identity: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The stored export this revision's runs build on, if any (clause 37d)."""
     from lsp.export_store import previous_export
 
     try:
@@ -213,60 +166,62 @@ def _previous(identity: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         return None
 
 
-def _store(identity: Optional[Dict[str, Any]], export: Dict[str, Any]) -> None:
-    """Keep the run's reuse state for the next revision (clause 37c). Best-effort."""
+def former_references(parsed: List[Dict[str, Any]], identity: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+    """The references that chunk texts named while language servers still ran before the embeddings, else None.
+
+    An unchanged chunk keeps its embedding from then; without this, the first index after the update embeds every
+    chunk with such a reference again, which takes hours on a CPU.
+    """
+    languages = (previous_state(identity) or {}).get("languages") or {}
+    if not languages:
+        return None
+    complete = all(entry.get("status") == "complete" for entry in languages.values())
+    return [*(r for r in parsed if not (complete and r.get("origin") == "php-parser")),
+            *(r for entry in languages.values() for r in entry.get("references") or [])]
+
+
+def _store(identity: Dict[str, Any], export: Dict[str, Any], latest: bool) -> None:
+    """Keep the run's reuse state for the next run or revision (clause 37c). Best-effort."""
     import logging
 
-    if not identity or export.get("status") == "unavailable":
+    if export.get("status") == "unavailable":
         return
     from lsp.export_store import store_export
 
     try:
-        store_export(identity.get("source_archive_sha256"), identity, export)
+        store_export(identity.get("source_archive_sha256"), identity, export, latest=latest)
     except Exception as exc:  # noqa: BLE001 - the next run is a full one
         logging.getLogger(__name__).warning("LSP export not stored: %s", exc)
 
 
-def enrich_export(index: Dict[str, Any], workdir: str, zip_data: Optional[bytes] = None,
-                  identity: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Add language-server definitions and references to a symbol export. Best-effort, never raises.
+def languages_in(workdir: str, registry: Any = None) -> List[str]:
+    """Index-enabled languages with a source file in the tree; dependency trees do not count."""
+    from projects.structure_profile import _SKIP_DIR_NAMES
 
-    The consented analyzer worker first (needs ``identity`` with a revision id), then
-    this process on ``workdir``; when both are unavailable the export stays as it was
-    (external-analyzer spec 32a-32c). ``zip_data`` is the revision archive; without it
-    the workspace is zipped for the worker.
-    """
-    import logging
+    extensions = language_extensions(registry)
+    skip = {d.lower() for d in _SKIP_DIR_NAMES}
+    present = {path.suffix.lower() for path in Path(workdir).rglob("*")
+               if path.is_file() and not skip.intersection(p.lower() for p in path.relative_to(workdir).parts)
+               } if extensions else set()
+    return [language for language, suffixes in extensions.items() if present.intersection(suffixes)]
 
-    log = logging.getLogger(__name__)
-    try:
-        extensions = language_extensions()
-        if not extensions:
-            return index
-        export = None
-        previous = _previous(identity)
-        if identity and identity.get("revision_id"):
-            archive = zip_data if zip_data is not None else _workspace_zip(workdir, extensions)
-            export = _on_worker(archive, extensions, identity, previous)
-            if export is not None and export.get("status") != "unavailable":
-                _store(identity, export)
-        if export is None or export.get("status") == "unavailable":
-            from projects.structure_profile import _SKIP_DIR_NAMES
 
-            skip = {d.lower() for d in _SKIP_DIR_NAMES}
-            present = {suffix for path in Path(workdir).rglob("*")
-                       if path.is_file() and not skip.intersection(p.lower() for p in path.relative_to(workdir).parts)
-                       for suffix in [path.suffix.lower()]}
-            wanted = [lang for lang, suffixes in extensions.items() if present.intersection(suffixes)]
-            if not wanted:
-                return index
-            export = index_directory(workdir, wanted, previous=previous) if previous else index_directory(workdir, wanted)
-            export["where"] = "api"
-            _store(identity, export)
-    except Exception as exc:  # noqa: BLE001 - precise references are an enhancement
-        log.warning("LSP indexing skipped for %s: %s", (identity or {}).get("project_id"), exc)
-        return index
-    log.info("LSP (%s) %s: %s definitions, %s references for %s (%s)", export.get("where"), export.get("status"),
-             len(export.get("definitions") or []), len(export.get("references") or []),
-             (identity or {}).get("project_id"), export.get("languages"))
-    return record_producer(merge_into(index, export), "lsp", export)
+def worker_export(zip_data: bytes, identity: Dict[str, Any], *, latest: bool = True) -> Optional[Dict[str, Any]]:
+    """The revision's export from the project's consented analyzer worker; None when it has none or that failed
+    (external-analyzer spec 32a-32b)."""
+    extensions = language_extensions()
+    if not extensions:
+        return None
+    export = _on_worker(zip_data, extensions, identity, previous_state(identity))
+    if export is None or export.get("status") == "unavailable":
+        return None
+    _store(identity, export, latest)
+    return export
+
+
+def api_export(workdir: str, language: str, identity: Dict[str, Any], *, spent: float = 0.0, control: Any = None,
+               latest: bool = True) -> Dict[str, Any]:
+    """One language's export from a run in this process, which ``control`` can stop (see ``lsp.indexer``)."""
+    export = index_directory(workdir, [language], previous=previous_state(identity), spent=spent, control=control)
+    _store(identity, export, latest)
+    return export

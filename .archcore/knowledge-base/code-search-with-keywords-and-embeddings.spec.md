@@ -1,0 +1,102 @@
+---
+title: "Code Search with Keywords and Embeddings"
+status: draft
+tags:
+  - "agent-tools"
+  - "api"
+  - "embeddings"
+surface: interface
+---
+
+## Purpose & Scope
+
+Normative for how DIA searches the chunks of an indexed revision by text: what is stored for keyword search, how keyword and embedding results combine, and what callers get when one of them is missing. Chat, agent tools, assessment and data checks depend on it.
+
+Not covered: when embeddings are made (`staged-indexing`), graph expansion after the first hits, exact text search over files (@api/Python-Service/app/agent_tools/navigation.py `code_text_search`), and business-rule search (@api/Python-Service/app/code_quality/rule_search.py).
+
+## Surface
+
+### Operations
+
+- `CodePropertyGraph.hybrid_retrieve` in @api/Python-Service/app/index/llamaindex_layer.py. It gains one optional parameter, `code_names`: a function that returns likely names of the code the query asks for.
+- @api/Python-Service/app/index/code_names.py asks the external model for those names.
+- A new tokenizer module, @api/Python-Service/app/index/keywords.py, turns text into a keyword vector.
+- Each result row gains `match`: `keyword`, `embedding` or `both`, and `similarity`: its cosine similarity, or none when embeddings did not find it.
+- The response gains `failure_detail`, the reason behind `failure_code`.
+- The response and its retrieval trace gain `embedding_coverage` (`done`, `total`).
+- `mode` gains the value `keyword_only`.
+
+### Errors
+
+- `failure_code` keeps `embedding_unavailable`, `qdrant_unavailable`, `collection_missing` and `qdrant_search_failed`.
+
+### Compatibility and Versioning
+
+- A new collection holds the sparse vector `keywords` (Qdrant IDF modifier) and, once the first embedding exists, the vector `dense`.
+- A collection indexed before this contract holds one unnamed embedding and no keywords. It stays readable and is not rewritten.
+- The collection's metadata records the tokenizer version that made its keyword vectors (`keyword_format`). A collection with another version is searched by embeddings alone.
+
+## Normative Behavior
+
+1. WHEN a chunk is stored, the indexer MUST build its keyword vector from its path, names, signature, docblock and complete code.
+2. WHEN the tokenizer reads an identifier, it MUST emit the whole identifier and its camelCase and snake_case parts.
+3. The tokenizer MUST keep words of every script.
+4. WHEN a query arrives, the search MUST tokenize it with the tokenizer version of the searched collection.
+5. WHEN a query arrives, the search MUST run a keyword search and an embedding search over the selected revision.
+6. WHEN both searches return hits, the search MUST combine them by reciprocal rank fusion, with half the weight for keywords.
+7. WHEN the caller passes a class or file filter, the search MUST apply it to both searches.
+8. WHEN graph expansion runs, the search MUST start it from the combined hits.
+9. WHEN results are returned, the search MUST set `match` on each result found by text.
+10. WHEN a searched revision lacks some embeddings, the search MUST report `embedding_coverage`.
+11. WHEN only keywords produced the text hits, the search MUST set `mode` to `keyword_only`.
+12. WHEN a collection has no keyword vectors, the search MUST use embeddings alone.
+13. WHEN reading a stored embedding, the reader MUST accept both the unnamed and the `dense` layout.
+14. WHEN assessment receives `keyword_only` results, it MUST use them and state in its report that embeddings were not used.
+15. WHEN chat answers from a revision with unfinished stages, the answer MUST say that its index is still improving.
+16. WHEN chat answers with the external model and a searched collection has keywords, the search MUST also look for names of the code that the model guesses from the question.
+17. WHEN chat answers with the local model or only previews its context, the search MUST NOT ask a model for names.
+
+## Constraints & Invariants
+
+- Keyword search MUST NOT send source outside the installation, and MUST work without a model. Rationale: it is the path for projects without remote-source consent.
+- The request for names MUST hold only the question chat searches with, after secrets are removed and the project's consent is checked.
+- Keyword search MUST stay inside the selected project and revision.
+- `score` orders the results of one response. Callers MUST NOT compare it with a fixed similarity threshold. Rationale: fused scores are ranks, not similarities. A caller that needs a threshold uses `similarity`, as rule suggestions in @api/Python-Service/app/code_quality/rule_code.py do.
+- Keyword search SHOULD answer within 100 ms at the 95th percentile on a revision of 15,000 chunks (measured on 2026-12-29: 11 ms on 13,383 chunks, i7-11700).
+
+## Failure Behavior
+
+1. IF the query cannot be embedded within the query time limit, THEN the search MUST return keyword results with `failure_code` `embedding_unavailable`.
+2. IF Qdrant is unreachable, THEN the search MUST return no results with `failure_code` `qdrant_unavailable`.
+3. IF a query holds no searchable word, THEN the search MUST use embeddings alone.
+4. IF the external model gives no names within 5 seconds, THEN the search MUST go on with the question alone.
+
+## Conformance
+
+An implementation conforms when it satisfies every clause, constraint and failure rule above.
+
+Example: Given a revision without embeddings, When a developer asks where unchanged vectors are reused, Then the search returns `_reusable_vectors` with `match: keyword` and `mode: keyword_only`.
+
+Check map (tests are new unless the file already exists):
+
+- 1: test_keyword_search.py::test_keyword_vector_covers_full_code
+- 2: test_keyword_search.py::test_identifiers_are_split_and_kept
+- 3: test_keyword_search.py::test_words_of_every_script_are_kept
+- 4: test_keyword_search.py::test_query_uses_collection_tokenizer
+- 5: test_keyword_search.py::test_both_searches_run
+- 6: test_keyword_search.py::test_results_are_rank_fused
+- 7: test_keyword_search.py::test_filters_apply_to_both
+- 8: test_hybrid_graph_legs.py::test_graph_starts_from_fused_hits
+- 9: test_keyword_search.py::test_match_is_reported
+- 10: test_retrieval_trace.py::test_embedding_coverage_is_reported
+- 11: test_keyword_search.py::test_keyword_only_mode
+- 12: test_keyword_search.py::test_old_collection_uses_embeddings
+- 13: test_vector_reuse.py::test_reads_unnamed_and_dense_layouts
+- 14: test_code_quality_semantic_context.py::test_keyword_only_is_used_and_reported
+- 15: test_hybrid_answer_path.py::test_answer_says_index_is_improving
+- 16: test_keyword_search.py::test_guessed_names_are_searched_too
+- 17: test_hybrid_answer_path.py::test_names_are_guessed_only_for_an_answer_from_the_external_model
+- F1: test_keyword_search.py::test_embedding_failure_returns_keywords
+- F2: test_retrieval_trace.py::test_qdrant_unavailable
+- F3: test_keyword_search.py::test_query_without_words
+- F4: test_code_names.py::test_a_failed_call_gives_no_names_and_is_tried_again

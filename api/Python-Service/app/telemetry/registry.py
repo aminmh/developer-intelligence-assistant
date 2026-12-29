@@ -87,6 +87,14 @@ class SnapshotRegistry:
                 db.execute("ALTER TABLE index_jobs ADD COLUMN reindex INTEGER NOT NULL DEFAULT 0")
             if "source_only" not in job_columns:
                 db.execute("ALTER TABLE index_jobs ADD COLUMN source_only INTEGER NOT NULL DEFAULT 0")
+            # Work that goes on after a revision is ready (.archcore/knowledge-base/staged-indexing.spec.md).
+            # A revision without a row was indexed before stages existed and has nothing left to do.
+            db.execute("""CREATE TABLE IF NOT EXISTS index_stages (
+                project_id TEXT NOT NULL, commit_sha TEXT NOT NULL, stage TEXT NOT NULL,
+                state TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0,
+                seconds REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, error TEXT, detail TEXT,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(project_id, commit_sha, stage))""")
             db.execute("""CREATE TABLE IF NOT EXISTS git_sources (
                 user_id TEXT NOT NULL, project_id TEXT NOT NULL, repository TEXT NOT NULL UNIQUE,
                 branch TEXT NOT NULL, credential_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'configured',
@@ -405,25 +413,35 @@ class SnapshotRegistry:
     def claim_job(self) -> tuple[str, str] | None:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            self._requeue_interrupted_stages(db)
             ready = db.execute("""SELECT s.project_id,s.commit_sha FROM snapshots s WHERE s.archive_key IS NOT NULL
                 AND s.state NOT IN ('ready','failed','deleting') AND EXISTS (SELECT 1 FROM deployments d
                     WHERE d.project_id=s.project_id AND d.commit_sha=s.commit_sha AND d.state='running')""").fetchall()
             for row in ready:
                 db.execute("INSERT OR IGNORE INTO index_jobs(project_id,commit_sha) VALUES(?,?)", tuple(row))
                 db.execute("UPDATE snapshots SET state='queued',updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND commit_sha=? AND state NOT IN ('ready','failed','deleting')", tuple(row))
-            row = db.execute("""SELECT j.project_id,j.commit_sha FROM index_jobs j
-                WHERE j.state IN ('queued','running') AND EXISTS (SELECT 1 FROM snapshots s WHERE s.project_id=j.project_id AND s.commit_sha=j.commit_sha AND s.state!='deleting') AND (j.source_only=1 OR EXISTS (
-                    SELECT 1 FROM deployments d WHERE d.project_id=j.project_id
-                    AND d.commit_sha=j.commit_sha AND d.state='running'))
-                ORDER BY j.updated_at LIMIT 1""").fetchone()
+            row = self._next_job(db)
             if row:
                 db.execute("UPDATE index_jobs SET state='running',attempts=attempts+1,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND commit_sha=?", tuple(row))
                 db.execute("UPDATE snapshots SET state='indexing',updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND commit_sha=?", tuple(row))
                 return tuple(row)
         return None
 
-    def finish_job(self, project_id: str, commit_sha: str, *, success: bool, error_code: str | None = None) -> None:
+    @staticmethod
+    def _next_job(db: sqlite3.Connection) -> sqlite3.Row | None:
+        return db.execute("""SELECT j.project_id,j.commit_sha FROM index_jobs j
+            WHERE j.state IN ('queued','running') AND EXISTS (SELECT 1 FROM snapshots s WHERE s.project_id=j.project_id AND s.commit_sha=j.commit_sha AND s.state!='deleting') AND (j.source_only=1 OR EXISTS (
+                SELECT 1 FROM deployments d WHERE d.project_id=j.project_id
+                AND d.commit_sha=j.commit_sha AND d.state='running'))
+            ORDER BY j.updated_at LIMIT 1""").fetchone()
+
+    def finish_job(self, project_id: str, commit_sha: str, *, success: bool, error_code: str | None = None,
+                   embeddings: tuple[int, int] | None = None) -> None:
+        """End an index job. ``embeddings`` counts the chunks that have one and all chunks; None means that the
+        revision has no chunks. The work that is left (references, missing embeddings) is queued in the same
+        transaction that makes the revision ready, so nobody sees it ready with none queued."""
         with self._connect() as db:
+            db.execute("DELETE FROM index_stages WHERE project_id=? AND commit_sha=?", (project_id, commit_sha))
             job = db.execute("SELECT state FROM index_jobs WHERE project_id=? AND commit_sha=?",
                              (project_id, commit_sha)).fetchone()
             if job and job["state"] == "cancelled":
@@ -440,6 +458,133 @@ class SnapshotRegistry:
             db.execute("UPDATE index_jobs SET state=?,reindex=0,stage=NULL,percent=0,detail=NULL,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND commit_sha=?", (state, project_id, commit_sha))
             db.execute("UPDATE snapshots SET state=?,error_code=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND commit_sha=?",
                        ('ready' if success else 'failed', None if success else (error_code or 'snapshot_indexing_failed'), project_id, commit_sha))
+            if success and embeddings is not None:
+                # Working trees change every few minutes; language servers would never catch up with them.
+                db.execute("INSERT INTO index_stages(project_id,commit_sha,stage,state) VALUES(?,?,?,?)",
+                           (project_id, commit_sha, REFERENCES, "skipped" if commit_sha.startswith("wt_") else "pending"))
+                done, total = embeddings
+                db.execute("INSERT INTO index_stages(project_id,commit_sha,stage,state,done,total) VALUES(?,?,?,?,?,?)",
+                           (project_id, commit_sha, EMBEDDINGS, "complete" if done >= total else "pending", done, total))
+
+    # --- stages after ready -------------------------------------------------
+
+    @staticmethod
+    def _requeue_interrupted_stages(db: sqlite3.Connection) -> None:
+        """The caller holds the index-worker lock, so a stage still marked running died with its process."""
+        db.execute("UPDATE index_stages SET state='pending' WHERE state='running'")
+
+    def claim_stage(self) -> tuple[str, str, str] | None:
+        """``(project, source reference, stage)`` to work on now, newest revision first and its references before its
+        embeddings; None while an index job waits. Call it only with the index-worker lock held. A failed stage is
+        tried again after a growing pause."""
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._requeue_interrupted_stages(db)
+            if self._next_job(db):
+                return None
+            rows = db.execute("""SELECT g.project_id,g.commit_sha,g.stage,g.state,g.attempts,
+                    (julianday('now') - julianday(g.updated_at)) * 1440 AS minutes
+                FROM index_stages g JOIN snapshots s ON s.project_id=g.project_id AND s.commit_sha=g.commit_sha
+                WHERE g.state IN ('pending','failed') AND s.state='ready'
+                ORDER BY s.created_at DESC, s.rowid DESC, g.stage=? DESC""", (REFERENCES,)).fetchall()
+            for row in rows:
+                if row["state"] == "failed" and row["minutes"] < retry_delay_minutes(row["attempts"]):
+                    continue
+                claimed = (row["project_id"], row["commit_sha"], row["stage"])
+                db.execute("""UPDATE index_stages SET state='running',error=NULL,updated_at=CURRENT_TIMESTAMP
+                    WHERE project_id=? AND commit_sha=? AND stage=?""", claimed)
+                return claimed
+        return None
+
+    def advance_stage(self, project_id: str, source_ref: str, stage: str, *, done: int, total: int,
+                      seconds: float = 0.0) -> str:
+        """Record a running stage's progress and say what to do next: ``continue``, ``pause`` (an index job
+        waits) or ``stop`` (cancelled, superseded, or the revision is no longer ready)."""
+        with self._connect() as db:
+            running = db.execute("""UPDATE index_stages SET done=?,total=?,seconds=seconds+?,updated_at=CURRENT_TIMESTAMP
+                WHERE project_id=? AND commit_sha=? AND stage=? AND state='running' AND EXISTS (SELECT 1 FROM snapshots s
+                    WHERE s.project_id=index_stages.project_id AND s.commit_sha=index_stages.commit_sha AND s.state='ready')""",
+                                 (done, total, seconds, project_id, source_ref, stage)).rowcount
+            if not running:
+                return "stop"
+            return "pause" if self._next_job(db) else "continue"
+
+    def end_stage(self, project_id: str, source_ref: str, stage: str, state: str, *, error: str | None = None,
+                  progressed: bool = False) -> None:
+        """Leave a running stage as ``pending`` (to go on later), ``complete``, ``partial`` or ``failed``.
+
+        A stage stopped meanwhile keeps its state. The pause after a failure starts small again when the run
+        ``progressed``, such as with a provider that allows a number of requests per day."""
+        with self._connect() as db:
+            db.execute("""UPDATE index_stages SET state=?,error=?,updated_at=CURRENT_TIMESTAMP,
+                attempts=CASE WHEN ?='failed' THEN CASE WHEN ? THEN 1 ELSE attempts+1 END
+                              WHEN ?='complete' THEN 0 ELSE attempts END
+                WHERE project_id=? AND commit_sha=? AND stage=? AND state='running'""",
+                       (state, error, state, progressed, state, project_id, source_ref, stage))
+
+    def stage_state(self, project_id: str, source_ref: str, stage: str) -> dict:
+        """``{done, total, detail}`` of a stage; ``detail`` is what its last run saved for the next one."""
+        with self._connect() as db:
+            row = db.execute("SELECT done,total,detail FROM index_stages WHERE project_id=? AND commit_sha=? AND stage=?",
+                             (project_id, source_ref, stage)).fetchone()
+        return {"done": row["done"], "total": row["total"], "detail": json.loads(row["detail"] or "{}")} if row \
+            else {"done": 0, "total": 0, "detail": {}}
+
+    def save_stage_detail(self, project_id: str, source_ref: str, stage: str, detail: dict) -> None:
+        with self._connect() as db:
+            db.execute("UPDATE index_stages SET detail=? WHERE project_id=? AND commit_sha=? AND stage=?",
+                       (json.dumps(detail), project_id, source_ref, stage))
+
+    def has_newest_references(self, project_id: str, source_ref: str) -> bool:
+        """Whether no newer revision of the project has looked for references: only then does the next one build on this."""
+        with self._connect() as db:
+            return db.execute("""SELECT 1 FROM index_stages g JOIN snapshots s ON s.project_id=g.project_id AND s.commit_sha=g.commit_sha
+                JOIN snapshots own ON own.project_id=s.project_id AND own.commit_sha=?
+                WHERE s.project_id=? AND g.stage=? AND g.detail IS NOT NULL AND (s.created_at, s.rowid) > (own.created_at, own.rowid)
+                LIMIT 1""", (source_ref, project_id, REFERENCES)).fetchone() is None
+
+    @staticmethod
+    def _stop_stages(db: sqlite3.Connection, project_id: str, source_ref: str, reason: str) -> int:
+        """End the revision's unfinished stages for good; what they made stays."""
+        return db.execute("""UPDATE index_stages SET state=CASE WHEN done>0 THEN 'partial' ELSE 'skipped' END,
+            error=?,updated_at=CURRENT_TIMESTAMP
+            WHERE project_id=? AND commit_sha=? AND state IN ('pending','running','failed')""",
+                          (reason, project_id, source_ref)).rowcount
+
+    def index_stages(self, revision_id: str | None = None) -> dict[str, list[dict]]:
+        """The stages by revision ID, of every revision or of one."""
+        where, values = ("WHERE s.revision_id=?", (revision_id,)) if revision_id else ("", ())
+        result: dict[str, list[dict]] = {}
+        with self._connect() as db:
+            for row in db.execute(f"""SELECT s.revision_id,g.stage,g.state,g.done,g.total,g.error FROM index_stages g
+                    JOIN snapshots s ON s.project_id=g.project_id AND s.commit_sha=g.commit_sha {where} ORDER BY g.rowid""", values):
+                result.setdefault(row["revision_id"], []).append(
+                    {key: row[key] for key in ("stage", "state", "done", "total", "error")})
+        return result
+
+    def unfinished_stages(self, revision_id: str) -> list[dict]:
+        """The stages that still add to this revision's index. A failed one counts as finished: its retry may take hours."""
+        return [stage for stage in self.index_stages(revision_id).get(revision_id, [])
+                if stage["state"] in ("pending", "running")]
+
+    def references_gap(self, revision_id: str) -> str | None:
+        """``pending``, ``failed`` or ``stopped`` when this revision's precise references were not looked for to the
+        end; None when they were, or are never looked for (working trees, revisions from before the stages)."""
+        for stage in self.index_stages(revision_id).get(revision_id, []):
+            if stage["stage"] == REFERENCES:
+                if stage["state"] in ("pending", "running"):
+                    return "pending"
+                return "failed" if stage["state"] == "failed" else "stopped" if stage["error"] else None
+        return None
+
+    def embedding_coverage(self, collection: str) -> dict | None:
+        """``{done, total}`` when chunks of the revision behind ``snapshot_<key>`` have no embedding; else None."""
+        with self._connect() as db:
+            row = db.execute("""SELECT g.done,g.total FROM index_stages g JOIN snapshots s
+                ON s.project_id=g.project_id AND s.commit_sha=g.commit_sha
+                WHERE s.snapshot_key=? AND g.stage=? AND g.done<g.total""",
+                             (collection.removeprefix("snapshot_"), EMBEDDINGS)).fetchone()
+        return {"done": row["done"], "total": row["total"]} if row else None
 
     def expired_archives(self) -> list[tuple[str, str, str]]:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
@@ -596,8 +741,8 @@ class SnapshotRegistry:
     def cancel_index(self, project_id: str, source_ref: str) -> bool:
         """Cancel an unfinished index job: a queued one is never claimed; a running one stops between batches.
 
-        The revision becomes 'failed' (code ``indexing_cancelled``) so it can be indexed again. True when
-        something was cancelled.
+        The revision becomes 'failed' (code ``indexing_cancelled``) so it can be indexed again. A revision that is
+        ready stays ready: only the stages that still add to its index stop. True when something was cancelled.
         """
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -606,13 +751,15 @@ class SnapshotRegistry:
             snapshot = db.execute("""UPDATE snapshots SET state='failed',error_code='indexing_cancelled',updated_at=CURRENT_TIMESTAMP
                 WHERE project_id=? AND commit_sha=? AND state IN ('queued','indexing','storing','uploaded','awaiting_deployment')""",
                                   (project_id, source_ref)).rowcount
-        return bool(job or snapshot)
+            stages = self._stop_stages(db, project_id, source_ref, "cancelled")
+        return bool(job or snapshot or stages)
 
     def running_jobs(self) -> list[tuple[str, str]]:
-        """``(project_id, source_ref)`` of every job marked running (the worker runs one at a time)."""
+        """``(project_id, source_ref)`` of every job or stage marked running (the worker runs one at a time)."""
         with self._connect() as db:
             return [(row[0], row[1]) for row in db.execute(
-                "SELECT project_id,commit_sha FROM index_jobs WHERE state='running'")]
+                """SELECT project_id,commit_sha FROM index_jobs WHERE state='running'
+                   UNION SELECT project_id,commit_sha FROM index_stages WHERE state='running'""")]
 
     def is_cancelled(self, project_id: str, source_ref: str) -> bool:
         with self._connect() as db:
@@ -631,6 +778,7 @@ class SnapshotRegistry:
 
         A queued job is never claimed; a running one sees the flag between embedding
         batches and stops. Its revision becomes 'superseded' and retention removes it.
+        One that is ready stays usable, and its remaining embeddings are not made.
         """
         validate_source_ref(project_id, keep_ref)
         with self._connect() as db:
@@ -643,13 +791,18 @@ class SnapshotRegistry:
                            (project_id, ref))
                 db.execute("""UPDATE snapshots SET state='superseded',updated_at=CURRENT_TIMESTAMP
                     WHERE project_id=? AND commit_sha=? AND state IN ('queued','storing','uploaded')""", (project_id, ref))
+            for row in db.execute("""SELECT DISTINCT commit_sha FROM index_stages WHERE project_id=?
+                    AND substr(commit_sha, 1, 3)='wt_' AND commit_sha!=?""", (project_id, keep_ref)).fetchall():
+                self._stop_stages(db, project_id, row[0], "superseded")
         return len(refs)
 
     def touch_created(self, project_id: str, source_ref: str) -> None:
-        """A working tree that returned to an earlier state becomes the latest again."""
+        """A working tree that returned to an earlier state becomes the latest again, and its stages go on."""
         with self._connect() as db:
             db.execute("UPDATE snapshots SET created_at=? WHERE project_id=? AND commit_sha=?",
                        (datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f"), project_id, source_ref))
+            db.execute("""UPDATE index_stages SET state='pending',error=NULL WHERE project_id=? AND commit_sha=?
+                AND state IN ('partial','skipped') AND error='superseded'""", (project_id, source_ref))
 
     def queue_source_index(self, project_id: str, commit_sha: str) -> bool:
         """Queue a Git or working-tree snapshot without asserting a Runtime deployment exists.
@@ -713,11 +866,12 @@ class SnapshotRegistry:
         with self._connect() as db:
             job = db.execute("SELECT state,stage,percent,detail FROM index_jobs WHERE project_id=? AND commit_sha=?",
                              (project_id, commit_sha)).fetchone()
-            snapshot = db.execute("SELECT state, snapshot_key FROM snapshots WHERE project_id=? AND commit_sha=?",
+            snapshot = db.execute("SELECT state, snapshot_key, revision_id FROM snapshots WHERE project_id=? AND commit_sha=?",
                                   (project_id, commit_sha)).fetchone()
         state = snapshot["state"] if snapshot else "missing"
         if state == "ready":
-            return {"state": state, "stage": "Indexed", "percent": 100, "detail": None}
+            return {"state": state, "stage": "Indexed", "percent": 100, "detail": None,
+                    "stages": self.index_stages(snapshot["revision_id"]).get(snapshot["revision_id"], [])}
         if job and state in ("queued", "indexing"):
             return {"state": state, "stage": job["stage"] or ("Queued" if state == "queued" else "Starting"),
                     "percent": job["percent"] or 0, "detail": job["detail"]}
@@ -765,6 +919,18 @@ class SnapshotRegistry:
             db.execute("""UPDATE snapshots SET state=?, archive_key=COALESCE(?, archive_key),
                 error_code=?, updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND commit_sha=? AND state!='deleting'""",
                 (state, archive_key, error_code, snapshot.project_id, snapshot.reference))
+
+
+# The stages of a ready revision: find precise references (SCIP, language servers), then embed the chunks that still
+# have no embedding.
+REFERENCES = "references"
+EMBEDDINGS = "embeddings"
+
+
+def describe_stages(stages: list[dict]) -> str:
+    """"references; embeddings: 120 of 13,383"; a stage that has not counted its work yet has no numbers."""
+    return "; ".join(stage["stage"] + (f": {stage['done']:,} of {stage['total']:,}" if stage["total"] else "")
+                     for stage in stages)
 
 
 # Pause before the sync queues a failed revision again: the first two failures retry at the next sync, then the

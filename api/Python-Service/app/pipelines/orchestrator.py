@@ -900,6 +900,7 @@ class Orchestrator:
                 symbol_definitions=symbol_definitions,
                 symbol_references=symbol_references,
                 snapshot=snapshot,
+                embed_missing=snapshot is None,   # a revision gets its embeddings after it is ready
             )
 
         if snapshot is not None:
@@ -1032,11 +1033,6 @@ class Orchestrator:
         if not produced.chunks:
             return {"success": False, "error": f"No code index for this project: {produced.error}"}
         index = {"chunks": produced.chunks, "definitions": produced.definitions, "references": produced.references}
-        if "php" in produced.languages:
-            from lsp.jobs import enrich_export
-
-            # PHP: language-server edges (origin `lsp`) on top of the parser's export.
-            index = enrich_export(index, workspace_path, identity=args.get("snapshot_identity"))
         definitions = index.get("definitions", [])
         references = index.get("references", [])
         symbol_index: dict[str, Any] = {

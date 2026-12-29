@@ -15,6 +15,7 @@ import { validateUploadIdentity } from '../services/uploadIdentity';
 import { useProjectScope, type ScopeRevision } from '../composables/useProjectScope';
 import { describeRevision, relativeAge } from '../utils/chatRevisions';
 import { fileIndexStatus } from '../utils/fileIndexStatus';
+import { describeStage, stagePercent, stagesMayChange, unfinishedStage, type IndexStage } from '../utils/indexStages';
 import { toastMessage } from '../composables/useToasts';
 
 const props = defineProps<{
@@ -64,7 +65,7 @@ const visibleFiles = computed(() => showAllProjects.value || !props.projectId.tr
 const projectRevisions = computed(() => scope.currentProject.value?.revisions ?? []);
 const revisionSource = (rev: ScopeRevision) => rev.source_kind === 'git' ? 'Git sync' : rev.source_kind === 'working_tree' ? 'Working tree' : 'ZIP upload';
 // Re-index rebuilds a Git revision's vectors and graph from its stored source. The old index is replaced, so confirm first.
-type IndexProgress = { state: string; stage: string | null; percent: number; detail: string | null };
+type IndexProgress = { state: string; stage: string | null; percent: number; detail: string | null; stages?: IndexStage[] };
 const progressByRevision = ref<Record<string, IndexProgress>>({});
 const reindexing = ref(false);
 const reindexNotice = toastMessage('success');
@@ -72,10 +73,15 @@ const reindexError = toastMessage('error');
 const isIndexing = (rev: ScopeRevision) => rev.state === 'queued' || rev.state === 'indexing';
 const progressOf = (rev: ScopeRevision): IndexProgress =>
   progressByRevision.value[rev.revision_id] ?? { state: rev.state || 'queued', stage: rev.state === 'queued' ? 'Queued' : 'Starting', percent: 0, detail: null };
+// A ready revision is usable while its remaining embeddings are made in the background.
+const stagesOf = (rev: ScopeRevision): IndexStage[] =>
+  rev.state === 'ready' ? progressByRevision.value[rev.revision_id]?.stages ?? rev.stages ?? [] : [];
+const improvingStage = (rev: ScopeRevision) => unfinishedStage(stagesOf(rev));
+const stageNote = (rev: ScopeRevision) => stagesOf(rev).map(describeStage).filter(Boolean).join(' · ');
 const reindexRevision = async (rev: ScopeRevision) => {
   const project = props.projectId.trim();
   if (!project || reindexing.value) return;
-  if (!window.confirm('Re-index this revision? Its current index is deleted and rebuilt from the stored source, which re-embeds every chunk. It is unavailable until the rebuild finishes.')) return;
+  if (!window.confirm('Re-index this revision? Its current index is deleted and rebuilt from the stored source. The revision is unavailable until its source is indexed again. Its references and embeddings follow afterwards, in the background.')) return;
   reindexing.value = true;
   try {
     const response = await makeRequest(`/api/code-quality/projects/${encodeURIComponent(project)}/revisions/${encodeURIComponent(rev.revision_id)}/reindex`, { method: 'POST' });
@@ -91,39 +97,47 @@ const cancelling = ref<Record<string, boolean>>({});
 const cancelIndex = async (projectId: string | undefined, revisionId: string | undefined) => {
   const project = (projectId || props.projectId).trim();
   if (!project || !revisionId || cancelling.value[revisionId]) return;
+  const usable = projectRevisions.value.some((rev) => rev.revision_id === revisionId && rev.state === 'ready');
   cancelling.value = { ...cancelling.value, [revisionId]: true };
   try {
     const response = await makeRequest(`/api/code-quality/projects/${encodeURIComponent(project)}/revisions/${encodeURIComponent(revisionId)}/cancel-index`, { method: 'POST' });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.detail || 'Indexing could not be cancelled.');
-    reindexNotice.value = 'Indexing cancelled. Index the revision again whenever you are ready.';
+    reindexNotice.value = usable ? 'Embeddings stopped. The revision stays usable; code without an embedding is found by keywords.'
+      : 'Indexing cancelled. Index the revision again whenever you are ready.';
+    const { [revisionId]: _outdated, ...others } = progressByRevision.value;
+    progressByRevision.value = others;
     await scope.load();
   } catch (cause: any) { reindexError.value = cause?.message || 'Indexing could not be cancelled.'; }
   finally { cancelling.value = { ...cancelling.value, [revisionId]: false }; }
 };
-// While any revision of the project is indexing, poll its progress; refresh the list once it finishes.
+// While the index of any revision of the project changes, poll its progress; refresh the list once it finishes.
+const isChanging = (rev: ScopeRevision) => isIndexing(rev) || stagesMayChange(stagesOf(rev));
 let progressTimer: ReturnType<typeof setInterval> | null = null;
 const pollProgress = async () => {
   const project = props.projectId.trim();
-  const active = projectRevisions.value.filter(isIndexing);
+  const active = projectRevisions.value.filter(isChanging);
   if (!project || !active.length) { stopProgressPolling(); return; }
-  let finished = false;
+  let finished = '';
   await Promise.all(active.map(async (rev) => {
     try {
       const response = await makeRequest(`/api/code-quality/projects/${encodeURIComponent(project)}/revisions/${encodeURIComponent(rev.revision_id)}/index-progress`);
       if (!response.ok) return;
       const data: IndexProgress = await response.json();
+      const wasIndexing = isIndexing(rev);
       progressByRevision.value = { ...progressByRevision.value, [rev.revision_id]: data };
-      if (data.state !== 'queued' && data.state !== 'indexing') finished = true;
+      if (wasIndexing && data.state !== 'queued' && data.state !== 'indexing') {
+        finished = data.state === 'ready' && unfinishedStage(data.stages) ? 'The revision is usable. Its index is completed in the background.' : 'Indexing finished.';
+      } else if (!wasIndexing && !stagesMayChange(data.stages)) finished = 'Background indexing finished.';
     } catch { /* keep the last known progress */ }
   }));
   if (finished) {
     await scope.load();
-    reindexNotice.value = 'Indexing finished.';
+    reindexNotice.value = finished;
   }
 };
 const stopProgressPolling = () => { if (progressTimer) { clearInterval(progressTimer); progressTimer = null; } };
-watch(() => projectRevisions.value.some(isIndexing), (active) => {
+watch(() => projectRevisions.value.some(isChanging), (active) => {
   if (active && !progressTimer) { void pollProgress(); progressTimer = setInterval(() => void pollProgress(), 2500); }
   if (!active) stopProgressPolling();
 }, { immediate: true });
@@ -263,14 +277,20 @@ const tabs = computed(() => [
               </span>
               <span class="kb-rev-actions">
                 <button v-if="rev.source_kind === 'git' && !isIndexing(rev) && (rev.indexed || rev.state === 'failed')" type="button" class="kb-btn" :disabled="reindexing" :title="'Delete and rebuild this revision\'s index'" @click="reindexRevision(rev)"><LoaderCircle v-if="reindexing" class="kb-spin" aria-hidden="true" /><RefreshCw v-else aria-hidden="true" />Re-index</button>
+                <button v-if="improvingStage(rev)" type="button" class="kb-btn" :disabled="cancelling[rev.revision_id]" title="Stop completing the index. The revision stays usable." @click="cancelIndex(props.projectId, rev.revision_id)"><X aria-hidden="true" />Stop</button>
                 <button v-if="isIndexing(rev)" type="button" class="kb-btn" :disabled="cancelling[rev.revision_id]" title="Stop indexing this revision" @click="cancelIndex(props.projectId, rev.revision_id)"><X aria-hidden="true" />Cancel</button>
                 <span v-if="isIndexing(rev)" class="kb-tag" data-tone="warn"><LoaderCircle class="kb-spin-live" aria-hidden="true" />{{ progressOf(rev).percent }}%</span>
+                <span v-else-if="rev.indexed && improvingStage(rev)" class="kb-tag" data-tone="ok"><Check aria-hidden="true" />Usable, improving</span>
                 <span v-else-if="rev.indexed" class="kb-tag" data-tone="ok"><Check aria-hidden="true" />Indexed</span>
                 <span v-else class="kb-tag" data-tone="warn"><TriangleAlert aria-hidden="true" />{{ rev.vectors_missing ? 'Data missing' : rev.state === 'failed' ? (rev.error_code === 'indexing_cancelled' ? 'Cancelled' : 'Failed') : 'Not indexed' }}</span>
               </span>
               <div v-if="isIndexing(rev)" class="kb-progress-row">
                 <div class="kb-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="progressOf(rev).percent" :aria-label="`Indexing ${progressOf(rev).percent}%`"><span :style="{ width: progressOf(rev).percent + '%' }"></span></div>
                 <span class="kb-progress-label">{{ progressOf(rev).stage || 'Starting' }}<template v-if="progressOf(rev).detail"> · {{ progressOf(rev).detail }}</template></span>
+              </div>
+              <div v-else-if="stageNote(rev)" class="kb-progress-row">
+                <div v-if="improvingStage(rev)" class="kb-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="stagePercent(improvingStage(rev)!)" :aria-label="describeStage(improvingStage(rev)!)"><span :style="{ width: stagePercent(improvingStage(rev)!) + '%' }"></span></div>
+                <span class="kb-progress-label">{{ stageNote(rev) }}</span>
               </div>
             </li>
           </ul>

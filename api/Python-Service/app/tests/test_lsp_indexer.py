@@ -174,12 +174,12 @@ class NoPrepare(Adapter):
         return None
 
 
-def _run(root: Path, limits=None, adapter=None, previous=None, **server):
+def _run(root: Path, limits=None, adapter=None, previous=None, control=None, spent=0.0, **server):
     FakeServer.instances.clear()
     factory = lambda **kw: FakeServer(root, **server, **kw)  # noqa: E731
     extra = {"previous": previous} if previous is not None else {}
     return index_workspace(str(root), adapter or NoPrepare(), ["php", "phpactor", "language-server"], "php",
-                           limits or IndexLimits(), client_factory=factory, **extra)
+                           limits or IndexLimits(), client_factory=factory, control=control, spent=spent, **extra)
 
 
 def _default_refs(root: Path):
@@ -737,3 +737,68 @@ def test_call_sites_fall_back_to_name_matching_without_go_to_definition(tmp_path
                  definitions=_call_sites(tmp_path))
     assert _sites_asked() == [] and ("GreetAction.php", 6) in _asked()
     assert _edges(again) == _edges(full)
+
+
+# --- runs that are stopped and continued (staged-indexing spec clauses 8-10) --------------------------------
+
+def _until(count):
+    """A control that ends the run once ``count`` definitions are answered, and what it was told."""
+    told = []
+    return (lambda done, total: told.append((done, total)) or done < count), told
+
+
+def test_a_stopped_run_returns_what_it_found_and_the_next_one_finishes(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    control, told = _until(2)
+    first = _run(tmp_path, references=_default_refs(tmp_path), control=control)
+    assert first["status"] == "partial" and "stopped" in first["limits_reached"] and "run_timeout" not in first["limits_reached"]
+    assert len(first["reuse"]["queried"]) == 2 and told[-1] == (2, len(full["definitions"]))
+    asked = set(_asked())
+    second = _run(tmp_path, references=_default_refs(tmp_path), previous=first["reuse"])
+    assert not asked & set(_asked()), "no definition is asked twice"
+    assert second["status"] == "complete" and _edges(second) == _edges(full)
+
+
+def test_a_run_stopped_while_it_reads_symbols_keeps_the_stored_state(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    stopped = _run(tmp_path, control=lambda _done, _total: False, previous=full["reuse"])
+    assert "reuse" not in stopped, "its few definitions would drop references of the others"
+
+
+def test_a_changed_file_that_was_cut_short_is_looked_up_again(tmp_path):
+    _write_project(tmp_path)
+    server = {"references": _default_refs(tmp_path), "capabilities": {
+        "documentSymbolProvider": True, "referencesProvider": True, "implementationProvider": True, "definitionProvider": True}}
+    full = _run(tmp_path, **server)
+    controller = "app/Http/GreetController.php"
+    (tmp_path / controller).write_text(CONTROLLER + "// edited\n")
+    asked = []
+    stopped = _run(tmp_path, **server, previous=full["reuse"],
+                   control=lambda _done, _total: not FakeServer.instances or len(FakeServer.instances[0].def_calls) < 1)
+    asked = list(FakeServer.instances[0].def_calls)
+    assert len(asked) == 1 and controller not in stopped["reuse"]["files"]
+    again = _run(tmp_path, **server, previous=stopped["reuse"])
+    assert again["stats"]["changed_files"] == 1 and len(FakeServer.instances[0].def_calls) > 1
+
+
+def test_the_prepare_step_ends_with_the_run(tmp_path):
+    import time
+
+    _write_project(tmp_path)
+
+    class SlowPrepare(Adapter):
+        def prepare_argv(self, server_argv, settings):
+            return ["sleep", "30"]
+
+    started = time.monotonic()
+    result = _run(tmp_path, adapter=SlowPrepare(), control=lambda _done, _total: False)
+    assert result["status"] == "unavailable" and time.monotonic() - started < 5
+
+
+def test_run_timeout_counts_the_time_of_earlier_runs(tmp_path):
+    _write_project(tmp_path)
+    result = _run(tmp_path, limits=IndexLimits(run_timeout=900), spent=880)
+    assert (result["status"], result["limits_reached"]) == ("partial", ["run_timeout"])
+    assert FakeServer.instances == [], "too little is left to start a server"

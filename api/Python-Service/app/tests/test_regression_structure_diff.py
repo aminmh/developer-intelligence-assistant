@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from agent.core.records import CodeRoleRecord, ModuleRecord
 from regression.structure_diff import diff, module_edges, module_of, structure
 
@@ -49,13 +51,23 @@ def test_structure_reads_both_graphs_and_states_a_missing_one():
     rules = [{"rule_id": "no-repo", "version": 2, "from": "Controller", "to": "Repository", "kind": "forbid",
               "severity": "error", "message": ""}]
     done = structure("pizza", {"revision_id": "rev_a"}, {"revision_id": "rev_b"}, modules=MODULES, roles=ROLES,
-                     prefix="", rules=rules, edges=lambda _p, row: graphs[row["revision_id"]])
+                     prefix="", rules=rules, edges=lambda _p, row: graphs[row["revision_id"]], references_gap=lambda _row: None)
     assert done["state"] == "done" and done["module_edges"]["counts"]["added"] == 1
     assert [f["rule_id"] for f in done["boundary_findings"]] == ["no-repo"]
     assert done["rules"] == [{"rule_id": "no-repo", "version": 2}]
     missing = structure("pizza", {"revision_id": "rev_a"}, {"revision_id": "rev_b"}, modules=MODULES, roles=ROLES,
-                        prefix="", rules=[], edges=lambda _p, row: None if row["revision_id"] == "rev_a" else [])
+                        prefix="", rules=[], edges=lambda _p, row: None if row["revision_id"] == "rev_a" else [],
+                        references_gap=lambda _row: None)
     assert missing == {"state": "unavailable", "reason": "The base revision's dependency graph could not be read."}
+
+
+@pytest.mark.parametrize("side,revision", [("candidate", "rev_b"), ("base", "rev_a")])
+def test_structure_is_not_compared_while_references_are_missing(side, revision):
+    """One revision with a language server's edges and one without would show dependencies that nobody changed."""
+    done = structure("pizza", {"revision_id": "rev_a"}, {"revision_id": "rev_b"}, modules=MODULES, roles=ROLES, prefix="",
+                     rules=[], edges=lambda *_a: pytest.fail("compared"),
+                     references_gap=lambda row: "pending" if row["revision_id"] == revision else None)
+    assert done["state"] == "unavailable" and f"of the {side} revision are still being found" in done["reason"]
 
 
 def test_structure_in_the_saved_report_and_partial_when_unavailable(tmp_path):

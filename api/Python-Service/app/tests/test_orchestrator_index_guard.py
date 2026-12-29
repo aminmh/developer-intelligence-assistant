@@ -46,7 +46,6 @@ def test_code_route_indexes_php_and_go_together_and_names_unindexable_languages(
         "chunks": [{"name": "f", "file_path": "index.php", "start_line": 2, "end_line": 2, "language": "php",
                     "node_type": "function"}],
         "symbol_index": {"definitions": [], "references": []}})
-    monkeypatch.setattr("lsp.jobs.enrich_export", lambda index, path, identity=None: index)
 
     class Inspection:
         def index(self, path, stem, exported=None, snapshot=None):

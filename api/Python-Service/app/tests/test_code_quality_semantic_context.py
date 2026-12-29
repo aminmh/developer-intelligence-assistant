@@ -105,6 +105,23 @@ def test_category_searches_run_before_optional_business_rule_queries(monkeypatch
     }
 
 
+def test_keyword_only_is_used_and_reported(monkeypatch):
+    import index.llamaindex_layer as index_layer
+
+    graph = FakeGraph([{**_hit(), "match": "keyword"}], mode="keyword_only", failure_code="embedding_unavailable")
+    monkeypatch.setattr(index_layer, "CodePropertyGraph", lambda: graph)
+
+    summary, evidence = retrieve_revision_context(PROJECT, REVISION, _snapshot(), ["src/PasswordController.php"])
+
+    assert summary["status"] == "available" and summary["failure_code"] is None
+    assert summary["embeddings_used"] is False and "embeddings were not used" in summary["reason"]
+    assert evidence and all("keyword match" in item["message"] for item in evidence)
+
+    graph.mode, graph.failure_code = "vector_only", None
+    summary, _ = retrieve_revision_context(PROJECT, REVISION, _snapshot(), ["src/PasswordController.php"])
+    assert summary["embeddings_used"] is True and summary["reason"] is None
+
+
 def test_retrieval_discards_hits_from_other_revision_or_archive(monkeypatch):
     import index.llamaindex_layer as index_layer
 

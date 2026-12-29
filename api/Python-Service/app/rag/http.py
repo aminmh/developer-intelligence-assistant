@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import json
 import re
+from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
+from index.code_names import code_names
 from infra.bug_reporting import capture_exception
 from infra.exception_logger import get_exception_logger
 from infra.settings import CONTEXT_PREVIEW_MODES, settings
@@ -226,6 +228,9 @@ def _answer_context(
         return [], [], extra_context
 
     is_project_route = route in PROJECT_ROUTES
+    # Only for an answer from the external model: the project's consent for it was checked before this.
+    asks_model = body.get("use_remote", True) is True and body.get("preview") is not True
+    names = partial(code_names, query) if asks_model else None
 
     # Chat + filename only (no pinned collection): chat never grounds from the
     # planned project indexes — structure text still flows through.
@@ -246,6 +251,7 @@ def _answer_context(
             class_name=class_name,
             file=file,
             trace_id=x_rag_trace_id,
+            code_names=names,
         )
         results = result.get("results", []) or []
         contexts = [(r.get("payload") or {}) for r in results]
@@ -260,6 +266,7 @@ def _answer_context(
             class_name=class_name,
             file=file,
             trace_id=x_rag_trace_id,
+            code_names=names,
         )
         results = result.get("results", []) or []
         contexts = [(r.get("payload") or {}) for r in results]
@@ -298,6 +305,7 @@ def _answer_context(
                 graph_legs=list(graph_legs),
                 join_sibling=False,
                 apply_rerank=False,
+                code_names=names,
             )
         )
     results, searched = _merge_plan_results(outputs)
@@ -330,6 +338,7 @@ def _answer_context(
             "has_sym": bool(plan.get("has_sym")),
             "plan_notes": plan.get("notes") or [],
             "searched_collections": searched,
+            "embedding_coverage": next((out["embedding_coverage"] for out in outputs if out.get("embedding_coverage")), None),
             "vector_result_count": vector_count,
             "graph_neighbor_count": graph_count,
             "graph_context_count": graph_count,

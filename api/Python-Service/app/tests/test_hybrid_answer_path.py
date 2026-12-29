@@ -68,7 +68,7 @@ class FakeGraph:
 
     def hybrid_retrieve(self, *, query, collection_name=None, limit=10,
                         class_name=None, file=None, trace_id=None,
-                        graph_legs=None, join_sibling=True, apply_rerank=None):
+                        graph_legs=None, join_sibling=True, apply_rerank=None, code_names=None):
         self.calls.append({
             "query": query,
             "collection_name": collection_name,
@@ -80,6 +80,7 @@ class FakeGraph:
             "join_sibling": join_sibling,
             "apply_rerank": apply_rerank,
         })
+        self.code_names = code_names
         results, searched = self.outcomes.get(
             collection_name, ([], ["global"] if collection_name is None else [])
         )
@@ -595,3 +596,24 @@ class TestJobSummaryStructureFallback:
         assert summary is not None
         assert summary["profile"]["framework"] == "django"
         assert summary["profile"]["routes_source"] == "static"
+
+
+@pytest.mark.parametrize("body, asked", [({}, True), ({"use_remote": False}, False), ({"preview": True}, False)])
+def test_names_are_guessed_only_for_an_answer_from_the_external_model(fake_graph, monkeypatch, body, asked):
+    monkeypatch.setattr(chat_http, "code_names", lambda question: f"names for {question}")
+    chat_http._answer_context({"collection": "snapshot_a", "route": "chat", **body}, "where is it?", None)
+    assert (fake_graph.code_names() if fake_graph.code_names else None) == ("names for where is it?" if asked else None)
+
+
+def test_answer_says_index_is_improving(fake_graph, monkeypatch):
+    stage = {"stage": "embeddings", "state": "running", "done": 120, "total": 13383}
+    label = {"project_id": "shop", "revision_id": "rev_" + "a" * 32}
+    for improving in ([stage], []):
+        monkeypatch.setattr("index.revision_source.resolve_revision", lambda body: {
+            **body, "resolved_revision": {**label, "improving": improving}})
+        body = {"query": "where are refunds made", "route": "chat"}
+        answer = _post_answer(body).json()["answer"]
+        streamed = [event for event in _post_stream(body)[1] if event["type"] == "done"][0]["answer"]
+        for text in (answer, streamed):
+            assert ("still improving (embeddings: 120 of 13,383)" in text) == bool(improving)
+            assert "callers" not in text

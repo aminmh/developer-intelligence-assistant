@@ -99,6 +99,14 @@ LIMIT $limit
 """
 
 # One node per collection; producers is a JSON string (Neo4j properties cannot hold maps).
+# The PHP parser's edges that a complete language-server run did not find again.
+_PARSER_REFERENCES_DELETE_CYPHER = """
+MATCH (:Symbol {collection: $collection})-[r:REFERENCES {origin: 'php-parser'}]->()
+WITH r LIMIT $limit
+DELETE r
+RETURN count(*) AS count
+"""
+
 _COVERAGE_UPSERT_CYPHER = """
 MERGE (c:SymbolCoverage {collection: $collection})
 SET c.producers = $producers
@@ -383,6 +391,18 @@ class InspectionGraph:
         except Exception as exc:  # noqa: BLE001 — graph writes degrade to counts
             get_exception_logger().error("Inspection graph ref upsert failed: %s", exc)
             return 0
+
+    def delete_parser_references(self, collection: str) -> int:
+        """Remove the PHP parser's REFERENCES edges of one symbol graph, in bounded batches. Raises when it cannot."""
+        store = self._get_store()
+        removed = 0
+        while store is not None:
+            count = _first_count(store.structured_query(_PARSER_REFERENCES_DELETE_CYPHER, param_map={
+                "collection": collection, "limit": _MIGRATION_BATCH}))
+            removed += count
+            if count < _MIGRATION_BATCH:
+                break
+        return removed
 
     def upsert_declaration_relations(self, rows: list[dict[str, Any]]) -> int:
         store = self._get_store()

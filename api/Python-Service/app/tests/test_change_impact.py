@@ -486,17 +486,6 @@ def test_partial_producer_coverage_reported():
     assert complete["coverage"] == "complete" and complete["coverage_reasons"] == []
 
 
-def test_partial_producer_coverage_recorded_from_exports():
-    from lsp.jobs import record_producer
-
-    index = {"definitions": [], "references": []}
-    stamped = record_producer(index, "lsp", {"status": "partial", "languages": {"php": {"status": "partial"}}})
-    stamped = record_producer(stamped, "scip", {"status": "complete", "languages": {"python": {}}})
-    assert stamped["producers"] == {"lsp": {"status": "partial", "languages": ["php"]},
-                                    "scip": {"status": "complete", "languages": ["python"]}}
-    assert "producers" not in index          # the input export is not mutated
-
-
 def test_partial_producer_coverage_written_with_the_graph():
     from inspection.service import InspectionService
 

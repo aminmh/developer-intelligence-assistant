@@ -327,7 +327,7 @@ def test_broad_search_skips_revision_knowledge_and_a_pinned_one_needs_its_revisi
 
     import index.llamaindex_layer as lli
     monkeypatch.setattr("telemetry.registry.default_registry",
-                        lambda: _NS(is_ready_collection=lambda name: name != "snapshot_x"))
+                        lambda: _NS(is_ready_collection=lambda name: name != "snapshot_x", embedding_coverage=lambda _name: None))
     with pytest.raises(ValueError, match="not ready"):
         lli.CodePropertyGraph().hybrid_retrieve(query="q", collection_name="knowledge_snapshot_x")
 

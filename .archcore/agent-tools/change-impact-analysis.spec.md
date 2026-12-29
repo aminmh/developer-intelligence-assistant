@@ -70,6 +70,7 @@ Not covered: building the graph (@.archcore/agent-tools/language-servers-feed-th
 6. IF the graph store is unavailable, THEN the impact service MUST return `coverage: unavailable` and no fabricated edges.
 7. IF a depth, node or time limit stops the walk, THEN the impact service MUST return the partial report with `truncated` and `limit_reached`.
 8. IF the revision's LSP or SCIP coverage is partial or unavailable, THEN the impact service MUST report coverage partial.
+8a. IF the background search for references of the revision or its base is unfinished, failed or stopped, THEN the impact service MUST report coverage partial with reason `references_pending`, `references_failed` or `references_stopped` (@.archcore/knowledge-base/staged-indexing.spec.md).
 
 ## Conformance
 
@@ -106,6 +107,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - F6: test_change_impact.py::test_graph_down_unavailable
 - F7: test_change_impact.py::test_limits_truncate_with_reason
 - F8: test_change_impact.py::test_partial_producer_coverage_reported
+- F8a: test_impact_route.py::test_references_pending_is_partial
 
 ## Clarifications
 
