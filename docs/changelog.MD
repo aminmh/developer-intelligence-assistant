@@ -2,6 +2,7 @@
 
 - Resetting a password with `just menu` now signs that account out of the app at once, on every device.
 - `just menu` has **Connect a coding agent (MCP)**, which adds Developer Assistant to Claude Code, Codex or Cursor.
+- On Linux, starting the app over SSH no longer stops the Runtime approval dialog and token saving from working: the helper uses the signed-in desktop session.
 - On Linux, the system monitor shows memory and CPU core temperatures again (temperatures need `lm-sensors`), and GPU usage for Intel and AMD graphics as well as NVIDIA. For Intel, it counts the programs of the user who runs the app.
 - With `just up-dev`, saving a repository and other changes no longer fail at random with a 502 or 503 at the HTTPS address. Run `just up-dev` again to apply it.
 - On Linux, the installer installs `secret-tool`, which saving access tokens needs. On an existing install, run `sudo apt install libsecret-tools`.

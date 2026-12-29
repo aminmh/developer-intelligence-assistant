@@ -255,7 +255,25 @@ def resolve_ssh_config_target(payload: dict) -> dict:
     return {"alias": host, "host": hostname, "ssh_user": resolved_user, "ssh_port": resolved_port}
 
 
+DESKTOP_VARIABLES = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS")
+
+
+def adopt_desktop_session() -> None:
+    """A helper started over SSH borrows the desktop session, for its approval dialog and keyring."""
+    if not sys.platform.startswith("linux") or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        return
+    try:
+        shown = subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    for line in shown.stdout.splitlines() if shown.returncode == 0 else []:
+        name, _, value = line.partition("=")
+        if name in DESKTOP_VARIABLES and value:
+            os.environ.setdefault(name, value)
+
+
 def serve_helper() -> None:
+    adopt_desktop_session()
     import runtime_ssh_credentials as ssh_credentials
 
     try:
