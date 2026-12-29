@@ -1,12 +1,12 @@
 **Linked repositories**
 
-- Installing the Runtime library no longer requires a clean checkout. Your uncommitted changes are kept and are not committed.
-- Installing the Runtime library now runs Composer in your project's PHP container, so your computer needs neither PHP nor Composer. A changed `auth.json` no longer blocks the install; it is never committed.
 - Resetting a password with `just menu` now signs that account out of the app at once, on every device.
 - `just menu` has **Connect a coding agent (MCP)**, which adds Developer Assistant to Claude Code, Codex or Cursor.
 - On Linux, the system monitor shows memory and CPU core temperatures again (temperatures need `lm-sensors`), and GPU usage for Intel and AMD graphics as well as NVIDIA. For Intel, it counts the programs of the user who runs the app.
 - With `just up-dev`, saving a repository and other changes no longer fail at random with a 502 or 503 at the HTTPS address. Run `just up-dev` again to apply it.
 - On Linux, the installer installs `secret-tool`, which saving access tokens needs. On an existing install, run `sudo apt install libsecret-tools`.
+- Installing the Runtime library no longer requires a clean checkout. Your uncommitted changes are kept and are not committed.
+- Installing the Runtime library now runs Composer in your project's PHP container, so your computer needs neither PHP nor Composer. A changed `auth.json` no longer blocks the install; it is never committed.
 - When another program holds the app's HTTPS port, `just up-dev` moves the app to a free one, such as 8443, updates sign-in and prints the new address.
 - `just menu` has a new entry, **Get update** (`just update`). It downloads the latest commits of the default branch, rebuilds and restarts the services. It never moves a checkout to an older version.
 - `just up-dev` serves the hot-reload app at the installed HTTPS address. Run `bash install.sh` once to apply it. `just up` and `just up-dev` now stop each other's Web service.
