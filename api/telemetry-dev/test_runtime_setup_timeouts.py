@@ -9,6 +9,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runtime_setup
 
 
+class HostAgentUserTests(unittest.TestCase):
+    def test_the_agent_runs_as_the_owner_of_its_key_but_never_as_root(self):
+        for owner, expected in ((1000, "1000:1000"), (0, None)):
+            with patch.object(runtime_setup.Path, "stat", return_value=MagicMock(st_uid=owner, st_gid=owner)), \
+                    patch.object(runtime_setup, "docker_socket_group_id", return_value="999"), \
+                    patch.dict(runtime_setup.os.environ, {}, clear=True):
+                env = runtime_setup.host_agent_env(Path("/var/run/docker.sock"))
+            self.assertEqual(env.get("HOST_AGENT_USER"), expected)
+
+
 class RuntimeHelperGumTests(unittest.TestCase):
     def test_gum_attaches_to_controlling_terminal_when_helper_stdin_is_redirected(self):
         terminal = MagicMock()
