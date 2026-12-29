@@ -178,7 +178,42 @@ Expanded on 2026-12-29, before Phase 2 has proofs, because the user asked to sta
 
 ### Phase 4: Run without an embedding model, and document it
 
-Covers: staged-indexing#15; expand when Phase 3 is proven.
+Expanded on 2026-12-29, after Phase 3 was proven.
+
+1. [x] T21 Accept the provider `none` and make every embedding caller work without a model
+
+   - files: @api/Python-Service/app/infra/settings_store.py @api/Python-Service/app/infra/settings.py @api/Python-Service/app/index/embeddings.py @api/Python-Service/app/index/llamaindex_layer.py @api/Python-Service/app/rag/router.py @api/Python-Service/app/code_quality/rule_search.py @api/Python-Service/app/code_quality/rule_code.py @api/Python-Service/app/telemetry/aggregation.py @api/Python-Service/app/telemetry/sentry/store.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_no_embedding_model.py
+   - covers: code-search-with-keywords-and-embeddings#18-20
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_no_embedding_model.py` passes
+   - proof: `pytest tests/test_no_embedding_model.py` @ 81c6dd61
+
+2. [x] T22 Skip the embeddings stage without a model, and make the embeddings later on request
+
+   - files: @api/Python-Service/app/telemetry/registry.py @api/Python-Service/app/index/embedding_stage.py @api/Python-Service/app/routers/revisions.py @api/Python-Service/app/tests/test_index_stages.py
+   - covers: staged-indexing#15, staged-indexing#15a, staged-indexing#20b, staged-indexing#20b-1
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_index_stages.py -k provider_none` passes
+   - proof: `pytest tests/test_index_stages.py -k provider_none` @ 81c6dd61
+
+3. [x] T23 Offer `none` in Settings and "Add embeddings" on the Knowledge Base screen
+
+   - files: @web/src/types.ts @web/src/components/config/ExternalModelCard.vue @web/src/components/config/LlmProvidersCard.vue @web/src/utils/indexStages.ts @web/src/components/KnowledgeBaseView.vue @web/tests/knowledgeBaseStages.test.ts
+   - covers: staged-indexing#20d
+   - done when: `npx tsx --test tests/knowledgeBaseStages.test.ts` passes in `web/`
+   - proof: `tsx --test tests/knowledgeBaseStages.test.ts` @ 81c6dd61
+
+4. [x] T24 Let the installer leave out the local embedding model
+
+   - files: @scripts/installer/config.py @scripts/installer/cli.py @scripts/installer/verify.py @scripts/installer/system.py @api/docker-compose.yml @api/.env.example @scripts/installer/tests/test_embedding_choice.py @tests/installer/test_config.py
+   - covers: resumable-local-installer#17-18
+   - done when: `python3 -m unittest discover -s scripts/installer/tests` passes
+   - proof: `python3 -m unittest discover -s scripts/installer/tests` @ 81c6dd61
+
+5. [x] T25 Write the guide page about indexing without a GPU or a cloud model
+
+   - files: none in this branch; `indexing-without-gpu.html` is written on branch `docs/guide-no-embedding-model`, made from `gh-pages`
+   - covers: none
+   - done when: the page opens from the guide's index and menu, and reads well at phone width
+   - proof: page, index card and menu opened in a browser at 1,100 and 375 pixels, on branch `docs/guide-no-embedding-model` @ 913b90bf
 
 ### Phase 5: Measure a small CPU embedding model
 
@@ -222,6 +257,16 @@ Measured on 2026-12-29 on the same desktop, in throwaway stores, with the API's 
 - `run_timeout` was set to 200 seconds in the full trial, so a full 900-second run of `skiplanner-api` was not tried.
 - Language servers still answer slowly: about 5 definitions a second, of 14,207. While they look up the use sites of changed files, the count on the screen stands still, for up to 3 minutes in this trial.
 - Not tried: SCIP and language servers on a real analyzer worker (tests with stand-ins only), and the screen in a browser.
+
+## Phase 4 Trial
+
+In a browser on 2026-12-29, with a throwaway app on the measured desktop and a PHP project of 1,221 chunks:
+
+- With `EMBEDDING_PROVIDER=none` the revision was usable in about 10 seconds, and the screen said that code is found by keywords.
+- A chat question searched the revision by keywords and reported no failure. The desktop has no chat model, so no answer was generated.
+- After Ollama was chosen in Settings, **Add embeddings** queued the stage. It started after the references were complete, and was stopped at the end of the trial.
+- Found in the trial and corrected: the button was hidden while references ran.
+- Not tried: a real installation with the answer `none`, an old revision without keywords through **Re-index**, and an answer from the external model without an embedding model.
 
 ## Phase 2 Trial
 
@@ -270,4 +315,5 @@ On the measured desktop (i7-11700, `bge-m3` in Ollama), 2026-12-29, with throwaw
 - amend spec external-static-analyzer-integrations — language servers and SCIP run after `ready`, can pause, and count `run_timeout` across runs (Phase 3)
 - amend spec change-impact-analysis — coverage reasons `references_pending`, `references_failed` and `references_stopped` (Phase 3)
 - amend spec dependency-and-boundary-diff — no module comparison while references of either revision are missing (Phase 3)
+- amend spec resumable-local-installer — the installer asks for the embedding model and accepts `none` (Phase 4)
 - create guide in the published user guide — index a project without a GPU or a cloud model (Phase 4)

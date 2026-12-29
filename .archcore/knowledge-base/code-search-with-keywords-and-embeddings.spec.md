@@ -55,6 +55,9 @@ Not covered: when embeddings are made (`staged-indexing`), graph expansion after
 15. WHEN chat answers from a revision with unfinished stages, the answer MUST say that its index is still improving.
 16. WHEN chat answers with the external model and a searched collection has keywords, the search MUST also look for names of the code that the model guesses from the question.
 17. WHEN chat answers with the local model or only previews its context, the search MUST NOT ask a model for names.
+18. WHILE the embedding provider is `none`, DIA MUST NOT send a text to an embedding model, and a search of a collection with keywords MUST return no `failure_code` for the missing embedding.
+19. WHILE the embedding provider is `none`, the chat router MUST choose the route by fixed words, and MUST send only small talk to the `chat` route. Rationale: that route never reads the selected project.
+20. WHILE the embedding provider is `none`, rule search MUST use keywords, and link suggestions MUST say that they need an embedding model.
 
 ## Constraints & Invariants
 
@@ -66,6 +69,7 @@ Not covered: when embeddings are made (`staged-indexing`), graph expansion after
 
 ## Failure Behavior
 
+0. IF the embedding provider is `none` and the collection has no keywords, THEN the search MUST return `embedding_unavailable` with a detail that names the missing model, and **Re-index** MUST rebuild the revision with keywords.
 1. IF the query cannot be embedded within the query time limit, THEN the search MUST return keyword results with `failure_code` `embedding_unavailable`.
 2. IF Qdrant is unreachable, THEN the search MUST return no results with `failure_code` `qdrant_unavailable`.
 3. IF a query holds no searchable word, THEN the search MUST use embeddings alone.
@@ -96,6 +100,10 @@ Check map (tests are new unless the file already exists):
 - 15: test_hybrid_answer_path.py::test_answer_says_index_is_improving
 - 16: test_keyword_search.py::test_guessed_names_are_searched_too
 - 17: test_hybrid_answer_path.py::test_names_are_guessed_only_for_an_answer_from_the_external_model
+- 18: test_no_embedding_model.py::test_no_caller_reaches_a_model and ::test_chunks_are_stored_and_found_by_keywords
+- 19: test_no_embedding_model.py::test_questions_get_a_route_that_reads_the_project
+- F0: test_no_embedding_model.py::test_a_revision_from_before_keyword_search_says_what_is_missing and test_upload_revision_identity.py::test_without_a_model_an_old_revision_is_rebuilt_with_keywords
+- 20: test_no_embedding_model.py::test_rules_use_keywords_and_vectors_are_made_again_later and ::test_link_suggestions_say_that_they_need_a_model
 - F1: test_keyword_search.py::test_embedding_failure_returns_keywords
 - F2: test_retrieval_trace.py::test_qdrant_unavailable
 - F3: test_keyword_search.py::test_query_without_words

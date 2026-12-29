@@ -29,6 +29,8 @@ Install the complete downloaded application folder on macOS Intel/ARM and Ubuntu
 14. WHEN Node.js is missing on Linux and apt offers version 22 or later, the installer MUST install it with apt.
 15. WHEN models are downloaded, the installer MUST download embedding models only.
 16. WHEN the user reviews choices on a local installation, the installer MUST ask which modules to run.
+17. WHEN the user reviews choices on a local installation, the installer MUST ask for the local embedding model and accept `none`.
+18. WHEN the answer is `none`, the installer MUST download no model, skip the model connectivity check of clause 9, and set `EMBEDDING_PROVIDER=none` in `api/.env`.
 
 ## Constraints & Invariants
 

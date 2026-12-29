@@ -19,12 +19,13 @@ Not covered: how search ranks results (`code-search-with-keywords-and-embeddings
 
 ### Configuration
 
-- `embeddingProvider` in @api/Python-Service/app/infra/settings_store.py gains the value `none`.
+- `embeddingProvider` in @api/Python-Service/app/infra/settings_store.py gains the value `none`. `EMBEDDING_PROVIDER` in `api/.env` sets the provider of an installation where nobody has chosen one in Settings.
 - `run_timeout` and `enabled` per language in @api/Python-Service/app/config/lsps.yml keep their meaning.
 
 ### Limits and Health
 
 - Stage records live beside `index_jobs` in @api/Python-Service/app/telemetry/registry.py: project, source reference, stage, state, done, total, seconds spent, attempts, error, and what the next run of the stage must know.
+- A user stops and continues the stages through `cancel-index` and `continue-index` in @api/Python-Service/app/routers/revisions.py; the web server lets project operators and administrators do both.
 - Progress is read through @api/Python-Service/app/telemetry/http.py and shown in @web/src/components/KnowledgeBaseView.vue.
 
 ### Modes and States
@@ -56,12 +57,18 @@ Entry points: `index_source` and `SourceService.process_one` in @api/Python-Serv
 12. WHEN a language's coverage is complete, the index worker MUST remove that language's parser references from the revision's symbol graph.
 13. WHEN building the text to embed, the index worker MUST use parser facts only.
 14. WHEN the embeddings stage runs, the index worker MUST embed only chunks that have no embedding.
-15. WHEN the embedding provider is `none`, the registry MUST mark the embeddings stage `skipped`.
+15. WHEN the embedding provider is `none`, the registry MUST mark the embeddings stage `skipped` with the reason `no_embedding_model`.
+15a. WHEN an unfinished embeddings stage runs while the provider is `none`, the index worker MUST end it with that reason and keep the embeddings that were made.
 16. WHEN a working-tree revision becomes `ready`, the registry MUST mark its references stage `skipped`.
 17. WHEN a newer working tree arrives, the index worker MUST stop the background stages of the older one.
 18. WHEN a stage starts, advances or ends, the registry MUST record its state and its done and total counts.
 19. WHILE a usable revision has an unfinished stage, the Knowledge Base MUST show it as usable with that stage's progress.
 20. WHEN a user cancels a background stage, the registry MUST keep the revision `ready`.
+20a. WHEN a user continues a revision whose stages a user cancelled, the registry MUST return those stages to `pending` with their stored results. Clause 10 counts the runs before and after together.
+20b. WHEN a user continues a revision whose embeddings stage ended with `no_embedding_model`, the registry MUST return that stage to `pending`, unless the provider is `none` or `cohere`. Rationale: Cohere has a rebuild of its own. Choosing a provider alone starts nothing, because it could start hours of work for every old revision.
+20b-1. The registry MUST NOT continue a stage that ended for a reason other than `cancelled` or `no_embedding_model`, or a revision that is not `ready`.
+20c. WHILE a usable revision has a stage that a user cancelled, the Knowledge Base MUST offer to continue it.
+20d. WHILE clause 20b allows it, the Knowledge Base MUST offer to add embeddings, also while the references stage runs.
 21. WHEN removal of a revision is requested, the index worker MUST stop that revision's background stage.
 22. (Dropped on 2026-12-29: nothing would listen to an event `references_ready`.)
 23. (Dropped on 2026-12-29: the release gate and its automatic check were removed on 2026-12-27.)
@@ -113,11 +120,17 @@ Check map (tests are new unless the file already exists):
 - 13: test_index_stages.py::test_core_copies_an_embedding_made_from_the_former_text
 - 14: test_index_stages.py::test_only_missing_embeddings_are_made
 - 15: test_index_stages.py::test_provider_none_skips_embeddings
+- 15a: test_index_stages.py::test_provider_none_ends_embeddings_that_were_under_way
 - 16: test_working_tree.py::test_working_tree_skips_references
 - 17: test_working_tree.py::test_newer_tree_stops_background_stages
 - 18: test_index_stages.py::test_progress_is_recorded
 - 19: web/tests/knowledgeBaseStages.test.ts
 - 20: test_index_stages.py::test_cancel_keeps_ready
+- 20a: test_index_stages.py::test_a_stopped_stage_is_continued_only_when_asked and test_reference_stage.py::test_a_stopped_revision_goes_on_where_it_stopped
+- 20b: test_index_stages.py::test_provider_none_skips_embeddings
+- 20b-1: test_index_stages.py::test_a_stopped_stage_is_continued_only_when_asked and ::test_continue_route_reports_what_it_did
+- 20d: web/tests/knowledgeBaseStages.test.ts
+- 20c: web/tests/knowledgeBaseStages.test.ts and web/tests/codeQualityGitSource.test.ts
 - 21: test_revision_removal_hooks.py::test_removal_stops_background_stage
 - 24: test_assessment_index_readiness.py::test_unfinished_stage_blocks
 - 25, 25a: test_impact_route.py::test_references_pending_is_partial
