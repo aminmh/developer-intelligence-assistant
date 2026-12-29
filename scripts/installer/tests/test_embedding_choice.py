@@ -30,6 +30,15 @@ class EmbeddingChoiceTests(unittest.TestCase):
     def test_none_leaves_the_model_out(self):
         self.assertEqual(self.ask("None")["models"], [])
 
+    def test_the_built_in_model_needs_no_download(self):
+        choices = self.ask("Built-in")
+        self.assertEqual((choices["models"], choices["embedding_provider"]), ([], "builtIn"))
+        self.ask("", choices={"models": [], "embedding_provider": "builtIn"})
+        self.assertIn("[built-in]", self.prompt)
+        self.ask("", env={"EMBEDDING_PROVIDER": "builtIn"})
+        self.assertIn("[built-in]", self.prompt)
+        self.assertEqual(self.ask("none", env={"EMBEDDING_PROVIDER": "builtIn"})["embedding_provider"], "none")
+
     def test_a_model_takes_back_an_earlier_none(self):
         choices = self.ask("bge-m3", choices={"models": []}, env={"EMBEDDING_PROVIDER": "none"})
         self.assertEqual((choices["models"], choices["use_model"]), (["bge-m3"], True))
@@ -37,7 +46,8 @@ class EmbeddingChoiceTests(unittest.TestCase):
         self.assertTrue(choices["use_model"])
 
     def test_nothing_is_downloaded_without_a_model(self):
-        for models, env in (([], {"OLLAMA_EMBED_MODEL": "bge-m3"}), (["bge-m3"], {"EMBEDDING_PROVIDER": "none"})):
+        for models, env in (([], {"OLLAMA_EMBED_MODEL": "bge-m3"}), (["bge-m3"], {"EMBEDDING_PROVIDER": "none"}),
+                            (["bge-m3"], {"EMBEDDING_PROVIDER": "builtIn"})):
             with mock.patch("state.env_read", return_value=env):
                 self.assertEqual(cli.embedding_models({"models": models}), [])
 

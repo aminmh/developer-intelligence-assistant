@@ -57,8 +57,10 @@ requirements, supported versions, configuration, credentials, and recovery instr
 space. Budget about 4 GiB of available host RAM for one embedding worker, separate from Docker's
 memory allocation. This is a planning estimate; peak usage depends on input length and concurrency.
 A GPU is optional. Allow more memory if you also run the chat model or analyzers locally.
-DIA also runs without an embedding model: answer `none` in the installer, or choose **None** as the
-embedding provider in Settings. Code is then found by keywords.
+For a machine without a GPU, answer `built-in` in the installer or choose **Built-in** as the embedding provider in
+Settings: a 64 MB model inside the API embeds a large project in seconds. It does well together with an external chat
+model, which guesses names of the code to search for. DIA also runs without an embedding model: answer `none`, or
+choose **None**. Code is then found by keywords.
 
 **Measured footprint with hosted models.** With hosted embedding and chat models, the stack uses
 about 1.7 GiB of Docker memory when idle. While indexing a 14,000-chunk PHP project it peaked at about
@@ -635,7 +637,7 @@ Key environment variables / flags (with defaults):
 | `APP_SECRETS_KEY` | unset | Encrypts the tokens DIA keeps itself; required on a public server, at least 32 characters |
 | `OLLAMA_BASE_URL` | `http://host.docker.internal:11434` | Ollama server |
 | `OLLAMA_EMBED_MODEL` | `BGE-M3` | Embedding model |
-| `EMBEDDING_PROVIDER` | empty (Ollama) | Embedding provider until one is chosen in Settings; `none` runs without an embedding model and finds code by keywords |
+| `EMBEDDING_PROVIDER` | empty (Ollama) | Embedding provider until one is chosen in Settings; `builtIn` uses the small model inside the API; `none` runs without an embedding model and finds code by keywords |
 | `OLLAMA_LLM_MODEL` | `gemma3-4b` | Chat/LLM model |
 | `OLLAMA_KEEP_ALIVE` | `5m` | Idle time before local Ollama chat and embedding models are unloaded from RAM (`0` unloads immediately) |
 | `OLLAMA_EVAL_MODEL` | Falls back to `OLLAMA_LLM_MODEL` | RAGAS evaluation judge model |

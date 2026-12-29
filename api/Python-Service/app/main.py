@@ -1624,10 +1624,11 @@ def render_template(name: str, body: dict):
     tags=["Code Intelligence"],
     summary="Search Across All Indexed Collections",
     description=(
-        "Embeds the query via Ollama and searches all Qdrant collections that "
-        "were created by parse-code indexing, enriching top vector hits with "
-        "direct callee/caller neighbours from the Neo4j property graph. Falls "
-        "back to vector-only search when the graph is unavailable."
+        "Searches all Qdrant collections that were created by parse-code "
+        "indexing by keywords and by the embedding of the query, enriching top "
+        "hits with direct callee/caller neighbours from the Neo4j property "
+        "graph. With the collection of a revision whose project allows the "
+        "external model, that model guesses names of the code to search for too."
     ),
 )
 def search_all(body: dict):
@@ -1639,12 +1640,16 @@ def search_all(body: dict):
     if not query:
         raise HTTPException(status_code=400, detail="Missing query")
 
+    from index.code_names import project_code_names
     from index.llamaindex_layer import CodePropertyGraph
+    from telemetry.registry import default_registry
 
+    revision = default_registry().ready_revision_for_collection(filter_collection or "")
     return CodePropertyGraph().hybrid_retrieve(
         query=query,
         collection_name=filter_collection,
         limit=limit,
         class_name=class_name,
         file=file,
+        code_names=(lambda: project_code_names(revision["project_id"], query)) if revision else None,
     )

@@ -8,8 +8,8 @@ import os
 import subprocess
 import sys
 
-from config import choose, embedding_models, generate, is_server, validate
-from state import ROOT, STATE, STAGES, checkpoint, load, private_dir, redact, save
+from config import choose, embedding_models, embedding_provider, generate, is_server, validate
+from state import ROOT, STATE, STAGES, checkpoint, env_read, load, private_dir, redact, save
 import system
 
 
@@ -85,7 +85,9 @@ def main() -> int:
                 if subprocess.run(["ollama", "show", model], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
                     return 1
     elif action == "models" and not embedding_models(load(STATE / "choices.json")):
-        print("Models: none; code is found by keywords. An embedding provider can be chosen in Settings later.")
+        built_in = embedding_provider(load(STATE / "choices.json"), env_read(ROOT / "api/.env")) == "builtIn"
+        print("Models: " + ("the built-in one, part of the API image; nothing to download." if built_in else
+                            "none; code is found by keywords. An embedding provider can be chosen in Settings later."))
     elif action == "models":
         if not system.run("curl", "--noproxy", "*", "-fsS", "--max-time", "5", "http://127.0.0.1:11434/api/tags", check=False):
             raise RuntimeError("Start Ollama before downloading models (macOS: open Ollama or brew services start ollama; Linux: sudo systemctl start ollama, or ollama serve). For Docker access, Ollama must listen on the host gateway, usually OLLAMA_HOST=0.0.0.0:11434; restrict it with the host firewall. Resume: bash install.sh")

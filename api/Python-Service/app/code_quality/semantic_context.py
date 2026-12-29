@@ -9,7 +9,7 @@ import logging
 from inspection.revisions import SEARCH_FAILURE_REASONS
 from telemetry.snapshot import Snapshot, source_filter, validate_project_id, validate_revision_id
 
-RETRIEVER_VERSION = "revision-context-8"
+RETRIEVER_VERSION = "revision-context-9"
 MAX_QUERIES = 10
 MAX_RESULTS_PER_QUERY = 1
 MAX_RULE_QUERIES = 20
@@ -118,6 +118,7 @@ def retrieve_revision_context(
         }, [])
 
     try:
+        from index.code_names import names_for_each
         from index.llamaindex_layer import CodePropertyGraph
 
         retriever = CodePropertyGraph()
@@ -157,6 +158,9 @@ def retrieve_revision_context(
             }
             for category in dict.fromkeys(item[0] for item in category_queries)
         }
+        # Rules are in the words of the business, often not in English. The category queries already name what code uses.
+        rule_names = dict(zip((rule_id for *_, rule_id in rule_queries),
+                              names_for_each(project_id, [query for _, query, _ in rule_queries])))
         for query_index, (category, query, rule_id) in enumerate(queries):
             if query_index >= len(category_queries) and len(collected) >= max_contexts:
                 break
@@ -171,6 +175,7 @@ def retrieve_revision_context(
                 graph_legs=["calls"],
                 join_sibling=False,
                 apply_rerank=False,
+                **({"code_names": lambda names=rule_names[rule_id]: names} if rule_names.get(rule_id) else {}),
             )
             searched.update(result.get("searched_collections") or [])
             failure_code = result.get("failure_code")

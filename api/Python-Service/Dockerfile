@@ -124,6 +124,19 @@ RUN set -eu; \
     rm -rf /tmp/betterleaks /tmp/betterleaks.tgz; \
     betterleaks version
 
+# The built-in embedding model (app/index/static_model.py), pinned by revision and checksum: a table of word pieces
+# that runs without a GPU or a model server. MIT licence, see THIRD_PARTY_NOTICES.md.
+ARG BLINK_CODE_REVISION=7cdb353564dc53be1fb7e039f4bb9ad793cec015
+ENV BUILT_IN_MODEL_DIR=/opt/blink-code
+RUN set -eu; \
+    mkdir -p "$BUILT_IN_MODEL_DIR"; \
+    for file in model.safetensors tokenizer.json; do \
+      curl -fsSL --retry 5 --retry-all-errors -o "$BUILT_IN_MODEL_DIR/$file" \
+        "https://huggingface.co/minishlab/blink-code-16M/resolve/${BLINK_CODE_REVISION}/$file"; \
+    done; \
+    echo "0ed06d11fb406a1292d0d06841742dc67292879edc25154217e29e546c901248  $BUILT_IN_MODEL_DIR/model.safetensors" | sha256sum -c -; \
+    echo "e045b2a8f3fefb32d2a3e3a0b50ef7c9bfa019387513d80cbb17bc4368d964d1  $BUILT_IN_MODEL_DIR/tokenizer.json" | sha256sum -c -
+
 # Node and the ts-facts producer (JS/TS/Vue chunks, metrics and call facts; spec
 # @.archcore/code-quality/language-fact-producers.spec.md, rules 13, 16 and 22). The same pinned,
 # checksum-verified Node as the analyzer worker, so ts-facts output is identical in both places.

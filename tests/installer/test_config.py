@@ -113,6 +113,11 @@ class ConfigTest(unittest.TestCase):
         api = self.read_env("api")
         self.assertEqual((api["EMBEDDING_PROVIDER"], api["OLLAMA_EMBED_MODEL"]), ("none", "bge-m3"))
 
+        self.choices["embedding_provider"] = "builtIn"
+        self.save_choices()
+        self.config.generate()
+        self.assertEqual(self.read_env("api")["EMBEDDING_PROVIDER"], "builtIn")
+
         self.choices.update(models=["nomic-embed-text"], use_model=True)
         self.save_choices()
         self.config.generate()

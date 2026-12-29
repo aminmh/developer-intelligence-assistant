@@ -154,7 +154,7 @@ def _store_exception_vectors(
             return 0
         from qdrant_client import QdrantClient, models
         from infra.settings import settings
-        from index.embeddings import embed_texts, embeddings_off
+        from index.embeddings import embed_texts, embeddings_off, shared_collection
 
         groups: dict[str, dict] = {}
         for row in rows:
@@ -185,13 +185,7 @@ def _store_exception_vectors(
                 item["last_seen"] = str(row.get("Timestamp", ""))
 
         qdrant = QdrantClient(url=settings.qdrant_url)
-        # Keep Cohere signatures in their own vector space; the legacy
-        # collection may contain vectors from a different dimension/model.
-        collection = (
-            "runtime_exceptions_cohere_v5"
-            if settings.embedding_provider == "cohere"
-            else "runtime_exceptions"
-        )
+        collection = shared_collection("runtime_exceptions")
         grouped_items = list(groups.values())
         existing: set[str] = set()
         if qdrant.collection_exists(collection):

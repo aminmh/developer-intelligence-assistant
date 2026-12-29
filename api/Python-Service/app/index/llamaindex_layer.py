@@ -31,7 +31,10 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
-from index.embeddings import EmbeddingProviderError, embed_texts, embeddings_off, get_llamaindex_embed_model
+from index import static_model
+from index.embeddings import (
+    EmbeddingProviderError, embed_texts, embeddings_built_in, embeddings_off, get_llamaindex_embed_model,
+)
 from index.keywords import KEYWORD_FORMAT, keyword_vector, query_vector
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
@@ -298,11 +301,11 @@ _REVISION_KNOWLEDGE_PREFIX = "knowledge_snapshot_"
 _GENERATION_SUFFIX = re.compile(r"_cohere_[0-9a-f]{32}$")
 
 
-_SHARED_GENERATION_SUFFIX = re.compile(r"_cohere_(?:v5|[0-9a-f]{32})$")
+_SHARED_GENERATION_SUFFIX = re.compile(r"(?:_cohere_(?:v5|[0-9a-f]{32})|_builtin)$")
 
 
 def _is_shared_collection(name: str) -> bool:
-    """A collection shared by all projects (or one of its Cohere generations)."""
+    """A collection shared by all projects, or its copy for Cohere or the built-in model."""
     from data_admin.ownership import SHARED_COLLECTIONS
 
     return _SHARED_GENERATION_SUFFIX.sub("", name or "") in SHARED_COLLECTIONS
@@ -460,10 +463,18 @@ REFUSED_TEXT = "embed_refused"
 # question in other words than the code's; with half the weight, they rarely do.
 _FUSION_OFFSET = 10
 _KEYWORD_WEIGHT = 0.5
+# The built-in model finds less than that by itself, so its hits weigh no more than those of the keywords.
+_BUILT_IN_KEYWORD_WEIGHT = 1.0
 # Hits each search contributes before they are combined.
 _FUSION_DEPTH = 50
 # When keywords can answer, a question waits this long for its embedding. Loading a model on a CPU takes seconds.
 QUERY_EMBEDDING_LIMIT_SECONDS = 15
+
+
+def query_to_embed(query: str, names: str) -> str:
+    """The text whose embedding is searched. The built-in model averages word pieces and cannot tell what a question
+    means, so the names guessed for the code bring it near that code; other models find more with the question alone."""
+    return f"{query} {names}" if names and embeddings_built_in() else query
 
 
 class VectorLayout(NamedTuple):
@@ -1029,8 +1040,8 @@ class CodePropertyGraph:
     ) -> Dict[str, Any]:
         """Ingest code chunks into the Neo4j graph and Qdrant vectors.
 
-        ``embed_missing=False`` calls no embedding model: a chunk without a reusable embedding is stored with its
-        keywords, and ``missing`` in the result counts those. With ``former_references``
+        ``embed_missing=False`` calls no embedding model but the built-in one: a chunk without a reusable embedding is
+        stored with its keywords, and ``missing`` in the result counts those. With ``former_references``
         (``lsp.jobs.former_references``), an embedding made from the text that named them can be reused too.
 
         ``symbol_definitions`` and ``symbol_references`` are optional facts
@@ -1404,7 +1415,8 @@ class CodePropertyGraph:
 
         A chunk whose embeddable text and embedding profile match a point in one of those
         collections gets that point's vector instead of a provider call. The others are embedded, or with
-        ``embed_missing=False`` stored with keywords and the text that is still to embed.
+        ``embed_missing=False`` stored with keywords and the text that is still to embed. The built-in model takes
+        seconds for a whole project, so its embeddings are made at once either way.
         """
         qdrant = self._get_qdrant()
         self._last_embedding_error: str | None = None
@@ -1500,7 +1512,10 @@ class CodePropertyGraph:
             progress_callback("embedding", len(embeddable) - len(missing), len(embeddable))
         completed = len(embeddable) - len(missing)
         embeddable_total = len(embeddable)
-        if not embed_missing or embeddings_off():
+        at_once = embed_missing or (embeddings_built_in() and static_model.installed())
+        if not embed_missing:
+            self._last_vector_stats["missing"] = 0
+        if not at_once or embeddings_off():
             self._last_vector_stats["missing"] = len(missing)
             for stored, (chunk, text) in enumerate(missing, completed):
                 if progress_callback and not stored % _QDRANT_UPSERT_MAX_POINTS:
@@ -1612,7 +1627,8 @@ class CodePropertyGraph:
         rows: Dict[tuple[str, str], Dict[str, Any]] = {}
         rankings = [(by_embedding, "embedding", 1.0)] if query_vec is not None else []
         if words:
-            rankings.append((by_keyword, "keyword", _KEYWORD_WEIGHT))
+            rankings.append((by_keyword, "keyword",
+                             _BUILT_IN_KEYWORD_WEIGHT if embeddings_built_in() else _KEYWORD_WEIGHT))
         total_weight = sum(weight for *_, weight in rankings)
         for ranking, match, weight in rankings:
             ranking.sort(key=lambda item: float(item[1].score or 0.0), reverse=True)
@@ -1792,6 +1808,7 @@ class CodePropertyGraph:
 
         layouts = {name: vector_layout(qdrant, name) for name in target_collections}
         query_words: tuple[List[int], List[float]] = ([], [])
+        names = ""
         if any(layout.keywords for layout in layouts.values()):
             names = code_names() if code_names else ""
             trace["code_names"] = len(names.split())
@@ -1800,7 +1817,7 @@ class CodePropertyGraph:
         try:
             # Without a model, only a search that keywords cannot do is reported as failed.
             if any(layout.embedding is not None for layout in layouts.values()) and not (embeddings_off() and query_words[0]):
-                query_vec = self._embed_query(query, QUERY_EMBEDDING_LIMIT_SECONDS if query_words[0] else None)
+                query_vec = self._embed_query(query_to_embed(query, names), QUERY_EMBEDDING_LIMIT_SECONDS if query_words[0] else None)
         except Exception as exc:
             get_exception_logger().warning(
                 "Query embedding failed error_type=%s",

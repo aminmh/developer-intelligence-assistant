@@ -198,12 +198,14 @@ def _described(context: Any, root: Any, description: str) -> list[tuple[str, int
     """Places the semantic index finds for the description."""
     try:
         from agent_tools.navigation import _graph_path
+        from index.code_names import project_code_names
         from index.llamaindex_layer import CodePropertyGraph
         from telemetry.registry import default_registry
 
         snapshot = default_registry().get_by_revision_id(context.project_id, context.revision_id)
         result = CodePropertyGraph().hybrid_retrieve(description, snapshot["collection_name"], limit=5,
-                                                     join_sibling=False, apply_rerank=False)
+                                                     join_sibling=False, apply_rerank=False,
+                                                     code_names=lambda: project_code_names(context.project_id, description))
         places = []
         for hit in result.get("results") or []:
             payload = hit.get("payload") or {}

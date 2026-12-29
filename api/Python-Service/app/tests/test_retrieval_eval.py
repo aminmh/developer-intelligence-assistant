@@ -96,3 +96,25 @@ def test_the_whole_run_leaves_the_revision_as_it_was(monkeypatch, tmp_path):
     assert "comments (1 questions)" in script.report(result)
     assert [item.name for item in qdrant.get_collections().collections] == ["snapshot_a"]
     assert any("Reminds" in point.payload["code"] for point in qdrant.scroll("snapshot_a")[0])
+
+
+def test_the_built_in_model_embeds_every_chunk_again(monkeypatch):
+    script = _script()
+    qdrant = QdrantClient(":memory:")
+    graph = layer.CodePropertyGraph()
+    monkeypatch.setattr(graph, "_get_qdrant", lambda: qdrant)
+    monkeypatch.setattr(layer, "embed_texts", lambda texts, **_kwargs: [[0.0, 1.0, 0.0] for _ in texts])
+    graph._ingest_vectors(CHUNKS, "snapshot_a")
+    asked = []
+
+    def embed(texts, **_kwargs):
+        asked.extend(texts)
+        return [[1.0, 0.0] for _ in texts]
+
+    monkeypatch.setattr(layer.settings, "embedding_provider", "builtIn")
+    monkeypatch.setattr("index.embeddings.embed_texts", embed)
+    question = {"question": "where is the bill posted", "files": ["Invoices.php"], "set": "written", "names": "postBill"}
+    result = script.evaluate(qdrant, "snapshot_a", [question], sample=0, seed=1)
+    assert result["chunks_embedded_again"] == result["chunks"] == 3
+    assert asked[-1] == "where is the bill posted postBill"
+    assert [item.name for item in qdrant.get_collections().collections] == ["snapshot_a"]

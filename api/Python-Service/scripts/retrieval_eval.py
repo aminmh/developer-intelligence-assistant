@@ -11,8 +11,12 @@ Two sets of questions:
 * ``--questions``: hand-written ones, one JSON object per line: ``{"question": "...", "files": ["src/A.php"],
   "kind": "paraphrase"}``. A question counts as found when a result lies in one of its files. ``kind`` is optional
   and groups the figures. With ``--names`` the configured external model guesses names of the code for each of
-  these questions, as chat does, and the keyword search looks for them too. A line can also bring its own ``names``.
+  these questions, as chat does, and the searches look for them as chat's do. A line can also bring its own ``names``.
   Doc comments are never sent to it: they are source text.
+
+With ``EMBEDDING_PROVIDER=builtIn`` every chunk is embedded again with the built-in model, which takes seconds, so it can
+be measured on a revision that was indexed with another model. ``BUILT_IN_MODEL_DIR`` names the folder of a model2vec
+model to use in its place.
 
 The searched copy is a new collection ``retrieval_eval_<id>``, deleted at the end; the revision is only read.
 Questions and changed chunks go to the configured embedding model. The searches are the product's own
@@ -142,7 +146,7 @@ def evaluate(client: Any, collection: str, written: list[dict[str, Any]], sample
     from qdrant_client.models import PointStruct, SparseVector
 
     from index import llamaindex_layer as layer
-    from index.embeddings import embed_texts
+    from index.embeddings import embed_texts, embeddings_built_in
     from index.keywords import keyword_vector, query_vector
 
     payloads = {str(point.id): point.payload for point in _points(client, collection)}
@@ -159,33 +163,47 @@ def evaluate(client: Any, collection: str, written: list[dict[str, Any]], sample
 
     copy = f"retrieval_eval_{uuid.uuid4().hex[:12]}"
     graph = layer.CodePropertyGraph()
-    embedded, batch = 0, []
+    embedded, embedding_seconds = 0, 0.0
+    batch: list[tuple[Any, dict[str, Any], list[float] | None]] = []
+
+    def store() -> None:
+        nonlocal embedded, embedding_seconds
+        texts = [layer.build_embeddable_text(payload) for _, payload, embedding in batch if embedding is None]
+        started = time.perf_counter()
+        made = iter(embed_texts(texts, input_type="search_document") if texts else [])
+        embedding_seconds += time.perf_counter() - started
+        embedded += len(texts)
+        points = []
+        for point_id, payload, embedding in batch:
+            ids, weights = keyword_vector(payload)
+            points.append(PointStruct(id=point_id, payload=payload, vector={
+                layer.EMBEDDING_VECTOR: next(made) if embedding is None else embedding,
+                layer.KEYWORD_VECTOR: SparseVector(indices=ids, values=weights)}))
+        if not client.collection_exists(copy):
+            graph._create_chunk_collection(client, copy, len(points[0].vector[layer.EMBEDDING_VECTOR]))
+        client.upsert(copy, points=points, wait=True)
+        batch.clear()
+
     try:
-        for point in _points(client, collection, with_vectors=True):
-            embedding = layer.stored_embedding(point.vector)
-            if embedding is None:
+        embed_all = embeddings_built_in()
+        for point in _points(client, collection, with_vectors=not embed_all):
+            embedding = None if embed_all else layer.stored_embedding(point.vector)
+            if embedding is None and not embed_all:
                 raise SystemExit("The revision has chunks without an embedding; wait until its index is complete")
             payload = without_comments(point.payload, hidden.get(point.payload.get("file_path"), []))
-            if payload is not point.payload:  # its stored embedding was made from text with the comment
-                embedding = embed_texts([layer.build_embeddable_text(payload)], input_type="search_document")[0]
-                embedded += 1
-            if not batch and not client.collection_exists(copy):
-                graph._create_chunk_collection(client, copy, len(embedding))
-            ids, weights = keyword_vector(payload)
-            batch.append(PointStruct(id=point.id, payload=payload, vector={
-                layer.EMBEDDING_VECTOR: embedding,
-                layer.KEYWORD_VECTOR: SparseVector(indices=ids, values=weights)}))
+            # The stored embedding of a changed chunk was made from text with the comment.
+            batch.append((point.id, payload, embedding if payload is point.payload else None))
             if len(batch) == _BATCH:
-                client.upsert(copy, points=batch, wait=True)
-                batch = []
+                store()
         if batch:
-            client.upsert(copy, points=batch, wait=True)
+            store()
 
         layouts = {copy: layer.vector_layout(client, copy)}
         seconds: dict[str, list[float]] = defaultdict(list)
         for item in questions:
             started = time.perf_counter()
-            vector = embed_texts([item["question"]], input_type="search_query")[0]
+            text = layer.query_to_embed(item["question"], item.get("names", ""))
+            vector = embed_texts([text], input_type="search_query")[0]
             seconds["question embedding"].append(time.perf_counter() - started)
             words = query_vector(f"{item['question']} {item.get('names', '')}")
             item["ranks"] = {}
@@ -208,6 +226,7 @@ def evaluate(client: Any, collection: str, written: list[dict[str, Any]], sample
         sets.append("written")
     return {
         "collection": collection, "chunks": chunks, "chunks_embedded_again": embedded,
+        "embedding_seconds": round(embedding_seconds, 1),
         "results": {name: {"questions": len(rows), **{search: rates([row["ranks"][search] for row in rows])
                                                       for search in SEARCHES}}
                     for name in sets
@@ -220,7 +239,8 @@ def evaluate(client: Any, collection: str, written: list[dict[str, Any]], sample
 
 
 def report(result: dict[str, Any]) -> str:
-    lines = [f"{result['chunks']} chunks, {result['chunks_embedded_again']} embedded again without their comments"]
+    lines = [f"{result['chunks']} chunks, {result['chunks_embedded_again']} embedded here in "
+             f"{result['embedding_seconds']:g} seconds"]
     for name, row in result["results"].items():
         lines.append(f"\n{name} ({row['questions']} questions)")
         lines += [f"  {search:<11}" + "".join(f"  top{limit} {row[search][f'top{limit}']:5.1f}%" for limit in TOP)

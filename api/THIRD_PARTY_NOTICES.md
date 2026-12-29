@@ -97,6 +97,25 @@ The binary statically links the Go modules listed in its `go.mod` at tag `v1.9.0
 
 Regenerate this list from the release's `go.mod` whenever `BETTERLEAKS_VERSION` changes.
 
+## Built-in embedding model (API image, `/opt/blink-code`)
+
+`blink-code-16M` by Minish (minishlab), revision `7cdb353564dc53be1fb7e039f4bb9ad793cec015`, from
+https://huggingface.co/minishlab/blink-code-16M, verified by SHA-256 and shipped unmodified (`model.safetensors` and
+`tokenizer.json`). Its model card declares the MIT licence; the repository holds no separate licence file:
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+> documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+> rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+> permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+> Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+> WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+> COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+> OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ## ts-facts producer (API image and analyzer worker, `/opt/ts-facts`)
 
 The JS/TS/Vue fact producer and the ESLint runner for the frontend rules (`Python-Service/node/ts-facts`, spec

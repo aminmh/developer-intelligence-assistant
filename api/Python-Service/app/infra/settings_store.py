@@ -53,8 +53,9 @@ RAG_CONFIG_DEFAULTS: Dict[str, Any] = {
     "agentIdentities": ["noreply@anthropic.com"],
 }
 
+# ``builtIn`` is the small model inside the API process (index/static_model.py).
 # ``none`` is a choice of its own: code is then found by keywords, and no embedding is made or asked for.
-EMBEDDING_PROVIDERS = ("ollama", "openAICompatible", "cohere", "cloudflareWorkersAI", "none")
+EMBEDDING_PROVIDERS = ("ollama", "openAICompatible", "cohere", "cloudflareWorkersAI", "builtIn", "none")
 
 
 def default_embedding_provider() -> str:

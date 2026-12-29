@@ -97,6 +97,15 @@ def _get_qdrant() -> QdrantClient:
     return QdrantClient(**kwargs)
 
 
+def _words_decide() -> bool:
+    """Whether fixed words choose the route. Without an embedding model nothing else can. The built-in model compares
+    word pieces: it scored 45 of 48 English questions about a project, and all Persian ones, closest to small talk or
+    to nothing, and those would be answered without the code."""
+    from index.embeddings import embeddings_built_in, embeddings_off
+
+    return embeddings_off() or embeddings_built_in()
+
+
 def _active_feedback_collection() -> str | None:
     if settings.embedding_provider != "cohere":
         return FEEDBACK_COLLECTION
@@ -137,6 +146,10 @@ def submit_feedback(query: str, correct_route: str) -> dict:
             "success": False,
             "error": f"Unknown route '{correct_route}'. Valid: {ROUTE_NAMES}",
         }
+
+    if _words_decide():
+        return {"success": False, "error": "Corrections are found again by an embedding model that this installation "
+                                           "does not use. Choose Ollama or a hosted embedding provider in Settings."}
 
     try:
         embedding = encoder([query])[0]
@@ -467,7 +480,7 @@ def classify(prompt: str) -> dict:
 
 
 def _classify_by_words(prompt: str) -> dict:
-    """The route for a question that cannot be embedded. Only small talk is ``chat``: that route never reads the
+    """The route for a question that no suitable model can compare. Only small talk is ``chat``: that route never reads the
     selected project, so any other question sent there would be answered without the code."""
     named = specific_symbol_route(prompt)
     bare = lambda text: re.sub(r"^\W+|\W+$", "", text).lower()  # noqa: E731
@@ -482,15 +495,14 @@ def _classify_by_words(prompt: str) -> dict:
         "route": route,
         "confidence": 1.0 if named else 0.0,
         "source": "deterministic_symbol" if named else "words",
-        "reason": "named code symbol boundary" if named else "no embedding model is set",
+        "reason": "named code symbol boundary" if named else "chosen by fixed words",
         "needs_clarification": False,
     }
 
 
 def _classify(prompt: str) -> dict:
-    # 0) Without an embedding model, fixed words decide.
-    from index.embeddings import embeddings_off
-    if embeddings_off():
+    # 0) Without an embedding model that can tell the routes apart, fixed words decide.
+    if _words_decide():
         return _classify_by_words(prompt)
 
     # 1) Deterministic degradation: no router, no embeddings => safe chat route.

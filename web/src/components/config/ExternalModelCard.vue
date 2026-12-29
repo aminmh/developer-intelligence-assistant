@@ -19,6 +19,7 @@ const embeddingProviders = [
   { id: 'openAICompatible', label: 'OpenAI-compatible' },
   { id: 'cohere', label: 'Cohere' },
   { id: 'cloudflareWorkersAI', label: 'Cloudflare Workers AI' },
+  { id: 'builtIn', label: 'Built-in: fast, no GPU' },
   { id: 'none', label: 'None: find code by keywords' },
 ] as const;
 const feedbackRebuild = ref<{ job_id?: string; status: string; stage?: string; total: number; indexed: number; error?: string } | null>(null);
@@ -383,6 +384,7 @@ onMounted(() => {
         </div>
       </div>
       <p v-else-if="config.embeddingProvider === 'openAICompatible'" class="text-[9px] text-slate-500">Uses the configured embedding base URL and model.</p>
+      <p v-else-if="config.embeddingProvider === 'builtIn'" class="text-[9px] text-slate-500">A small model inside DIA. It embeds a large project in seconds and sends nothing out. It works well when an external model answers the chat, because that model guesses names of the code to search for; without one, questions in other words than your code's, or in another language, find little. Re-index the revisions that were indexed with another model.</p>
       <p v-else-if="config.embeddingProvider === 'none'" class="text-[9px] text-slate-500">Projects are ready as soon as their code is read. Questions work best with the words your code uses; questions in other words or another language find less. To add embeddings later, choose a provider and select Add embeddings beside the revision in Knowledge base.</p>
       <p v-else class="text-[9px] text-slate-500">Ollama remains the default embedding provider.</p>
       <div v-if="config.embeddingProvider !== 'none'" class="pt-3 border-t border-slate-800 flex items-center justify-between gap-2">

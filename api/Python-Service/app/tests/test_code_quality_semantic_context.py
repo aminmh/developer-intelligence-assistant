@@ -58,6 +58,20 @@ class FakeGraph:
                 "failure_code": self.failure_code}
 
 
+def test_only_business_rules_are_searched_with_guessed_names(monkeypatch):
+    import index.code_names as code_names
+    import index.llamaindex_layer as index_layer
+
+    graph = FakeGraph([_hit()])
+    monkeypatch.setattr(index_layer, "CodePropertyGraph", lambda: graph)
+    monkeypatch.setattr(code_names, "project_code_names", lambda project, text: f"{project}:{text}" if "refund" in text else "")
+    rules = [{"rule_id": name, "enabled": True, "category": "business_rule", "title": name, "statement": text}
+             for name, text in (("a", "refund once"), ("b", "no names for this"))]
+    retrieve_revision_context(PROJECT, REVISION, _snapshot(), ["src/PasswordController.php"], rules)
+    assert len(graph.calls) == 12
+    assert [call["code_names"]() if "code_names" in call else None for call in graph.calls] == [None] * 10 + [f"{PROJECT}:a refund once", None]
+
+
 def test_retrieval_is_bounded_and_pinned_to_selected_revision(monkeypatch):
     import index.llamaindex_layer as index_layer
 

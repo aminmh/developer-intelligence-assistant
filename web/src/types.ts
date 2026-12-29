@@ -1,5 +1,5 @@
 export interface RAGConfig {
-  embeddingProvider: 'ollama' | 'openAICompatible' | 'cohere' | 'cloudflareWorkersAI' | 'none';
+  embeddingProvider: 'ollama' | 'openAICompatible' | 'cohere' | 'cloudflareWorkersAI' | 'builtIn' | 'none';
   cohereApiKey: string;
   cloudflareAccountId: string;
   cloudflareApiToken: string;

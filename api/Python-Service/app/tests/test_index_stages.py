@@ -230,6 +230,19 @@ def test_a_stopped_stage_is_continued_only_when_asked(world):
     assert all("dense" in point.vector for point in world.points(row))
 
 
+def test_the_built_in_model_leaves_no_embeddings_for_later(world, monkeypatch):
+    monkeypatch.setattr(layer.settings, "embedding_provider", "builtIn")
+    monkeypatch.setattr("index.static_model.installed", lambda: True)
+    assert world.index()["state"] == "ready"
+    assert world.stage() == {"stage": EMBEDDINGS, "state": "complete", "done": 20, "total": 20, "error": None}
+
+    # An image without the model: the revision is usable, and its stage says what is missing.
+    monkeypatch.setattr("index.static_model.installed", lambda: False)
+    world.chunks = _chunks(changed=range(20))
+    world.index(COMMITS[1])
+    assert world.stage(COMMITS[1])["state"] == "pending"
+
+
 def test_provider_none_skips_embeddings(world, monkeypatch):
     monkeypatch.setattr(layer.settings, "embedding_provider", "none")
     row = world.index()

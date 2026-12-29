@@ -35,6 +35,11 @@ const embedModelOptions = computed(() => {
   if (config.ollamaEmbedModel && !list.includes(config.ollamaEmbedModel)) list.unshift(config.ollamaEmbedModel);
   return list;
 });
+/** Why no embedding model of Ollama is used, or empty. */
+const embedModelUnused = computed(() => {
+  const provider = { none: 'None', builtIn: 'Built-in' }[config.embeddingProvider as string];
+  return provider ? `Not used: the embedding provider is set to ${provider}` : '';
+});
 const evalModelOptions = computed(() => {
   const list = [...ollamaModels.value];
   if (config.ollamaEvalModel && !list.includes(config.ollamaEvalModel)) list.unshift(config.ollamaEvalModel);
@@ -168,8 +173,8 @@ onMounted(() => {
               <label class="text-xs text-slate-400 font-mono shrink-0">Embedding Model</label>
               <select
                 :value="config.ollamaEmbedModel"
-                :disabled="config.embeddingProvider === 'none'"
-                :title="config.embeddingProvider === 'none' ? 'Not used: the embedding provider is set to None' : undefined"
+                :disabled="!!embedModelUnused"
+                :title="embedModelUnused || undefined"
                 @change="updateField('ollamaEmbedModel', ($event.target as HTMLSelectElement).value)"
                 class="w-[15rem] max-w-full bg-[#11162d] border border-slate-800 rounded-xl px-3 py-2.5 text-xs font-mono focus:outline-none focus:border-emerald-500 text-slate-200 disabled:opacity-50"
               >

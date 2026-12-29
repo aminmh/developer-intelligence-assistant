@@ -49,6 +49,8 @@ def embeddings_are_local() -> bool:
     from index.embeddings import embedding_base_url, provider_name
     from infra.settings import settings
     provider = provider_name()
+    if provider == "builtIn":
+        return True
     if provider in {"cohere", "cloudflareWorkersAI"}:
         return False
     url = embedding_base_url() if provider == "openAICompatible" else (settings.ollama_base_url or "")
