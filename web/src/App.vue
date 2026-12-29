@@ -300,6 +300,9 @@ const openAddedProject = async (projectId: string) => {
 };
 const logout = async () => {
   await makeRequest('/api/auth/logout', { method: 'POST' });
+  forgetSignIn();
+};
+const forgetSignIn = () => {
   // The kept conversation holds code and answers: it does not outlive the sign-in.
   try { const key = chatStoreKey(); if (key) localStorage.removeItem(key); const idKey = conversationIdKey(); if (idKey) localStorage.removeItem(idKey); } catch { /* nothing to clear */ }
   conversationId.value = '';
@@ -1414,6 +1417,16 @@ const isNarrow = ref(false);
 let narrowQuery: MediaQueryList | null = null;
 const syncNarrow = () => { isNarrow.value = narrowQuery?.matches === true; };
 const sidebarIsCollapsed = computed(() => sidebarCollapsed.value || isNarrow.value);
+// A session can end elsewhere (a password reset): the open page goes back to sign-in by itself.
+let sessionCheck: number | undefined;
+onMounted(() => {
+  sessionCheck = window.setInterval(async () => {
+    if (!authUser.value || developmentAuth.value) return;
+    const response = await makeRequest('/api/auth/me').catch(() => null);
+    if (response?.status === 401) forgetSignIn();
+  }, 5000);
+});
+onUnmounted(() => window.clearInterval(sessionCheck));
 onMounted(() => {
   narrowQuery = window.matchMedia('(max-width: 900px)');
   syncNarrow();

@@ -130,7 +130,7 @@ while true; do
   draw_brand
 
   if category="$(choose_one 'Choose a service or action' \
-    'Full stack' 'API' 'Web' 'Reset app password' 'Get update' 'Exit')"; then
+    'Full stack' 'API' 'Web' 'Connect a coding agent (MCP)' 'Reset app password' 'Get update' 'Exit')"; then
     :
   else
     result=$?
@@ -182,6 +182,7 @@ while true; do
         'Follow Web logs' \
         'Back'
       ;;
+    'Connect a coding agent (MCP)') run_recipe mcp-setup ;;
     'Reset app password') run_recipe reset-password ;;
     Exit) exit 0 ;;
   esac

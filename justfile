@@ -87,6 +87,10 @@ menu:
 reset-password:
     @PYTHONDONTWRITEBYTECODE=1 python3 "{{root_dir}}/scripts/installer/reset_password.py"
 
+# Add DIA's MCP server to a coding agent (Claude Code, Codex, Cursor).
+mcp-setup:
+    @PYTHONDONTWRITEBYTECODE=1 python3 "{{root_dir}}/scripts/installer/mcp_setup.py"
+
 # Start the full stack with the production Web service.
 up: _ensure-host-services _ensure-runtime-helper api-up _api-runtime-up _ensure-sysmon _remove-web-dev web-up _start-installed-services
 
