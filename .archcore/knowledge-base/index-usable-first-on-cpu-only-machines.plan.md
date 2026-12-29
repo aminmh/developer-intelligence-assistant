@@ -18,163 +18,163 @@ Order of the phases: keyword search comes first because it is useful alone (sear
 
 Run the Python checks from `api/` in the API checkout.
 
-State on 2026-12-29: T1 to T20 are written on branch `feature/keyword-search` and their tests pass, but nothing is committed, so no task has a proof yet. The gate after Phase 1 is missed without T7 and borderline with it; see Phase 1 Measurement. For Phase 2 see Phase 2 Trial, for Phase 3 see Phase 3 Trial.
+State on 2026-12-29: T1 to T20 are committed on branch `feature/keyword-search`, and each task's check passes on that commit. The branch is not pushed or merged. The gate after Phase 1 is missed without T7 and borderline with it; see Phase 1 Measurement. For Phase 2 see Phase 2 Trial, for Phase 3 see Phase 3 Trial.
 
 ### Phase 1: Keyword search beside embeddings
 
-1. [ ] T1 Write the tokenizer that turns code and questions into keyword vectors
+1. [x] T1 Write the tokenizer that turns code and questions into keyword vectors
 
    - files: @api/Python-Service/app/index/keywords.py @api/Python-Service/app/tests/test_keyword_search.py
    - covers: code-search-with-keywords-and-embeddings#1-3
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_keyword_search.py -k "keyword_vector or identifiers or script"` passes
-   - proof: —
+   - proof: `pytest tests/test_keyword_search.py -k "keyword_vector or identifiers or script"` @ 4252f6b3
 
-2. [ ] T2 Read stored embeddings in both the unnamed and the `dense` layout
+2. [x] T2 Read stored embeddings in both the unnamed and the `dense` layout
 
    - files: @api/Python-Service/app/index/llamaindex_layer.py @api/Python-Service/app/index/embedding_rebuild.py @api/Python-Service/app/tests/test_vector_reuse.py
    - covers: code-search-with-keywords-and-embeddings#13
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_vector_reuse.py -k layouts` passes
    - note: before T3, because `_reusable_vectors` skips every record whose vector is a dict, which is how Qdrant returns points once a named vector exists; without this, reuse stops silently
-   - proof: —
+   - proof: `pytest tests/test_vector_reuse.py -k layouts` @ 4252f6b3
 
-3. [ ] T3 Store a keyword vector and its tokenizer version with every chunk
+3. [x] T3 Store a keyword vector and its tokenizer version with every chunk
 
    - files: @api/Python-Service/app/index/llamaindex_layer.py @api/Python-Service/app/index/embedding_rebuild.py @api/Python-Service/app/tests/test_keyword_search.py
    - covers: code-search-with-keywords-and-embeddings#1, code-search-with-keywords-and-embeddings#4
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_keyword_search.py -k "stored or tokenizer"` passes
-   - proof: —
+   - proof: `pytest tests/test_keyword_search.py -k "stored or tokenizer"` @ 4252f6b3
 
-4. [ ] T4 Combine keyword and embedding hits in `hybrid_retrieve`
+4. [x] T4 Combine keyword and embedding hits in `hybrid_retrieve`
 
    - files: @api/Python-Service/app/index/llamaindex_layer.py @api/Python-Service/app/code_quality/rule_code.py @api/Python-Service/app/tests/test_keyword_search.py @api/Python-Service/app/tests/test_hybrid_graph_legs.py @api/Python-Service/app/tests/test_code_quality_rule_assist.py
    - covers: code-search-with-keywords-and-embeddings#5-9, code-search-with-keywords-and-embeddings#12
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_keyword_search.py tests/test_hybrid_graph_legs.py -k "both or fused or match or old_collection"` passes
    - note: fused scores are scaled to 0..1, so `_graph_neighbour_score` stays as it is; rule suggestions compared `score` with 0.55 and now use `similarity`
-   - proof: —
+   - proof: `pytest tests/test_keyword_search.py tests/test_hybrid_graph_legs.py -k "both or fused or match or old_collection"` @ 4252f6b3
 
-5. [ ] T5 Answer from keywords when the query cannot be embedded, and accept that in assessment
+5. [x] T5 Answer from keywords when the query cannot be embedded, and accept that in assessment
 
    - files: @api/Python-Service/app/index/llamaindex_layer.py @api/Python-Service/app/code_quality/semantic_context.py @api/Python-Service/app/tests/test_keyword_search.py @api/Python-Service/app/tests/test_code_quality_semantic_context.py @api/Python-Service/app/tests/test_retrieval_trace.py
    - covers: code-search-with-keywords-and-embeddings#11, code-search-with-keywords-and-embeddings#14, code-search-with-keywords-and-embeddings#F1-F3
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_keyword_search.py tests/test_code_quality_semantic_context.py tests/test_retrieval_trace.py -k "keyword_only or embedding_failure or without_words or qdrant_unavailable"` passes
-   - proof: —
+   - proof: `pytest tests/test_keyword_search.py tests/test_code_quality_semantic_context.py tests/test_retrieval_trace.py -k "keyword_only or embedding_failure or without_words or qdrant_unavailable"` @ 4252f6b3
 
-6. [ ] T6 Write a script that scores keyword, embedding and combined search on an indexed revision
+6. [x] T6 Write a script that scores keyword, embedding and combined search on an indexed revision
 
    - files: @api/Python-Service/scripts/retrieval_eval.py @api/Python-Service/app/tests/test_retrieval_eval.py
    - covers: none
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_retrieval_eval.py` passes
    - note: takes docblock questions made from the revision and a file of hand-written questions, and reports the top-1, top-5 and top-10 rates per search
-   - proof: —
+   - proof: `pytest tests/test_retrieval_eval.py` @ 4252f6b3
 
-7. [ ] T7 Ask the external model for likely names of the code and search for them too
+7. [x] T7 Ask the external model for likely names of the code and search for them too
 
    - files: @api/Python-Service/app/index/code_names.py @api/Python-Service/app/index/llamaindex_layer.py @api/Python-Service/app/rag/http.py @api/Python-Service/scripts/retrieval_eval.py @api/Python-Service/app/tests/test_code_names.py @api/Python-Service/app/tests/test_keyword_search.py @api/Python-Service/app/tests/test_hybrid_answer_path.py
    - covers: code-search-with-keywords-and-embeddings#16-17, code-search-with-keywords-and-embeddings#F4
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_names.py tests/test_keyword_search.py tests/test_hybrid_answer_path.py -k "names"` passes
    - note: added after the first measurement, at the user's choice
-   - proof: —
+   - proof: `pytest tests/test_code_names.py tests/test_keyword_search.py tests/test_hybrid_answer_path.py -k names` @ 4252f6b3
 
 ### Phase 2: Embeddings after the revision is usable
 
 Expanded on 2026-12-29, before Phase 1 has proofs, because the user chose to go on with keyword search as it is. Language servers and SCIP stay in the core stage until Phase 3, so clauses 3 and 5 are covered here for embeddings only.
 
-1. [ ] T8 Record the embeddings stage of each revision in the registry
+1. [x] T8 Record the embeddings stage of each revision in the registry
 
    - files: @api/Python-Service/app/telemetry/registry.py @api/Python-Service/app/tests/test_index_stages.py @api/Python-Service/app/tests/test_failed_index_backoff.py @api/Python-Service/app/tests/test_working_tree.py
    - covers: staged-indexing#4-7, staged-indexing#17-18, staged-indexing#20, staged-indexing#F1, staged-indexing#F4-F5
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_index_stages.py tests/test_failed_index_backoff.py tests/test_working_tree.py` passes
-   - proof: —
+   - proof: `pytest tests/test_index_stages.py tests/test_failed_index_backoff.py tests/test_working_tree.py` @ 4252f6b3
 
-2. [ ] T9 Store chunks without an embedding, with the text to embed made from parser facts
+2. [x] T9 Store chunks without an embedding, with the text to embed made from parser facts
 
    - files: @api/Python-Service/app/index/llamaindex_layer.py @api/Python-Service/app/telemetry/source.py @api/Python-Service/app/index/indexing_service.py @api/Python-Service/app/pipelines/orchestrator.py @api/Python-Service/app/tests/test_index_stages.py @api/Python-Service/app/tests/test_vector_reuse.py
    - covers: staged-indexing#1-3, staged-indexing#13
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_index_stages.py tests/test_vector_reuse.py -k "core or embedded_text"` passes
-   - proof: —
+   - proof: `pytest tests/test_index_stages.py tests/test_vector_reuse.py -k "core or embedded_text"` @ 4252f6b3
 
-3. [ ] T10 Make the missing embeddings in short runs of the index worker
+3. [x] T10 Make the missing embeddings in short runs of the index worker
 
    - files: @api/Python-Service/app/index/embedding_stage.py @api/Python-Service/app/telemetry/source.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_index_stages.py
    - covers: staged-indexing#7, staged-indexing#9, staged-indexing#14, staged-indexing#18, staged-indexing#F3
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_index_stages.py -k "missing or paused or stored or pauses"` passes
-   - proof: —
+   - proof: `pytest tests/test_index_stages.py -k "missing or paused or stored or pauses"` @ 4252f6b3
 
-4. [ ] T11 Stop the background stage when its revision is removed
+4. [x] T11 Stop the background stage when its revision is removed
 
    - files: @api/Python-Service/app/index/revision_removal.py @api/Python-Service/app/telemetry/registry.py @api/Python-Service/app/tests/test_revision_removal_hooks.py
    - covers: staged-indexing#21
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_revision_removal_hooks.py -k background` passes
-   - proof: —
+   - proof: `pytest tests/test_revision_removal_hooks.py -k background` @ 4252f6b3
 
-5. [ ] T12 Report embedding coverage in search and in the chat answer
+5. [x] T12 Report embedding coverage in search and in the chat answer
 
    - files: @api/Python-Service/app/index/llamaindex_layer.py @api/Python-Service/app/index/revision_source.py @api/Python-Service/app/rag/answer_service.py @api/Python-Service/app/tests/test_retrieval_trace.py @api/Python-Service/app/tests/test_hybrid_answer_path.py
    - covers: code-search-with-keywords-and-embeddings#10, code-search-with-keywords-and-embeddings#15
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_retrieval_trace.py tests/test_hybrid_answer_path.py -k "coverage or improving"` passes
-   - proof: —
+   - proof: `pytest tests/test_retrieval_trace.py tests/test_hybrid_answer_path.py -k "coverage or improving"` @ 4252f6b3
 
-6. [ ] T13 Block assessment while a stage is unfinished
+6. [x] T13 Block assessment while a stage is unfinished
 
    - files: @api/Python-Service/app/code_quality/index_readiness.py @api/Python-Service/app/tests/test_assessment_index_readiness.py
    - covers: staged-indexing#24
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_assessment_index_readiness.py` passes
-   - proof: —
+   - proof: `pytest tests/test_assessment_index_readiness.py` @ 4252f6b3
 
-7. [ ] T14 Show the stage's progress and a way to stop it on the Knowledge Base screen
+7. [x] T14 Show the stage's progress and a way to stop it on the Knowledge Base screen
 
    - files: @api/Python-Service/app/telemetry/http.py @web/src/composables/useProjectScope.ts @web/src/utils/indexStages.ts @web/src/components/KnowledgeBaseView.vue @web/tests/knowledgeBaseStages.test.ts
    - covers: staged-indexing#19
    - done when: `npx tsx --test tests/knowledgeBaseStages.test.ts` passes in `web/`
-   - proof: —
+   - proof: `tsx --test tests/knowledgeBaseStages.test.ts` @ 4252f6b3
 
 ### Phase 3: Language servers and SCIP after the revision is usable
 
 Expanded on 2026-12-29, before Phase 2 has proofs, because the user asked to start it ("Move language servers and SCIP to the background; no commit yet"). Clauses 22 and 23 are dropped: the release gate they protected was removed on 2026-12-27.
 
-1. [ ] T15 Queue a references stage before the embeddings stage, and run SCIP and language servers there
+1. [x] T15 Queue a references stage before the embeddings stage, and run SCIP and language servers there
 
    - files: @api/Python-Service/app/index/reference_stage.py @api/Python-Service/app/telemetry/registry.py @api/Python-Service/app/telemetry/source.py @api/Python-Service/app/tests/test_reference_stage.py
    - covers: staged-indexing#5, staged-indexing#16, staged-indexing#F2
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_reference_stage.py tests/test_working_tree.py` passes
-   - proof: —
+   - proof: `pytest tests/test_reference_stage.py tests/test_working_tree.py` @ 4252f6b3
 
-2. [ ] T16 Remove language servers and SCIP from every path that runs before `ready`
+2. [x] T16 Remove language servers and SCIP from every path that runs before `ready`
 
    - files: @api/Python-Service/app/telemetry/source.py @api/Python-Service/app/index/indexing_service.py @api/Python-Service/app/index/embedding_rebuild.py @api/Python-Service/app/pipelines/orchestrator.py @api/Python-Service/app/index/llamaindex_layer.py @api/Python-Service/app/tests/test_index_stages.py
    - covers: staged-indexing#3, staged-indexing#13
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_index_stages.py tests/test_telemetry_source.py tests/test_vector_reuse.py` passes
    - note: the embedded text is then `build_embeddable_text` as before this plan, so `EMBEDDABLE_TEXT_FORMAT` stays correct
-   - proof: —
+   - proof: `pytest tests/test_index_stages.py tests/test_telemetry_source.py tests/test_vector_reuse.py` @ 4252f6b3
 
-3. [ ] T17 Stop a language-server run when a job waits, and continue it within its remaining time
+3. [x] T17 Stop a language-server run when a job waits, and continue it within its remaining time
 
    - files: @api/Python-Service/app/lsp/indexer.py @api/Python-Service/app/lsp/registry.py @api/Python-Service/app/lsp/jobs.py @api/Python-Service/app/lsp/export_store.py @api/Python-Service/app/tests/test_lsp_indexer.py @api/Python-Service/app/tests/test_reference_stage.py
    - covers: staged-indexing#8-10
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_lsp_indexer.py tests/test_lsp_jobs.py tests/test_reference_stage.py` passes
-   - proof: —
+   - proof: `pytest tests/test_lsp_indexer.py tests/test_lsp_jobs.py tests/test_reference_stage.py` @ 4252f6b3
 
-4. [ ] T18 Add found definitions and edges to the existing symbol graph
+4. [x] T18 Add found definitions and edges to the existing symbol graph
 
    - files: @api/Python-Service/app/inspection/service.py @api/Python-Service/app/inspection/graph.py @api/Python-Service/app/tests/test_reference_stage.py @api/Python-Service/app/tests/test_neo4j_integration.py
    - covers: staged-indexing#11-12
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_reference_stage.py tests/test_inspection.py` passes
-   - proof: —
+   - proof: `pytest tests/test_reference_stage.py tests/test_inspection.py` @ 4252f6b3
 
-5. [ ] T19 Report unfinished references in change impact and in the regression check
+5. [x] T19 Report unfinished references in change impact and in the regression check
 
    - files: @api/Python-Service/app/inspection/impact_service.py @api/Python-Service/app/regression/structure_diff.py @api/Python-Service/app/tests/test_impact_route.py @api/Python-Service/app/tests/test_regression_structure_diff.py
    - covers: staged-indexing#25-26
    - note: a revision with language-server edges compared with one without would show dependencies as removed
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_impact_route.py tests/test_regression_structure_diff.py` passes
-   - proof: —
+   - proof: `pytest tests/test_impact_route.py tests/test_regression_structure_diff.py` @ 4252f6b3
 
-6. [ ] T20 Show the references stage on the Knowledge Base screen and in chat answers
+6. [x] T20 Show the references stage on the Knowledge Base screen and in chat answers
 
    - files: @web/src/utils/indexStages.ts @web/src/components/KnowledgeBaseView.vue @web/tests/knowledgeBaseStages.test.ts @api/Python-Service/app/rag/answer_service.py
    - covers: staged-indexing#19
    - done when: `npx tsx --test tests/knowledgeBaseStages.test.ts` passes in `web/`
-   - proof: —
+   - proof: `tsx --test tests/knowledgeBaseStages.test.ts` @ 4252f6b3
 
 ### Phase 4: Run without an embedding model, and document it
 
