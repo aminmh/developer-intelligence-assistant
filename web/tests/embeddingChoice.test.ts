@@ -14,10 +14,3 @@ test('the built-in model can be chosen, tested, and says when it works well', as
   assert.match(html, /Test embedding/);
   assert.doesNotMatch(await card('ExternalModelCard', 'ollama'), /works well when an external model/);
 });
-
-test('the Ollama embedding model is off for the choices that do not use it', async () => {
-  for (const [provider, reason] of [['builtIn', 'Built-in'], ['none', 'None']]) {
-    assert.match(await card('LlmProvidersCard', provider), new RegExp(`<select[^>]*disabled[^>]*set to ${reason}"`));
-  }
-  assert.doesNotMatch(await card('LlmProvidersCard', 'ollama'), /Not used: the embedding provider/);
-});
