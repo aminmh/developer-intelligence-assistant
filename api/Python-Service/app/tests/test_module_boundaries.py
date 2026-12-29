@@ -253,6 +253,7 @@ def test_routes_of_core_pages_belong_to_the_core():
     project, revision = "/code-quality/projects/{project_id}", "/code-quality/projects/{project_id}/revisions/{revision_id}"
     routes = [
         ("DELETE", revision), ("POST", f"{revision}/reindex"), ("POST", f"{revision}/cancel-index"),
+        ("POST", f"{revision}/continue-index"),
         ("GET", f"{revision}/index-progress"),
         ("GET", f"{project}/performance/targets"), ("POST", f"{project}/performance/targets"),
         ("GET", f"{project}/performance/targets/{{target_id}}"), ("DELETE", f"{project}/performance/targets/{{target_id}}"),

@@ -31,7 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
-from index.embeddings import EmbeddingProviderError, embed_texts, get_llamaindex_embed_model
+from index.embeddings import EmbeddingProviderError, embed_texts, embeddings_off, get_llamaindex_embed_model
 from index.keywords import KEYWORD_FORMAT, keyword_vector, query_vector
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
@@ -1498,7 +1498,7 @@ class CodePropertyGraph:
             progress_callback("embedding", len(embeddable) - len(missing), len(embeddable))
         completed = len(embeddable) - len(missing)
         embeddable_total = len(embeddable)
-        if not embed_missing:
+        if not embed_missing or embeddings_off():
             self._last_vector_stats["missing"] = len(missing)
             for stored, (chunk, text) in enumerate(missing, completed):
                 if progress_callback and not stored % _QDRANT_UPSERT_MAX_POINTS:
@@ -1796,7 +1796,8 @@ class CodePropertyGraph:
             query_words = query_vector(f"{query} {names}")
         query_vec: Optional[List[float]] = None
         try:
-            if any(layout.embedding is not None for layout in layouts.values()):
+            # Without a model, only a search that keywords cannot do is reported as failed.
+            if any(layout.embedding is not None for layout in layouts.values()) and not (embeddings_off() and query_words[0]):
                 query_vec = self._embed_query(query, QUERY_EMBEDDING_LIMIT_SECONDS if query_words[0] else None)
         except Exception as exc:
             get_exception_logger().warning(

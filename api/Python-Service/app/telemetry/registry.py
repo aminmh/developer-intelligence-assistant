@@ -11,6 +11,7 @@ from uuid import uuid4
 from datetime import datetime, timedelta, timezone
 from typing import Iterator
 
+from infra.settings import settings
 from telemetry.snapshot import (SOURCE_KINDS, Snapshot, is_git_reference, storage_id, validate_project_id,
                                 validate_revision_id, validate_scope, validate_source_ref)
 
@@ -463,8 +464,10 @@ class SnapshotRegistry:
                 db.execute("INSERT INTO index_stages(project_id,commit_sha,stage,state) VALUES(?,?,?,?)",
                            (project_id, commit_sha, REFERENCES, "skipped" if commit_sha.startswith("wt_") else "pending"))
                 done, total = embeddings
-                db.execute("INSERT INTO index_stages(project_id,commit_sha,stage,state,done,total) VALUES(?,?,?,?,?,?)",
-                           (project_id, commit_sha, EMBEDDINGS, "complete" if done >= total else "pending", done, total))
+                state, error = (("complete", None) if done >= total else
+                                ("skipped", NO_EMBEDDING_MODEL) if settings.embedding_provider == "none" else ("pending", None))
+                db.execute("INSERT INTO index_stages(project_id,commit_sha,stage,state,done,total,error) VALUES(?,?,?,?,?,?,?)",
+                           (project_id, commit_sha, EMBEDDINGS, state, done, total, error))
 
     # --- stages after ready -------------------------------------------------
 
@@ -511,7 +514,7 @@ class SnapshotRegistry:
 
     def end_stage(self, project_id: str, source_ref: str, stage: str, state: str, *, error: str | None = None,
                   progressed: bool = False) -> None:
-        """Leave a running stage as ``pending`` (to go on later), ``complete``, ``partial`` or ``failed``.
+        """Leave a running stage as ``pending`` (to go on later), ``complete``, ``partial``, ``skipped`` or ``failed``.
 
         A stage stopped meanwhile keeps its state. The pause after a failure starts small again when the run
         ``progressed``, such as with a provider that allows a number of requests per day."""
@@ -545,7 +548,7 @@ class SnapshotRegistry:
 
     @staticmethod
     def _stop_stages(db: sqlite3.Connection, project_id: str, source_ref: str, reason: str) -> int:
-        """End the revision's unfinished stages for good; what they made stays."""
+        """End the revision's unfinished stages; what they made stays. Only ``continue_index`` starts them again."""
         return db.execute("""UPDATE index_stages SET state=CASE WHEN done>0 THEN 'partial' ELSE 'skipped' END,
             error=?,updated_at=CURRENT_TIMESTAMP
             WHERE project_id=? AND commit_sha=? AND state IN ('pending','running','failed')""",
@@ -754,6 +757,19 @@ class SnapshotRegistry:
             stages = self._stop_stages(db, project_id, source_ref, "cancelled")
         return bool(job or snapshot or stages)
 
+    def continue_index(self, project_id: str, source_ref: str) -> bool:
+        """Queue the stages of a ready revision that a user stopped, and its embeddings when they were left out for
+        want of a model and there is one now. They go on from what they made and saved, and a language server keeps
+        the time limit it had left. True when one was queued."""
+        # Cohere searches a published generation of its own, which its rebuild makes.
+        has_model = settings.embedding_provider not in ("none", "cohere")
+        with self._connect() as db:
+            return bool(db.execute("""UPDATE index_stages SET state='pending',error=NULL,attempts=0,updated_at=CURRENT_TIMESTAMP
+                WHERE project_id=? AND commit_sha=? AND state IN ('partial','skipped') AND error IN ('cancelled',?) AND EXISTS (
+                    SELECT 1 FROM snapshots s WHERE s.project_id=index_stages.project_id
+                    AND s.commit_sha=index_stages.commit_sha AND s.state='ready')""",
+                                   (project_id, source_ref, NO_EMBEDDING_MODEL if has_model else "cancelled")).rowcount)
+
     def running_jobs(self) -> list[tuple[str, str]]:
         """``(project_id, source_ref)`` of every job or stage marked running (the worker runs one at a time)."""
         with self._connect() as db:
@@ -885,7 +901,7 @@ class SnapshotRegistry:
                 percent = min(99, round(indexed * 100 / total)) if total else 0
                 if upload.get("status") == "error":
                     return {"state": state, "stage": "Interrupted", "percent": percent, "detail": upload.get("error")}
-                return {"state": state, "stage": "Embedding chunks", "percent": percent,
+                return {"state": state, "stage": "Storing chunks", "percent": percent,
                         "detail": f"{indexed:,} / {total:,}" if total else None}
         return {"state": state, "stage": None, "percent": 0, "detail": None}
 
@@ -925,6 +941,8 @@ class SnapshotRegistry:
 # have no embedding.
 REFERENCES = "references"
 EMBEDDINGS = "embeddings"
+# Why an embeddings stage ended early: the install had no model. It goes on only when a user asks for it.
+NO_EMBEDDING_MODEL = "no_embedding_model"
 
 
 def describe_stages(stages: list[dict]) -> str:
@@ -947,6 +965,5 @@ def retry_delay_minutes(attempts: int) -> int:
 
 
 def default_registry() -> SnapshotRegistry:
-    from infra.settings import settings
     root = os.environ.get("TELEMETRY_SNAPSHOT_ROOT") or str(Path(settings.workspace_root).parent / "snapshots")
     return SnapshotRegistry(root)

@@ -19,6 +19,7 @@ const embeddingProviders = [
   { id: 'openAICompatible', label: 'OpenAI-compatible' },
   { id: 'cohere', label: 'Cohere' },
   { id: 'cloudflareWorkersAI', label: 'Cloudflare Workers AI' },
+  { id: 'none', label: 'None: find code by keywords' },
 ] as const;
 const feedbackRebuild = ref<{ job_id?: string; status: string; stage?: string; total: number; indexed: number; error?: string } | null>(null);
 const rebuildingFeedback = ref(false);
@@ -382,8 +383,9 @@ onMounted(() => {
         </div>
       </div>
       <p v-else-if="config.embeddingProvider === 'openAICompatible'" class="text-[9px] text-slate-500">Uses the configured embedding base URL and model.</p>
+      <p v-else-if="config.embeddingProvider === 'none'" class="text-[9px] text-slate-500">Projects are ready as soon as their code is read. Questions work best with the words your code uses; questions in other words or another language find less. To add embeddings later, choose a provider and select Add embeddings beside the revision in Knowledge base.</p>
       <p v-else class="text-[9px] text-slate-500">Ollama remains the default embedding provider.</p>
-      <div class="pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
+      <div v-if="config.embeddingProvider !== 'none'" class="pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
         <div class="min-w-0 flex-1 truncate text-[10px] font-mono" :class="embeddingResult?.ok ? 'text-emerald-300' : embeddingResult ? 'text-rose-300' : 'text-slate-500'">
           <CheckCircle v-if="embeddingResult?.ok" class="w-3 h-3 inline mr-1 shrink-0" />
           <AlertTriangle v-else-if="embeddingResult" class="w-3 h-3 inline mr-1 shrink-0" />

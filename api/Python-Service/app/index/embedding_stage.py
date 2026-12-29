@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import time
 from typing import Any
+from urllib.error import HTTPError, URLError
 
 from qdrant_client.models import (
     DeletePayload, DeletePayloadOperation, FieldCondition, Filter, IsEmptyCondition, MatchValue, PayloadField,
@@ -36,9 +37,13 @@ class EmbeddingModelChanged(RuntimeError):
 
 def make_embeddings(registry: Any, project_id: str, source_ref: str, *, seconds: float = RUN_SECONDS) -> None:
     """Embed chunks of one revision until none is left, the time is up, an index job waits, or it is stopped."""
-    from telemetry.registry import EMBEDDINGS
+    from telemetry.registry import EMBEDDINGS, NO_EMBEDDING_MODEL
 
     stage = (project_id, source_ref, EMBEDDINGS)
+    if layer.embeddings_off():
+        made = registry.stage_state(*stage)["done"]
+        registry.end_stage(*stage, "partial" if made else "skipped", error=NO_EMBEDDING_MODEL)
+        return
     progressed = False
     try:
         snapshot = Snapshot.from_row(project_id, registry.get(project_id, source_ref))
@@ -75,7 +80,14 @@ def make_embeddings(registry: Any, project_id: str, source_ref: str, *, seconds:
                         else max(size // 2, 1) if spent > _LONG_SECONDS else size)
     except Exception as exc:  # noqa: BLE001 — what was made stays; the stage is tried again after a pause
         logger.warning("Embeddings stopped for project=%s: %s: %s", project_id, type(exc).__name__, str(exc)[:300])
-        registry.end_stage(*stage, "failed", error=(str(exc).strip() or type(exc).__name__)[:300], progressed=progressed)
+        registry.end_stage(*stage, "failed", error=_reason(exc)[:300], progressed=progressed)
+
+
+def _reason(exc: Exception) -> str:
+    """What the Knowledge Base shows for a failed run."""
+    if isinstance(exc, URLError) and not isinstance(exc, HTTPError):
+        return f"the embedding model could not be reached: {getattr(exc.reason, 'strerror', None) or exc.reason}"
+    return str(exc).strip() or type(exc).__name__
 
 
 def _require_same_model(qdrant: Any, collection: str, profile: str) -> None:

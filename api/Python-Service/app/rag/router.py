@@ -8,6 +8,7 @@ default fast path; route definitions and boundary criteria come from
 
 import json
 import logging
+import re
 import urllib.request
 import uuid
 from datetime import datetime, timezone
@@ -24,7 +25,7 @@ from semantic_router.route import Route
 from infra.settings import settings
 from guardrails.secrets import GuardrailError, redact_or_block
 from index.query_normalizer import normalize_query
-from rag.code_query_signals import specific_symbol_route
+from rag.code_query_signals import infer_code_query, specific_symbol_route
 from rag.route_registry import (
     ROUTE_DESCRIPTIONS,  # noqa: F401 — re-exported for module API compatibility
     ROUTE_ENTRIES,
@@ -465,7 +466,33 @@ def classify(prompt: str) -> dict:
     return result
 
 
+def _classify_by_words(prompt: str) -> dict:
+    """The route for a question that cannot be embedded. Only small talk is ``chat``: that route never reads the
+    selected project, so any other question sent there would be answered without the code."""
+    named = specific_symbol_route(prompt)
+    bare = lambda text: re.sub(r"^\W+|\W+$", "", text).lower()  # noqa: E731
+    small_talk = next(entry["utterances"] for entry in ROUTE_ENTRIES if entry["name"] == "chat")
+    if named:
+        route = named
+    elif bare(prompt) in map(bare, small_talk):
+        route = "chat"
+    else:
+        route = "search" if infer_code_query(prompt)["intent"] == "search" else "knowledge"
+    return {
+        "route": route,
+        "confidence": 1.0 if named else 0.0,
+        "source": "deterministic_symbol" if named else "words",
+        "reason": "named code symbol boundary" if named else "no embedding model is set",
+        "needs_clarification": False,
+    }
+
+
 def _classify(prompt: str) -> dict:
+    # 0) Without an embedding model, fixed words decide.
+    from index.embeddings import embeddings_off
+    if embeddings_off():
+        return _classify_by_words(prompt)
+
     # 1) Deterministic degradation: no router, no embeddings => safe chat route.
     if not _init_router():
         return {

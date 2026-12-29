@@ -273,6 +273,8 @@ def review() -> None:
     if c.get("modules"):
         print(f"Modules: {c['modules']}")
     print("Containers/images/models will be downloaded and built; package caches and volumes persist.")
+    if not c["models"]:
+        print("Embedding model: none; code is found by keywords until a provider is chosen in Settings.")
     for name in selected(c):
         print(f"  127.0.0.1 {c['hosts'][name]['hostname']} -> {url(c, name)}")
     print(f"  Neo4j encrypted Bolt: {c['bolt_port']}; Qdrant TLS gRPC: {c['grpc_port']}")

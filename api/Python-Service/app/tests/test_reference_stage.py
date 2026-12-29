@@ -226,6 +226,21 @@ def test_cancel_keeps_what_was_found(world):
     assert row["state"] == "ready" and world.registry.references_gap(row["revision_id"]) == "stopped"
 
 
+def test_a_stopped_revision_goes_on_where_it_stopped(world):
+    world.index()
+    revision_id = world.registry.get("shop", COMMITS[0])["revision_id"]
+    world.servers.run = _stopped_by(world, lambda: world.registry.cancel_index("shop", COMMITS[0]))
+    world.find()
+    assert world.registry.claim_stage() is None, "a stopped stage waits for the user"
+    assert world.registry.continue_index("shop", COMMITS[0]) is True
+    assert world.registry.references_gap(revision_id) == "pending"
+    world.servers.run = Servers().run
+    assert world.find()["state"] == "complete"
+    second = world.servers.runs[1]
+    assert second["spent"] > 0 and second["previous"]["queried"] == [CALLEE]
+    assert world.registry.references_gap(revision_id) is None
+
+
 def test_a_revision_without_a_language_server_or_scip_language_is_complete(world):
     world.servers.index_languages = lambda: []
     world.index()

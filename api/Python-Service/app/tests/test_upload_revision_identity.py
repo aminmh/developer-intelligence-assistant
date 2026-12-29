@@ -197,6 +197,31 @@ def test_upload_and_parse_api_preserve_auto_revision_and_reject_identity_switche
         assert error.value.status_code == 403
 
 
+@pytest.mark.parametrize("keywords, rebuilt", [(False, True), (True, False)])
+def test_without_a_model_an_old_revision_is_rebuilt_with_keywords(uploads, monkeypatch, keywords, rebuilt):
+    import main
+    from index import llamaindex_layer
+    from telemetry import registry as registry_module
+    _service, storage, registry = uploads
+    monkeypatch.setattr("index.storage.storage", storage)
+    monkeypatch.setattr(registry_module, "default_registry", lambda: registry)
+    monkeypatch.setattr(registry, "is_ready_collection", lambda _name: True)
+    monkeypatch.setattr(main.settings, "embedding_provider", "none")
+    monkeypatch.setattr(main, "collection_exists", lambda _name: True)
+    monkeypatch.setattr(main, "QdrantClient", lambda **_kwargs: None)
+    monkeypatch.setattr(llamaindex_layer, "vector_layout", lambda *_args: llamaindex_layer.VectorLayout("", keywords))
+    started = []
+    monkeypatch.setattr(main, "threading", SimpleNamespace(Thread=lambda **kwargs:
+                        SimpleNamespace(start=lambda: started.append(kwargs["args"]))))
+    uploaded = main.rag_upload({"filename": "project.zip", "project_id": "pizza",
+                                "content": base64.b64encode(b"source bytes").decode()})
+    response = main.rag_parse_code({"filename": "project.zip", "project_id": "pizza",
+                                    "upload_session_id": uploaded["upload_session_id"],
+                                    "revision_id": uploaded["revision_id"], "source_ref": uploaded["source_ref"]})
+    assert response["already_indexed"] is not rebuilt
+    assert [args[6] for args in started] == ([True] if rebuilt else []), "force_reindex"
+
+
 def test_tus_finish_hook_assigns_identity_from_completed_bytes(uploads, monkeypatch):
     import main
     service, storage, registry = uploads

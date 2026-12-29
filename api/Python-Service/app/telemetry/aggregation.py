@@ -154,7 +154,7 @@ def _store_exception_vectors(
             return 0
         from qdrant_client import QdrantClient, models
         from infra.settings import settings
-        from index.embeddings import embed_texts
+        from index.embeddings import embed_texts, embeddings_off
 
         groups: dict[str, dict] = {}
         for row in rows:
@@ -218,6 +218,8 @@ def _store_exception_vectors(
                         wait=False,
                     )
         new_items = [item for item in grouped_items if item["id"] not in existing]
+        if new_items and embeddings_off():
+            return 0  # they stay unknown to the collection, so they are added once a model is set
         if new_items:
             texts = [item["exception_type"] + " " + item["message"] + " " + " ".join(item["frames"]) for item in new_items]
             vectors = embed_texts(texts)

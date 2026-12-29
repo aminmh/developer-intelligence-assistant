@@ -11,6 +11,7 @@ from infra.bug_reporting import capture_exception, reporter
 from index.indexing_service import indexing_service
 from index.upload_service import upload_service
 from infra.settings_store import (
+    EMBEDDING_PROVIDERS,
     RAG_CONFIG_DEFAULTS,
     SECRET_KEYS,
     MASKED_VALUE,
@@ -967,7 +968,12 @@ def rag_parse_code(body: dict):
                 # instead of letting the ready registry short-circuit work.
                 force_reindex = True
             if already:
-                from index.embeddings import embedding_profile
+                from index.embeddings import embedding_profile, embeddings_off
+                from index.llamaindex_layer import vector_layout
+                if embeddings_off() and not vector_layout(QdrantClient(url=settings.qdrant_url), collection_name).keywords:
+                    # Indexed before keyword search, and there is no model to search its embeddings with.
+                    already = False
+                    force_reindex = True
                 expected_size = embedding_profile("search_document").get("dimensions")
                 actual_size = collection_vector_size(collection_name)
                 if expected_size and actual_size and actual_size != expected_size:
@@ -1086,8 +1092,8 @@ def _coerce_setting(key: str, value):
             raise HTTPException(status_code=400, detail="Assessment request token limit must be a whole number between 0 and 10000000.")
         return value
     if key == "embeddingProvider":
-        if value not in {"ollama", "openAICompatible", "cohere", "cloudflareWorkersAI"}:
-            raise HTTPException(status_code=400, detail="embeddingProvider must be ollama, openAICompatible, cohere, or cloudflareWorkersAI")
+        if value not in EMBEDDING_PROVIDERS:
+            raise HTTPException(status_code=400, detail=f"embeddingProvider must be one of {', '.join(EMBEDDING_PROVIDERS)}")
         return value
     if key == "logDeletionMode":
         return value if value in {"soft", "hard"} else default
@@ -1161,8 +1167,8 @@ def update_settings(body: dict):
             status_code=400,
             detail="contextPreviewMode must be one of off, inline, gate",
         )
-    if "embeddingProvider" in incoming and incoming["embeddingProvider"] not in {"ollama", "openAICompatible", "cohere", "cloudflareWorkersAI"}:
-        raise HTTPException(status_code=400, detail="embeddingProvider must be ollama, openAICompatible, cohere, or cloudflareWorkersAI")
+    if "embeddingProvider" in incoming:
+        _coerce_setting("embeddingProvider", incoming["embeddingProvider"])
     updates = {}
     for key in RAG_CONFIG_DEFAULTS:
         if key not in incoming:

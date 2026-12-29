@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
-import { Files, FileJson, GitBranch, Scale, UploadCloud, FileArchive, CircleCheck, CircleAlert, Filter, GitCommitHorizontal, TriangleAlert, Check, RefreshCw, LoaderCircle, X } from 'lucide-vue-next';
+import { Files, FileJson, GitBranch, Scale, UploadCloud, FileArchive, CircleCheck, CircleAlert, Filter, GitCommitHorizontal, Play, TriangleAlert, Check, RefreshCw, LoaderCircle, X } from 'lucide-vue-next';
 import type { UploadedFile, RAGConfig } from '../types';
 import { useUrlTab } from '../composables/useUrlTab';
 import { useModules } from '../composables/useModules';
@@ -15,7 +15,7 @@ import { validateUploadIdentity } from '../services/uploadIdentity';
 import { useProjectScope, type ScopeRevision } from '../composables/useProjectScope';
 import { describeRevision, relativeAge } from '../utils/chatRevisions';
 import { fileIndexStatus } from '../utils/fileIndexStatus';
-import { describeStage, stagePercent, stagesMayChange, unfinishedStage, type IndexStage } from '../utils/indexStages';
+import { canAddEmbeddings, describeStage, stagePercent, stagesMayChange, unfinishedStage, wasStopped, type IndexStage } from '../utils/indexStages';
 import { toastMessage } from '../composables/useToasts';
 
 const props = defineProps<{
@@ -103,13 +103,31 @@ const cancelIndex = async (projectId: string | undefined, revisionId: string | u
     const response = await makeRequest(`/api/code-quality/projects/${encodeURIComponent(project)}/revisions/${encodeURIComponent(revisionId)}/cancel-index`, { method: 'POST' });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.detail || 'Indexing could not be cancelled.');
-    reindexNotice.value = usable ? 'Embeddings stopped. The revision stays usable; code without an embedding is found by keywords.'
+    reindexNotice.value = usable ? 'Background indexing stopped. The revision stays usable, but callers can be missing, and code without an embedding is found by keywords only.'
       : 'Indexing cancelled. Index the revision again whenever you are ready.';
-    const { [revisionId]: _outdated, ...others } = progressByRevision.value;
-    progressByRevision.value = others;
-    await scope.load();
+    await reloadRevision(revisionId);
   } catch (cause: any) { reindexError.value = cause?.message || 'Indexing could not be cancelled.'; }
   finally { cancelling.value = { ...cancelling.value, [revisionId]: false }; }
+};
+// Load the list again and drop the progress that was read before the change.
+const reloadRevision = async (revisionId: string) => {
+  await scope.load();
+  const { [revisionId]: _outdated, ...others } = progressByRevision.value;
+  progressByRevision.value = others;
+};
+const continuing = ref<Record<string, boolean>>({});
+const continueIndex = async (rev: ScopeRevision) => {
+  const project = props.projectId.trim();
+  if (!project || continuing.value[rev.revision_id]) return;
+  continuing.value = { ...continuing.value, [rev.revision_id]: true };
+  try {
+    const response = await makeRequest(`/api/code-quality/projects/${encodeURIComponent(project)}/revisions/${encodeURIComponent(rev.revision_id)}/continue-index`, { method: 'POST' });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || 'Indexing could not be continued.');
+    reindexNotice.value = wasStopped(stagesOf(rev)) ? 'Background indexing goes on where it stopped.' : 'Embeddings are being made in the background.';
+    await reloadRevision(rev.revision_id);
+  } catch (cause: any) { reindexError.value = cause?.message || 'Indexing could not be continued.'; }
+  finally { continuing.value = { ...continuing.value, [rev.revision_id]: false }; }
 };
 // While the index of any revision of the project changes, poll its progress; refresh the list once it finishes.
 const isChanging = (rev: ScopeRevision) => isIndexing(rev) || stagesMayChange(stagesOf(rev));
@@ -277,7 +295,9 @@ const tabs = computed(() => [
               </span>
               <span class="kb-rev-actions">
                 <button v-if="rev.source_kind === 'git' && !isIndexing(rev) && (rev.indexed || rev.state === 'failed')" type="button" class="kb-btn" :disabled="reindexing" :title="'Delete and rebuild this revision\'s index'" @click="reindexRevision(rev)"><LoaderCircle v-if="reindexing" class="kb-spin" aria-hidden="true" /><RefreshCw v-else aria-hidden="true" />Re-index</button>
+                <button v-if="canAddEmbeddings(stagesOf(rev), props.embeddingProvider) && !wasStopped(stagesOf(rev))" type="button" class="kb-btn" :disabled="continuing[rev.revision_id]" title="Make the embeddings in the background. The revision stays usable." @click="continueIndex(rev)"><Play aria-hidden="true" />Add embeddings</button>
                 <button v-if="improvingStage(rev)" type="button" class="kb-btn" :disabled="cancelling[rev.revision_id]" title="Stop completing the index. The revision stays usable." @click="cancelIndex(props.projectId, rev.revision_id)"><X aria-hidden="true" />Stop</button>
+                <button v-else-if="wasStopped(stagesOf(rev))" type="button" class="kb-btn" :disabled="continuing[rev.revision_id]" title="Complete the index from where it stopped" @click="continueIndex(rev)"><Play aria-hidden="true" />Continue</button>
                 <button v-if="isIndexing(rev)" type="button" class="kb-btn" :disabled="cancelling[rev.revision_id]" title="Stop indexing this revision" @click="cancelIndex(props.projectId, rev.revision_id)"><X aria-hidden="true" />Cancel</button>
                 <span v-if="isIndexing(rev)" class="kb-tag" data-tone="warn"><LoaderCircle class="kb-spin-live" aria-hidden="true" />{{ progressOf(rev).percent }}%</span>
                 <span v-else-if="rev.indexed && improvingStage(rev)" class="kb-tag" data-tone="ok"><Check aria-hidden="true" />Usable, improving</span>

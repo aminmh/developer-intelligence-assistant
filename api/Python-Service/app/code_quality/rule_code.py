@@ -30,8 +30,12 @@ def refresh_code_hashes(project_id: str, revision: Revision, index: RuleIndex | 
 def suggest_links(project_id: str, revision: Revision, doc_ids: list[str] | None = None, *,
                   index: RuleIndex | None = None, retrieve: Callable[..., dict] | None = None) -> dict[str, Any]:
     """Search the revision's code index with each rule and store hits that map to a canonical symbol."""
+    from index.embeddings import embeddings_off
     from telemetry.snapshot import Snapshot
 
+    if embeddings_off():
+        raise RevisionUnavailable("Suggestions compare the meaning of rules and code, which needs an embedding model. "
+                                  "Choose an embedding provider in Settings, or link the code by hand.")
     index = index or RuleIndex()
     documents = index.documents(project_id, include_text=True)
     if doc_ids is not None:

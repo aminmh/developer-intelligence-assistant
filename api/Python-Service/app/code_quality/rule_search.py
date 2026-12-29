@@ -62,7 +62,8 @@ def embeddings_are_local() -> bool:
 
 
 def vectors_allowed(project_id: str, index: RuleIndex | None = None) -> bool:
-    return embeddings_are_local() or (index or RuleIndex()).allow_remote(project_id)
+    from index.embeddings import embeddings_off
+    return not embeddings_off() and (embeddings_are_local() or (index or RuleIndex()).allow_remote(project_id))
 
 
 def _client():
@@ -77,7 +78,11 @@ def _client():
 def refresh_rule_vectors(project_id: str, doc_ids: list[str] | None = None, *, index: RuleIndex | None = None,
                          client=None, embed=None) -> dict[str, Any]:
     """Re-embed the given documents (all when None); never raises into the sync."""
+    from index.embeddings import embeddings_off
     index = index or RuleIndex()
+    if embeddings_off():
+        _forget_rule_vectors(project_id, client)
+        return {"status": "keyword_only", "reason": "No embedding model is set."}
     if not vectors_allowed(project_id, index):
         return {"status": "keyword_only", "reason": "Rule text stays out of the remote embedding provider."}
     try:
@@ -87,6 +92,9 @@ def refresh_rule_vectors(project_id: str, doc_ids: list[str] | None = None, *, i
         client = client or _client()
         name = rule_collection_name(project_id)
         documents = {item["doc_id"]: item for item in index.documents(project_id)}
+        existing = {item.name for item in client.get_collections().collections}
+        if name not in existing:
+            doc_ids = None  # a collection of the changed documents alone would hide all others from search
         wanted = list(documents) if doc_ids is None else list(dict.fromkeys(doc_ids))
         chunks = []
         for doc_id in wanted:
@@ -97,7 +105,6 @@ def refresh_rule_vectors(project_id: str, doc_ids: list[str] | None = None, *, i
                                    "url_id": document["url_id"], "revision": document["revision"],
                                    "synced_at": document["synced_at"]})
         vectors = embed([f"{item['title']}\n{item['heading']}\n{item['text']}" for item in chunks]) if chunks else []
-        existing = {item.name for item in client.get_collections().collections}
         if vectors:
             size = len(vectors[0])
             current = None
@@ -123,6 +130,14 @@ def refresh_rule_vectors(project_id: str, doc_ids: list[str] | None = None, *, i
     except Exception as exc:
         logger.warning("business_rule_vector_refresh_failed project=%s error_type=%s", project_id, type(exc).__name__)
         return {"status": "unavailable", "reason": type(exc).__name__}
+
+
+def _forget_rule_vectors(project_id: str, client=None) -> None:
+    """Drop vectors that no sync keeps up to date while the install has no model; a later sync makes them all again."""
+    try:
+        (client or _client()).delete_collection(rule_collection_name(project_id))
+    except Exception as exc:  # noqa: BLE001 — search uses keywords either way
+        logger.warning("business_rule_vector_removal_failed project=%s error_type=%s", project_id, type(exc).__name__)
 
 
 def _keyword_search(project_id: str, query: str, index: RuleIndex, limit: int) -> list[dict[str, Any]]:

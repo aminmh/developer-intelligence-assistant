@@ -168,8 +168,10 @@ onMounted(() => {
               <label class="text-xs text-slate-400 font-mono shrink-0">Embedding Model</label>
               <select
                 :value="config.ollamaEmbedModel"
+                :disabled="config.embeddingProvider === 'none'"
+                :title="config.embeddingProvider === 'none' ? 'Not used: the embedding provider is set to None' : undefined"
                 @change="updateField('ollamaEmbedModel', ($event.target as HTMLSelectElement).value)"
-                class="w-[15rem] max-w-full bg-[#11162d] border border-slate-800 rounded-xl px-3 py-2.5 text-xs font-mono focus:outline-none focus:border-emerald-500 text-slate-200"
+                class="w-[15rem] max-w-full bg-[#11162d] border border-slate-800 rounded-xl px-3 py-2.5 text-xs font-mono focus:outline-none focus:border-emerald-500 text-slate-200 disabled:opacity-50"
               >
                 <option v-for="m in embedModelOptions" :key="m" :value="m">{{ m }}</option>
               </select>

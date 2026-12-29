@@ -180,7 +180,9 @@ def point_id(project_id: str, issue_id: str) -> str:
 def write_exception_vectors(project_id: str, issues: list[dict[str, Any]], revisions: dict[str, dict[str, Any]], *,
                             qdrant: Any = None, embed: Callable[[list[str]], list[list[float]]] | None = None) -> int:
     """Upsert one ``runtime_exceptions`` point per issue with ``source: sentry``."""
-    if not issues:
+    from index.embeddings import embeddings_off
+
+    if not issues or (embed is None and embeddings_off()):
         return 0
     from qdrant_client import models
 

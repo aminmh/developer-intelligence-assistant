@@ -2,6 +2,7 @@
 (.archcore/knowledge-base/staged-indexing.spec.md)."""
 
 from types import SimpleNamespace
+from urllib.error import URLError
 
 import pytest
 from qdrant_client import QdrantClient
@@ -202,6 +203,80 @@ def test_cancel_keeps_ready(world):
     assert world.registry.cancel_index("shop", COMMITS[0]) is False, "nothing is left to cancel"
 
 
+def test_a_stopped_stage_is_continued_only_when_asked(world):
+    world.chunks = _chunks(60)
+    row = world.index()
+    assert world.registry.continue_index("shop", COMMITS[0]) is False, "nothing was stopped"
+    world.model = lambda _texts: world.registry.cancel_index("shop", COMMITS[0]) if world.requests == 2 else None
+    _finish(world)
+    done, requests, first = world.stage()["done"], world.requests, list(world.embedded)
+    assert 0 < len(first) < 60
+    assert world.service.process_stage() is False and world.requests == requests
+
+    def revision_is(state):
+        with world.registry._connect() as db:
+            db.execute("UPDATE snapshots SET state=?", (state,))
+
+    revision_is("deleting")
+    assert world.registry.continue_index("shop", COMMITS[0]) is False, "a revision that is being removed stays stopped"
+    revision_is("ready")
+    assert world.registry.continue_index("shop", COMMITS[0]) is True
+    assert (world.stage()["state"], world.stage()["done"], world.stage()["error"]) == ("pending", done, None)
+    world.model, world.embedded = lambda _texts: None, []
+    _finish(world)
+    assert world.stage()["state"] == "complete"
+    assert len(world.embedded) == 60 - len(first) and not set(world.embedded) & set(first), "nothing is embedded twice"
+    assert all("dense" in point.vector for point in world.points(row))
+
+
+def test_provider_none_skips_embeddings(world, monkeypatch):
+    monkeypatch.setattr(layer.settings, "embedding_provider", "none")
+    row = world.index()
+    stage = world.stage()
+    assert (stage["state"], stage["error"], stage["done"], stage["total"]) == ("skipped", "no_embedding_model", 0, 20)
+    assert row["state"] == "ready" and world.registry.unfinished_stages(row["revision_id"]) == []
+    assert world.service.process_stage() is False and world.registry.continue_index("shop", COMMITS[0]) is False
+
+    monkeypatch.setattr(layer.settings, "embedding_provider", "cohere")
+    assert world.registry.continue_index("shop", COMMITS[0]) is False, "Cohere publishes a generation of its own"
+    monkeypatch.setattr(layer.settings, "embedding_provider", "ollama")
+    assert world.service.process_stage() is False, "choosing a model alone starts no hours of work"
+    assert world.registry.continue_index("shop", COMMITS[0]) is True
+    _finish(world)
+    assert world.stage()["state"] == "complete" and len(world.embedded) == 20
+
+
+def test_provider_none_ends_embeddings_that_were_under_way(world, monkeypatch):
+    world.chunks = _chunks(60)
+    world.index()
+    world.model = lambda _texts: world.registry.cancel_index("shop", COMMITS[0]) if world.requests == 2 else None
+    _finish(world)
+    monkeypatch.setattr(layer.settings, "embedding_provider", "none")
+    assert world.registry.continue_index("shop", COMMITS[0]) is True, "the user's stop can always be taken back"
+    requests = world.requests
+    _finish(world)
+    assert (world.stage()["state"], world.stage()["error"]) == ("partial", "no_embedding_model")
+    assert world.requests == requests
+
+
+def test_continue_route_reports_what_it_did(world, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers.revisions import router
+
+    monkeypatch.setenv("RAG_CALLBACK_SECRET", "s" * 40)
+    monkeypatch.setattr("telemetry.registry.default_registry", lambda: world.registry)
+    app = FastAPI()
+    app.include_router(router)
+    client, headers = TestClient(app), {"x-internal-secret": "s" * 40, "x-user-id": "user-1"}
+    url = f"/code-quality/projects/shop/revisions/{world.index()['revision_id']}/continue-index"
+    assert client.post(url).status_code == 401
+    assert client.post(url, headers=headers).status_code == 409
+    world.registry.cancel_index("shop", COMMITS[0])
+    assert client.post(url, headers=headers).json()["continued"] is True
+    assert client.post(url.replace(url.split("/")[5], "rev_" + "0" * 32), headers=headers).status_code == 404
+
+
 def test_core_failure_queues_nothing(world):
     world.chunks = []
     assert world.index()["state"] == "failed"
@@ -223,6 +298,17 @@ def test_embedding_failure_keeps_stored(world):
     assert world.registry.get("shop", COMMITS[0])["state"] == "ready"
     _finish(world)
     assert world.stage()["state"] == "complete"
+
+
+def test_an_unreachable_model_is_named_as_the_reason(world):
+    world.index()
+
+    def model(_texts):
+        raise URLError(ConnectionRefusedError(111, "Connection refused"))
+
+    world.model = model
+    assert world.service.process_stage()
+    assert world.stage()["error"] == "the embedding model could not be reached: Connection refused"
 
 
 def test_embeddings_of_two_models_are_never_mixed(world, monkeypatch):
