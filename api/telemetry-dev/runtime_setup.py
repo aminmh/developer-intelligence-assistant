@@ -1703,6 +1703,19 @@ def start_ingress_and_agent() -> tuple[dict, str]:
     return CURRENT_SETUP, fingerprint
 
 
+def host_agent_env(socket_path: Path) -> dict:
+    """What the agent's Compose files read. Every start of the agent goes through here."""
+    env = os.environ.copy()
+    env.update({"HOST_IDENTITY_DIR": str(CERT_DIR / "agent"),
+                "BACKEND_URL": "https://telemetry-caddy:9443",
+                "DOCKER_SOCK_PATH": str(socket_path),
+                "DOCKER_SOCK_GID": docker_socket_group_id(socket_path)})
+    key = (CERT_DIR / "agent" / "host.key").stat()
+    if key.st_uid:  # only its owner can read the key on Linux; never run the agent as root
+        env["HOST_AGENT_USER"] = f"{key.st_uid}:{key.st_gid}"
+    return env
+
+
 def start_host_containers() -> None:
     """Start the local API ingress and the host telemetry agent (the certificates must exist)."""
     print("\nStarting local API ingress and host agent…")
@@ -1710,11 +1723,7 @@ def start_host_containers() -> None:
     socket_path = Path(os.environ.get("DOCKER_SOCK_PATH", "/var/run/docker.sock"))
     if not socket_path.exists():
         raise RuntimeError(f"Docker socket not found at {socket_path}; set DOCKER_SOCK_PATH and retry")
-    env = os.environ.copy()
-    env.update({"HOST_IDENTITY_DIR": str(CERT_DIR / "agent"),
-                "BACKEND_URL": "https://telemetry-caddy:9443",
-                "DOCKER_SOCK_PATH": str(socket_path),
-                "DOCKER_SOCK_GID": docker_socket_group_id(socket_path)})
+    env = host_agent_env(socket_path)
     run(["docker", "compose", "-f", "telemetry-agent/docker-compose.yml", "-f",
          "telemetry-agent/docker-compose.local.yml", "up", "-d", "--build"], cwd=API, env=env)
 
@@ -2631,14 +2640,7 @@ def managed_agent_environment(*, require_active: bool = True) -> tuple[dict, dic
     if not socket_path.exists():
         print(f"Docker socket not found at {socket_path}; the telemetry agent was not started.")
         return None, None
-    env = os.environ.copy()
-    env.update({"HOST_IDENTITY_DIR": str(CERT_DIR / "agent"),
-                "BACKEND_URL": "https://telemetry-caddy:9443",
-                "DOCKER_SOCK_PATH": str(socket_path),
-                "DOCKER_SOCK_GID": docker_socket_group_id(socket_path)})
-    key = (CERT_DIR / "agent" / "host.key").stat()
-    if key.st_uid:  # never as root
-        env["HOST_AGENT_USER"] = f"{key.st_uid}:{key.st_gid}"
+    env = host_agent_env(socket_path)
     args = ["docker", "compose", "-f", "telemetry-agent/docker-compose.yml", "-f",
             "telemetry-agent/docker-compose.local.yml"]
     return {"env": env, "cwd": API}, {"args": args}
