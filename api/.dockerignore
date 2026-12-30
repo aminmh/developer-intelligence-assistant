@@ -29,10 +29,3 @@
 !Python-Service/php/psalm/composer.json
 !Python-Service/php/psalm/composer.lock
 !Python-Service/php/psalm/missing-symbols.php
-# Local run data of the API, some of it readable by root only.
-Python-Service/app/data/
-Python-Service/app/downloads/
-Python-Service/app/logs/
-Python-Service/app/snapshots/
-Python-Service/app/tmp/
-Python-Service/app/workspaces/
