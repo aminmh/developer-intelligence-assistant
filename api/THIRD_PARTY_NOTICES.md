@@ -97,6 +97,12 @@ The binary statically links the Go modules listed in its `go.mod` at tag `v1.9.0
 
 Regenerate this list from the release's `go.mod` whenever `BETTERLEAKS_VERSION` changes.
 
+## phrost PHP language server (analyzer worker and API image, `/usr/local/bin/phrost`)
+
+phrost 0.1.6 (MIT or Apache-2.0, Copyright (c) 2026 Korob Labs), the official release binary from
+https://github.com/koroblabs/phrost/releases/tag/v0.1.6, verified by SHA-256 and shipped unmodified. Its licence texts,
+notice and the licences of the Rust crates compiled into it ship in `/usr/share/licenses/phrost/`.
+
 ## Built-in embedding model (API image, `/opt/blink-code`)
 
 `blink-code-16M` by Minish (minishlab), revision `7cdb353564dc53be1fb7e039f4bb9ad793cec015`, from

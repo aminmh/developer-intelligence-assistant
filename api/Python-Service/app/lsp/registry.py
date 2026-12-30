@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import importlib
 import os
+import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -40,6 +42,9 @@ def resolve_env(value: Any) -> Any:
         var, _, default = inner.partition(":-")
         return os.environ.get(var, default)
     return value
+
+
+_ON = ("1", "true", "yes", "on")
 
 
 class LspRegistry:
@@ -116,7 +121,7 @@ class LspRegistry:
 
     def index_enabled(self, lang: str) -> bool:
         raw = resolve_env(self.index_config(lang).get("enabled", False))
-        enabled = raw if isinstance(raw, bool) else str(raw).strip().lower() in ("1", "true", "yes", "on")
+        enabled = raw if isinstance(raw, bool) else str(raw).strip().lower() in _ON
         return self.is_enabled(lang) and enabled
 
     def index_languages(self) -> List[str]:
@@ -151,13 +156,20 @@ class LspRegistry:
         Each run starts its own server process with isolated HOME/XDG directories;
         the long-lived validation client is not reused.
         """
-        from lsp.indexer import IndexLimits, index_workspace
-
         unavailable = {"name": "lsp", "origin": "lsp", "language": lang, "status": "unavailable",
                        "definitions": [], "references": [], "truncated": False, "stats": {},
                        "limits_reached": []}
         if not self.index_enabled(lang):
             return {**unavailable, "reason": f"LSP indexing is not enabled for {lang}."}
+        first = self.first_server(lang)
+        if first:
+            started = time.monotonic()
+            out = self._index_with_first(lang, first, root, previous, run)
+            if out["status"] != "unavailable" or out.get("stopped"):
+                return out
+            get_exception_logger().warning("%s failed for %s; the configured language server runs instead: %s",
+                                           first["name"], lang, out.get("reason"))
+            run["spent"] = float(run.get("spent") or 0.0) + time.monotonic() - started
         argv = self.server_argv(lang)
         if argv and (self._lang_config(lang).get("lsp") or {}).get("interpreter"):
             argv[1:1] = [str(resolve_env(arg)) for arg in self.index_config(lang).get("interpreter_args") or []]
@@ -167,12 +179,43 @@ class LspRegistry:
             adapter = self.adapter(lang)
         except Exception as exc:  # noqa: BLE001 - adapter import failures become coverage
             return {**unavailable, "reason": f"Adapter for {lang} could not load: {exc}"[:300]}
+        return self._index(lang, root, adapter, argv, self.index_config(lang), previous, run)
+
+    def first_server(self, lang: str) -> Optional[Dict[str, Any]]:
+        """The faster server that index runs try before the language's own one; None when it is off or not installed
+        (an image from before it was added)."""
+        import shutil
+
+        first = self.index_config(lang).get("first")
+        if not isinstance(first, dict) or str(resolve_env(first.get("enabled", True))).strip().lower() not in _ON:
+            return None
+        binary = resolve_env(first.get("binary") or "")
+        return {**first, "binary": binary} if binary and shutil.which(binary) else None
+
+    def _index_with_first(self, lang: str, first: Dict[str, Any], root: str, previous: Optional[Dict[str, Any]],
+                          run: Dict[str, Any]) -> Dict[str, Any]:
+        """A run with the first server. It builds only on its own answers: another server's may differ."""
+        name = f"{first['name']} {first['version']}"
+        argv = [sys.executable, "-I", str(Path(__file__).with_name("no_network.py")), first["binary"],
+                *(first.get("args") or [])]
+        try:
+            adapter = importlib.import_module(f"lsp.adapters.{first['adapter']}").Adapter()
+        except Exception as exc:  # noqa: BLE001 - the other server runs
+            return {"status": "unavailable", "reason": f"Adapter {first.get('adapter')} could not load: {exc}"[:300]}
+        own = previous if (previous or {}).get("server") == name else None
+        out = self._index(lang, root, adapter, argv, {**self.index_config(lang), **first}, own, run)
+        if isinstance(out.get("reuse"), dict):
+            out["reuse"]["server"] = name
+        return out
+
+    def _index(self, lang: str, root: str, adapter: Any, argv: List[str], config: Dict[str, Any],
+               previous: Optional[Dict[str, Any]], run: Dict[str, Any]) -> Dict[str, Any]:
+        from lsp.indexer import IndexLimits, index_workspace
+
         lsp = self._lang_config(lang).get("lsp") or {}
-        return index_workspace(
-            root, adapter, argv, resolve_env(lsp.get("language_id")) or lang,
-            IndexLimits.from_config({k: resolve_env(v) for k, v in self.index_config(lang).items()}),
-            previous=previous, **run,
-        )
+        return index_workspace(root, adapter, argv, resolve_env(lsp.get("language_id")) or lang,
+                               IndexLimits.from_config({k: resolve_env(v) for k, v in config.items()}),
+                               previous=previous, **run)
 
     def validate(self, lang: str, code: str, filename: Optional[str] = None) -> Dict[str, Any]:
         """Validate a snippet for one language. Returns

@@ -144,6 +144,27 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     git --version; \
     betterleaks version
 
+# phrost finds PHP references for the symbol graph (app/config/lsps.yml `index.first`), pinned by version and
+# checksum; phpactor runs when it fails.
+ARG PHROST_VERSION=0.1.6
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+      arm64) target=aarch64-unknown-linux-gnu; sum=084507a155c0299e3ed790691101db06a0c4f4769bea600689526697b213e53d ;; \
+      amd64) target=x86_64-unknown-linux-gnu; sum=c1e6074dc807525cdfd6ee4c6f169162a9f0eab1520f526ba381ad922bb3910a ;; \
+      *) echo "unsupported architecture for phrost" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 3 -o /tmp/phrost.tgz \
+      "https://github.com/koroblabs/phrost/releases/download/v${PHROST_VERSION}/phrost-${target}.tar.gz"; \
+    echo "${sum}  /tmp/phrost.tgz" | sha256sum -c -; \
+    mkdir /tmp/phrost; \
+    tar -xzf /tmp/phrost.tgz -C /tmp/phrost --strip-components=1 --no-same-owner; \
+    install -m 0755 /tmp/phrost/phrost /usr/local/bin/phrost; \
+    mkdir -p /usr/share/licenses/phrost; \
+    cp -r /tmp/phrost/LICENSE-MIT /tmp/phrost/LICENSE-APACHE /tmp/phrost/NOTICE /tmp/phrost/THIRD-PARTY-LICENSES.md \
+      /tmp/phrost/licenses /usr/share/licenses/phrost/; \
+    rm -rf /tmp/phrost /tmp/phrost.tgz; \
+    phrost --version
+
 COPY --from=php-lsp /opt/php-lsp /opt/php-lsp
 COPY --from=php-psalm /opt/psalm /opt/psalm
 COPY Python-Service/php/psalm/missing-symbols.php /opt/psalm/missing-symbols.php

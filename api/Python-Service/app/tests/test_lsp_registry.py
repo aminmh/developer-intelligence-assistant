@@ -152,6 +152,7 @@ def test_index_config_and_server_argv(tmp_path, monkeypatch):
 
 
 def test_index_run_starts_the_server_with_the_interpreter_arguments(monkeypatch):
+    monkeypatch.setenv("LSP_INDEX_PHP_PHROST", "false")
     import lsp.indexer as indexer
     from lsp import registry as live
 

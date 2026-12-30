@@ -145,7 +145,7 @@ def _on_worker(zip_data: bytes, extensions: Dict[str, List[str]], identity: Dict
         target = effective_worker_target(ExternalAnalyzerSettingsStore().get(identity["project_id"]))
         if not target:
             return None
-        state = {language: {k: entry.get(k) for k in ("files", "queried", "slow", "references")}
+        state = {language: {k: entry[k] for k in ("files", "queried", "slow", "references", "server") if k in entry}
                  for language, entry in ((previous or {}).get("languages") or {}).items()
                  if language in languages and isinstance(entry, dict)}
         export = run_lsp_job(target, zip_data, files, languages, identity["revision_id"], identity.get("commit_sha"),

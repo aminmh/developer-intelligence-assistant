@@ -23,6 +23,19 @@ php:
   # origin `lsp`. Limits bound one run; hitting one reports coverage `partial`.
   index:
     enabled: ${LSP_INDEX_PHP:-true}
+    # Tried before the server above, which takes over when this one is missing, does not start or stops answering.
+    # Its settings replace the ones below. On skiplanner (1,779 files, i7-11700, 2026-12-30) phpactor answered 3,747
+    # of 14,207 definitions in its 900 s; phrost answered all in under 3 minutes with one process.
+    first:
+      enabled: ${LSP_INDEX_PHP_PHROST:-true}
+      name: phrost
+      version: 0.1.6           # the version both Dockerfiles install; another one does not build on stored answers
+      adapter: phrost
+      binary: /usr/local/bin/phrost
+      args: ["serve"]
+      servers: 1
+      max_failures: 50         # requests in a row without an answer before phpactor takes over
+      skip_reference_names: [] # no name is too common for it
     prepare_timeout: 300       # seconds for the adapter's prepare step (phpactor index:build)
     # Seconds per references request: a short first try for every definition, then the slow ones once
     # more with retry_timeout after all others, while run time remains. The most-used methods are the
