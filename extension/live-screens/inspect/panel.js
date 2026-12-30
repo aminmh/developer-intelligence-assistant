@@ -56,6 +56,9 @@
     .problem .mono b { color: #fecdd3; }
     .problem.better .mono b { color: #a7f3d0; }
     .good { color: #a7f3d0; font-size: 12px; }
+    .fair { color: #fcd34d; }
+    .poor { color: #fda4af; }
+    .figures { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; }
     a { color: #a5f3fc; }
     details { margin-top: 4px; }
     summary { cursor: pointer; }
@@ -255,6 +258,39 @@
         place.replaceChildren(h('p', null, h('b', null, `Calls ${plural(reply.operations.length, 'API operation')}`)),
           h('ul', null, reply.operations.map((entry) => h('li', null, h('div', { class: 'mono' }, entry.operation), h('div', { class: 'dim' }, entry.contract)))));
       }
+    });
+    return place;
+  }
+
+  /** Live's figures for the screens the component is on, filled in after the details show. `picked`: it is on this page. */
+  const GRADES = { good: 'good', fair: 'needs improvement', poor: 'poor' };
+  function screenMetrics(item, picked) {
+    if (!item.impact.screens.length && !picked) return null;
+    const place = h('div', null, h('h3', null, 'Screens it appears on'), h('p', { class: 'dim' }, 'Reading the screen metrics…'));
+    const say = (...lines) => place.replaceChildren(place.firstChild, ...lines.flat().filter(Boolean));
+    const where = { path: location.pathname, hash: location.hash, base: document.querySelector('base[href]') ? new URL(document.baseURI).pathname : '' };
+    ask({ type: 'inspect:screens', id: item.id, place: where, picked }).then((reply) => {
+      if (!place.isConnected) return;
+      const dim = (...text) => h('p', { class: 'dim' }, ...text);
+      const period = reply.hours ? ` in the last ${plural(reply.hours, 'hour')}` : '';
+      if (reply.error) return say(dim(`The screen metrics could not be read: ${reply.error}`));
+      if (reply.state === 'unknown') return place.remove();
+      if (reply.state === 'off') return say(dim(`There are no screen metrics. ${reply.reason}`));
+      if (reply.state === 'unavailable') return say(dim(`The screen metrics could not be read: ${reply.reason}`));
+      if (reply.state === 'empty') return say(dim(`No screen views${period || ' yet'}. To record them, register this address in the UI map's Live tab, then press "Track this site" in the extension.`));
+      const row = (screen) => h('li', null, h('div', null, h('span', { class: 'mono' }, screen.path), screen.here && h('span', { class: 'dim' }, ' · this page')),
+        screen.views ? [h('div', { class: 'figures' }, screen.vitals.map((vital) => h('span', { title: vital.grade ? null : 'Not measured' }, h('span', { class: 'dim' }, `${vital.name} `),
+          h('b', { class: vital.grade }, vital.text), vital.grade && vital.grade !== 'good' && h('span', { class: vital.grade }, ` ${GRADES[vital.grade]}`)))),
+        h('div', { class: 'dim' }, plural(screen.views, 'view'), screen.last && ` · last one ${ago(screen.last)}`, screen.poor > 0 && ` · ${screen.poor}% poor`)]
+          : h('div', { class: 'dim' }, `No views${period}.`));
+      const list = h('ul');
+      const more = h('button', { type: 'button', class: 'chip gap', onclick: () => { list.replaceChildren(...reply.rows.map(row)); more.remove(); } }, `Show all ${reply.rows.length}`);
+      list.append(...reply.rows.slice(0, 4).map(row));
+      say(reply.rows.length > 0 && list, reply.rows.length > 4 && more,
+        reply.quiet > 0 && dim(`${reply.rows.length ? `${plural(reply.quiet, 'other screen')} had` : `Its ${plural(reply.quiet, 'screen')} had`} no views${period}.`),
+        reply.rows.some((screen) => screen.views) && dim(`Completed views${period}, for the whole screen and not for this component alone. Three in four views were at least this good.`,
+          ' They can include views from before your latest change.', reply.counted && ` Only the project's latest ${reply.counted} views are counted.`,
+          reply.shared && ' Applications of this workspace that have the same route share its figures.'));
     });
     return place;
   }
@@ -729,7 +765,7 @@
     const pressed = about(element) || null;
     show(h('h2', null, item.name), h('p', { class: 'mono' }, `${item.file}:${item.line}`, item.selector ? ` · <${item.selector}>` : ''),
       item.other_apps.length > 0 && h('p', { class: 'dim' }, `Also in ${item.other_apps.join(', ')}.`), notes, handOff(item, pressed), problemsOf(item), askBox(item, pressed), around(item.id, index),
-      h('h3', null, 'If you change it'), reach(item), item.requests.length > 0 && operations(item),
+      h('h3', null, 'If you change it'), reach(item), item.requests.length > 0 && operations(item), screenMetrics(item, index !== undefined),
       item.routes.length > 0 && item.routes.length < item.impact.screens.length && section('Its own routes', h('div', { class: 'row' }, item.routes.map((path) => h('span', { class: 'chip' }, path)))),
       section('Uses', chips(item.uses), 'No project components.'),
       section('Used by', chips(item.used_by), 'No other component.'),

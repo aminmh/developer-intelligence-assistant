@@ -21,6 +21,7 @@ Not covered: production and staging builds, Vue 2, elements inside frames, and t
 - Extension to web server: `PUT /api/ide/projects/:projectId/selection`, for each component shown.
 - Extension to web server: `POST /api/ide/projects/:projectId/ask`, streamed over a port that the panel closes to stop it.
 - Extension to web server: `GET /api/ide/projects`, the indexed projects the token's owner can read.
+- Extension to web server: `GET /api/ide/projects/:projectId/screens`, the Live tab's figures per screen (views, last view, poor share, 75th percentile of LCP, INP and CLS), without single views or back-end projects. The extension keeps an answer for 30 s.
 - The download adds `connection.json` with the app's address (@web/src/server/browserExtensionRoutes.ts).
 - Extension to helper: `POST /live-views/lookup`, which also names the app's address (@.archcore/frontend-assist/live-screens-through-the-local-helper.spec.md).
 
@@ -51,6 +52,11 @@ Not covered: production and staging builds, Vue 2, elements inside frames, and t
 23. WHILE no token is saved, the popup MUST offer the address in `connection.json`, else the one the helper gives, else `http://localhost:3000`.
 24. WHEN a token is saved, the popup MUST offer the indexed projects that token can read as a list.
 25. IF the saved project is not in that list, THEN the popup MUST keep it selected and say it was not found.
+26. WHEN a component is shown, the panel MUST list, after the rest of the details, the screens of clause 13 that have views, each with its number of views, its last view, and its LCP, INP and CLS. A figure that is not good MUST also carry its grade in words, not by color alone. Thresholds: those of the Live tab (@web/src/utils/uiMap.ts).
+27. WHEN the page's address matches a route of the UI map, the panel MUST list that screen first when it is one of clause 13 or the component was picked on the page, also when it has no views. The match MUST follow the rules by which the helper names views (@api/Python-Service/app/projects/frontend/route_match.py).
+28. WHEN figures are shown, the panel MUST name their time window and say that they are for the whole screen, that only completed views count, and that views from before the latest change can be included. Rationale: they are no measurement of the component or of the last edit.
+29. WHEN the service left older views out, the panel MUST say how many views are counted.
+30. WHEN a figure was not measured, the panel MUST show a dash, not 0. The panel MUST NOT show an error count. Rationale: the extension does not record errors, so 0 would mean "not measured".
 
 ## Constraints & Invariants
 
@@ -64,8 +70,9 @@ Not covered: production and staging builds, Vue 2, elements inside frames, and t
 
 1. IF Developer Assistant is unreachable, refuses the token or denies the project, THEN the panel MUST say which and show no component.
 2. IF the API operations cannot be read, THEN the panel MUST say why and MUST keep the other details.
-3. IF the element is in an Angular overlay, THEN the panel MUST warn that a template overlay is reported as the component around the one that opened it.
+3. IF the Runtime module is off, the screen metrics cannot be read, or no views exist, THEN the panel MUST say which of the three it is and MUST keep the other details.
+4. IF the element is in an Angular overlay, THEN the panel MUST warn that a template overlay is reported as the component around the one that opened it.
 
 ## Conformance
 
-Clauses 3 to 10 and 13 to 16: @extension/live-screens/inspect/match.test.js, @extension/live-screens/inspect/detect.test.js and @extension/live-screens/inspect/bundle.test.js. Clauses 1, 2, 11, 12, 17 to 20, the token invariants and failures 1 and 2 were checked on 2026-12-22 and 2026-12-23 with the extension in Chromium against sample apps; that run is not in the repository. Clauses 23 to 25 were checked the same way on 2026-12-30, in Chrome 159 against a stand-in server; the route and the download: @web/tests/ideProjectRoutes.test.ts and @web/tests/browserExtension.test.ts.
+Clauses 3 to 10 and 13 to 16: @extension/live-screens/inspect/match.test.js, @extension/live-screens/inspect/detect.test.js and @extension/live-screens/inspect/bundle.test.js. Clauses 1, 2, 11, 12, 17 to 20, the token invariants and failures 1 and 2 were checked on 2026-12-22 and 2026-12-23 with the extension in Chromium against sample apps; that run is not in the repository. Clauses 23 to 25 were checked the same way on 2026-12-30, in Chrome 159 against a stand-in server; the route and the download: @web/tests/ideProjectRoutes.test.ts and @web/tests/browserExtension.test.ts. Clauses 26 to 30: @extension/live-screens/inspect/screens.test.js; the route: @web/tests/ideScreenRoutes.test.ts. Those clauses and failure 3 were also checked on 2026-12-30 in Chrome 159 with a Vue sample page and stand-in data.

@@ -9,8 +9,8 @@
  * - `/api/ide/*` has no browser session. It authenticates with a personal IDE token
  *   (`Authorization: Bearer ide_…`) and acts as the token's owner, re-checking project access on
  *   every request, so removing a membership stops the IDE at once.
- * - An IDE token reads (events, impact, generated code, impact predictions, verifications, the UI map, contract
- *   operations, conformance and consumers) and acknowledges
+ * - An IDE token reads (events, impact, generated code, impact predictions, verifications, the UI map, screen metrics,
+ *   contract operations, conformance and consumers) and acknowledges
  *   events for its owner. A personal token of a project operator may also preview an uncommitted contract
  *   edit and share it as a draft alert, and start an agent change verification and upload its JUnit test
  *   results; it never changes a contract. Teammate tokens do neither.
@@ -326,6 +326,20 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     if (!projectId) return;
     const { response, data } = await python(`/telemetry/runtime/projects/${encodeURIComponent(projectId)}/screens-setup`);
     return res.status(response.status).json(visibleStatus(data, (id) => deps.canAccessProject(userOf(res), id)));
+  }));
+
+  // Live's figures per screen, for the browser extension's component inspector. Only the summary: single views name the
+  // back end that served them, which the token's owner may not be able to open.
+  app.get('/api/ide/projects/:projectId/screens', needs('runtime'), guard('Screen metrics are unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const { response, data } = await python(`/telemetry/runtime/projects/${encodeURIComponent(projectId)}/screens`);
+    if (!response.ok) return res.status(response.status).json(data);
+    const screens = (Array.isArray(data.screens) ? data.screens : []).map((screen: any) => ({
+      route: screen.route, views: screen.views, last_view: screen.last_view, poor_share: screen.poor_share,
+      lcp_p75_ms: screen.lcp_p75_ms, inp_p75_ms: screen.inp_p75_ms, cls_p75: screen.cls_p75 }));
+    return res.json({ available: data.available === true, reason: data.reason ?? null, window_hours: data.window_hours ?? null,
+      truncated: data.truncated === true, screens });
   }));
 
   // What changing one front-end component reaches: screens, requests and API operations.
