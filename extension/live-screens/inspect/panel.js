@@ -30,6 +30,7 @@
     p { margin: 4px 0 0; }
     ul { margin: 0; padding: 0; list-style: none; }
     li + li { margin-top: 6px; }
+    .sent li + li { margin-top: 14px; }
     code, .mono { font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; }
     .dim { color: #94a0b8; font-size: 12px; }
     .warn { margin: 8px 0 0; padding: 7px 10px; border-radius: 8px; background: rgb(251 191 36 / .12); color: #fcd34d; font-size: 12px; }
@@ -254,11 +255,102 @@
     return row;
   }
 
-  /** The component's requests; the code that answers each is filled in when it is known. */
+  // --- Requests: what the page really sent, out of everything the code can send
+  const seen = new Map();                                                  // the page's requests since it loaded (called.js)
+  let lost = false;                                                        // the browser's own list was full before the inspector opened
+  let sent = null;                                                         // the Requests section that is shown now
+  let sorting = 0;
+  /** After new requests: finds which of the UI map's they are, and draws the section again. */
+  function sentMore() {
+    if (!sent || sorting) return;
+    sorting = setTimeout(async () => {
+      const fresh = [...seen.values()].filter((entry) => !entry.calls);
+      const reply = fresh.length ? await ask({ type: 'inspect:seen', seen: fresh.map(({ method, url }) => ({ method, url })) }) : { found: [] };
+      sorting = 0;
+      (reply.found || []).forEach((found, index) => Object.assign(fresh[index], found));
+      if (sent?.node.isConnected) sent.draw(); else sent = null;
+      if (!reply.error && [...seen.values()].some((entry) => !entry.calls)) sentMore();
+    }, 250);
+  }
+
+  const MAX_CONFIRMED = 8;                                                 // looked up without a press, per component shown
+  let turnToConfirm = Promise.resolve();
+  /** Looks for a request the page sent in the linked back end's OpenTelemetry data, one after another. A recent one may not
+   * be stored yet, so it is looked for again after 5 and 15 seconds. */
+  function confirm(row) {
+    const { last } = row;
+    const problem = globalThis.IndexrCalled.lookupOf(row);
+    const mine = last.proof = { at: last.at, loading: true };
+    const current = () => last.proof === mine && host.isConnected && sent?.node.isConnected;
+    const read = async (waits) => {
+      if (!current()) { if (last.proof === mine) last.proof = null; return; }
+      const reply = await ask({ type: 'inspect:evidence', problem, issues: false });
+      const again = !reply.error && waits.length > 0 && reply.evidence.back_ends.some((entry) => entry.retry);
+      Object.assign(mine, { loading: false, error: reply.error || null, back_ends: reply.evidence?.back_ends || [], hidden: reply.evidence?.hidden || 0, waiting: again });
+      if (sent?.node.isConnected) sent.draw();
+      if (again) setTimeout(() => read(waits.slice(1)), waits[0]);
+    };
+    turnToConfirm = turnToConfirm.then(() => read(Date.now() - last.at < 20000 ? [5000, 10000] : []));
+  }
+
+  /** The back-end code of one request: what OpenTelemetry recorded, else what the code says can answer it. */
+  function answeredBy(row, possible, backEnds) {
+    const proof = row?.last.proof;
+    const recorded = (proof?.back_ends || []).filter((entry) => entry.request || entry.candidates?.length);
+    const code = (entry, lead, ...more) => h('div', { class: 'answer' }, h('span', { class: 'dim' }, lead), h('b', { class: 'mono' }, entry.handler),
+      h('div', { class: 'dim' }, `${entry.back_end || entry.project_id} · ${entry.file ? `${entry.file}${entry.line ? `:${entry.line}` : ''}` : 'its code is not in the project'}`), more);
+    if (recorded.length) {
+      return recorded.map((entry) => {
+        const one = entry.request;
+        const facts = one && queries(one).filter(Boolean);
+        return code(entry, '→ ', h('div', { class: 'good', title: 'Found by route, status and time' }, '✓ Recorded by OpenTelemetry', proof.at !== row.last.at && `, sent at ${clockTime(proof.at)}`),
+          one ? h('div', null, result(one)) : h('div', { class: 'dim' }, `${entry.fits} recorded requests of this route fit it in time, so its own figures are not certain.`),
+          facts?.length > 0 && h('details', { open: row.last.open, ontoggle: (event) => { row.last.open = event.target.open; } }, h('summary', { class: 'dim' }, 'Its queries'), facts));
+      });
+    }
+    const lines = !possible ? [] : possible.length ? possible.map((entry) => code(entry, entry.possible ? 'possibly ' : '→ '))
+      : [h('div', { class: 'dim' }, `No route in ${backEnds.join(' or ')} answers this.`)];
+    if (!proof) return row?.sure && globalThis.IndexrCalled.lookupOf(row) ? [...lines, h('div', { class: 'row gap' }, h('button', { type: 'button', class: 'chip', onclick: () => { confirm(row); sent?.draw(); } }, 'Look for it in OpenTelemetry'))] : lines;
+    const say = proof.loading ? ['Looking for it in OpenTelemetry…'] : proof.error ? [`OpenTelemetry data could not be read: ${proof.error}`] : proof.waiting ? ['Not in OpenTelemetry yet. Looking again in a few seconds…']
+      : !proof.back_ends.length ? [proof.hidden ? 'It is answered by a back end you cannot open in Developer Assistant.' : null]
+        : [...new Set(proof.back_ends.flatMap((entry) => entry.missing || []))].map((line) => (/^No stored request/.test(line) ? 'OpenTelemetry has no record of this request.' : line));
+    return [...lines, ...say.filter(Boolean).map((line) => h('div', { class: 'dim' }, line))];
+  }
+  const clockTime = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+  /** The component's requests: the ones the page sent first, then the others its code can make. */
   function requests(item) {
+    sent = null;
     if (!item.requests.length) return section('Requests', null, 'This component makes no requests itself or through the modules it imports.');
-    const places = item.requests.map(() => h('div'));
+    for (const entry of seen.values()) if (entry.proof && (entry.proof.at !== entry.at || entry.proof.loading || entry.proof.waiting || entry.proof.error)) entry.proof = null;
+    let handlers = null, unfold = null, automatic = 0;
     const status = h('p', { class: 'dim' }, 'Finding the back-end code that answers them. The first time can take a minute…');
+    const top = h('div'), rest = h('ul'), restTitle = h('summary', { class: 'dim' });
+    const others = h('details', { class: 'gap' }, restTitle, rest);
+    restTitle.addEventListener('click', () => { unfold = !others.open; });
+    const line = (call, row) => h('li', null, h('div', { class: 'mono' }, h('span', { class: 'method' }, call.method), ` ${call.url}`),
+      row && h('div', null, h('span', { class: row.last.status >= 400 ? 'poor' : 'good' }, row.last.status || (row.last.earlier ? 'Sent' : 'No answer')), h('span', { class: 'dim' }, ` in ${time(row.last.ms)} · at ${clockTime(row.last.at)}`,
+        row.count > 1 && ` · ${row.count} times${row.addresses > 1 ? `, ${row.addresses} addresses` : ''}`, row.last.earlier ? ' · before the inspector opened' : row.last.at < opened && ' · before the page\'s address changed')),
+      row && !row.sure && h('div', { class: 'dim' }, 'Possibly this one: the address also fits another request in the code.'),
+      h('div', { class: 'dim' }, call.at, call.direct ? '' : ' · through imports', call.dynamic ? ' · address built at run time, so it cannot be recognized' : ''),
+      empties.has(`${call.method} ${call.url}`) && h('div', { class: 'dim' }, 'Its last answer had an empty list: ', marked(empties.get(`${call.method} ${call.url}`).map((path) => `\`${path}\``).join(', '))),
+      answeredBy(row, handlers?.requests[item.requests.indexOf(call)], handlers?.back_ends));
+    let drawn = '';
+    const draw = () => {
+      const { called, rest: left } = globalThis.IndexrCalled.split(item.requests, seen);
+      for (const row of called) if (!row.last.proof && automatic < MAX_CONFIRMED && globalThis.IndexrCalled.lookupOf(row)) { automatic += 1; confirm(row); }
+      const state = JSON.stringify([called, left.length, handlers, opened, lost, [...empties]]);
+      if (state === drawn) return;                                         // nothing new: keep what the developer reads or has focused
+      drawn = state;
+      const shared = called.some((row) => !row.call.direct);
+      top.replaceChildren(...[called.length ? h('ul', { class: 'sent' }, called.map((row) => line(row.call, row))) : h('p', { class: 'dim' }, 'The page has sent none of these since it loaded. The app may use an answer it already has.'),
+        shared && h('p', { class: 'dim gap' }, 'The browser shows that the page sent a request, not which component did. One made through imports can come from another component.'),
+        lost && h('p', { class: 'dim' }, 'The page sent more requests than the browser lists, so some from before the inspector opened can be missing. Reload the page with the inspector open to see them all.')].filter(Boolean));
+      others.hidden = !left.length;
+      others.open = unfold ?? !called.length;
+      restTitle.textContent = `In the code, not sent since the page loaded: ${left.length}`;
+      rest.replaceChildren(...left.map((call) => line(call, null)));
+    };
     ask({ type: 'inspect:handlers', id: item.id }).then((reply) => {
       if (!status.isConnected) return;
       const say = (message) => { status.textContent = message; };
@@ -267,17 +359,13 @@
       if (reply.state === 'hidden') return say('Your token cannot read the back-end project, so its code is not shown.');
       if (reply.state === 'unavailable') return say(`The back-end code could not be read. ${reply.reasons.join(' ')}`);
       status.remove();
-      reply.requests.forEach((found, index) => {
-        if (!found || !places[index]) return;
-        if (!found.length) places[index].append(h('div', { class: 'dim' }, `No route in ${reply.back_ends.join(' or ')} answers this.`));
-        found.forEach((entry) => places[index].append(h('div', { class: 'answer' }, h('span', { class: 'dim' }, entry.possible ? 'possibly ' : '→ '), h('b', { class: 'mono' }, entry.handler),
-          h('div', { class: 'dim' }, `${entry.back_end} · ${entry.file ? `${entry.file}${entry.line ? `:${entry.line}` : ''}` : 'its code is not in the project'}`))));
-      });
+      handlers = reply;
+      draw();
     });
-    return section('Requests', h('div', null, status, h('ul', null, item.requests.map((call, index) => h('li', null,
-      h('div', { class: 'mono' }, h('span', { class: 'method' }, call.method), ` ${call.url}`),
-      h('div', { class: 'dim' }, call.at, call.direct ? '' : ' · through imports', call.dynamic ? ' · address built at run time' : ''),
-      empties.has(`${call.method} ${call.url}`) && h('div', { class: 'dim' }, 'Its last answer had an empty list: ', marked(empties.get(`${call.method} ${call.url}`).map((path) => `\`${path}\``).join(', '))), places[index])))));
+    const node = h('div', { 'aria-live': 'off' }, status, top, others);
+    sent = { node, draw };
+    setTimeout(() => { if (sent?.node === node && node.isConnected) { draw(); sentMore(); } }, 0);
+    return section('Requests', node);
   }
 
   /** Filled in after the details show: matching requests to contracts can take a while. */
@@ -572,6 +660,7 @@
     let report;
     try { report = JSON.parse(event.detail); } catch (error) { return; }
     if (report?.url && (report.type === 'ok' || report.status)) answered.add(hostOf(report.url));
+    if (report?.type === 'ok' || report?.type === 'request') { globalThis.IndexrCalled.note(seen, report); sentMore(); }
     if (report?.type !== 'since' && waiting >= 60) return;
     waiting += 1;
     turnOf = turnOf.then(() => take(report)).catch(() => {}).then(() => { waiting -= 1; });
@@ -581,9 +670,15 @@
     if (report.type === 'since') {
       if (since !== null) return;
       since = report.ms;
-      // Requests that failed before the inspector was opened: the browser keeps their address and status, not their method.
-      for (const entry of performance.getEntriesByType('resource')) {
-        if (/^(fetch|xmlhttprequest)$/.test(entry.initiatorType) && entry.responseStatus >= 400 && entry.startTime < since) {
+      // Requests from before the inspector was opened: the browser keeps their address, status and time, not their method.
+      const entries = performance.getEntriesByType('resource').filter((entry) => entry.startTime < since);
+      lost = entries.length >= globalThis.IndexrCalled.LIST_SIZE;
+      for (const entry of entries) {
+        if (/^(fetch|xmlhttprequest)$/.test(entry.initiatorType)) globalThis.IndexrCalled.note(seen, { url: entry.name, status: entry.responseStatus, ms: entry.duration, at: Math.round(performance.timeOrigin + entry.startTime), earlier: true });
+      }
+      sentMore();
+      for (const entry of entries) {
+        if (/^(fetch|xmlhttprequest)$/.test(entry.initiatorType) && entry.responseStatus >= 400) {
           await add({ type: 'request', url: entry.name, status: entry.responseStatus, ms: Math.round(entry.duration), at: Math.round(performance.timeOrigin + entry.startTime), earlier: true });
         }
       }
@@ -654,7 +749,7 @@
   let opened = performance.timeOrigin;
   let address = location.href;
   const onPagePress = (event) => { if (!ours(event)) pressed = Date.now(); };
-  function onAddress() { visit.moved(); if (location.href !== address) { address = location.href; opened = Date.now(); } }
+  function onAddress() { visit.moved(); if (location.href !== address) { address = location.href; opened = Date.now(); sentMore(); } }
   const pathNow = () => location.pathname + (/^#!?\//.test(location.hash) ? location.hash : '');
 
   /** Takes problems off the list. A fixed one is named once, and the coding agent is no longer told to fix it. */
@@ -963,6 +1058,7 @@
   async function load(message) {
     project = await ask({ ...message, hints: await pageHints() });
     if (!project.error) checkAnswers(project.answers);
+    for (const entry of seen.values()) { entry.calls = undefined; entry.proof = null; }   // another application has another UI map
     chain = [];
     intro();
   }
@@ -974,6 +1070,7 @@
     cancelAnimationFrame(frame);
     for (const talk of talks.values()) talk.port?.disconnect();
     clearTimeout(saving);
+    clearTimeout(sorting);
     clearInterval(clock);
     clearInterval(checking);
     visit.stop();

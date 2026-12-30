@@ -10,14 +10,14 @@ surface: behavior
 
 ## Purpose & Scope
 
-Normative for what the inspector shows, and gives to the AI and the coding agent, about what the back end did for a failed request: the request in runtime telemetry, its queries, and the Sentry issues of the code that answered it.
+Normative for what the inspector shows, and gives to the AI and the coding agent, about what the back end did for a failed request: the request in runtime telemetry, its queries, and the Sentry issues of the code that answered it. Clauses 1 to 7 and 11 also hold for the requests a component's page sent (@.archcore/frontend-assist/component-inspector.spec.md, clause 38).
 
 Not covered: collecting new telemetry, changing Sentry, and problems without a request.
 
 ## Surface
 
-- `GET /api/ide/projects/{project}/request-evidence?method=&url=&status=&at=&ms=&exception=`, where `url` is the UI map's address of the request, never the concrete one.
-- Answer: `back_ends`, each with `project_id`, `request` or `candidates`, `issues`, and `missing`, which says what gave nothing and why; and `hidden`, the number of back ends left out.
+- `GET /api/ide/projects/{project}/request-evidence?method=&url=&status=&at=&ms=&exception=&issues=`, where `url` is the UI map's address of the request, never the concrete one. For a request the page sent, `url` also has the part the app adds in front, with ids replaced, and `issues=false` leaves Sentry out.
+- Answer: `back_ends`, each with `project_id`, the handler's `handler`, `route`, `file` and `line`, `request` or `candidates`, `issues`, and `missing`, which says what gave nothing and why; and `hidden`, the number of back ends left out.
 - Service @api/Python-Service/app/projects/frontend/request_evidence.py. In a problem given to the AI or the agent, `request` holds `method`, `url`, `status`, `at` and `ms`.
 - Sources: handlers (@.archcore/frontend-assist/request-handlers.spec.md), request rows and details (@api/Python-Service/app/telemetry/runtime.py), Sentry issues (@.archcore/runtime-telemetry/sentry-runtime-evidence.spec.md).
 
@@ -29,7 +29,7 @@ Not covered: collecting new telemetry, changing Sentry, and problems without a r
 2. Traces imported from Sentry MUST NOT count: they come from other environments.
 3. A stored request MUST count only if its method, route and status are equal and it started between 1 second before the page sent its request and 2 seconds after the page got its answer. The answer MUST say `matched_by: time`. WHEN the page got no answer, any status MUST count, and the panel MUST say which status the back end gave.
 4. WHEN exactly one request counts, it MUST be `request`. WHEN several count, they MUST be `candidates`, each with its time and queries: the five nearest in time, the nearest first, and `fits` MUST say how many there are. None of them MUST be presented as the one, to the developer, the AI or the agent. Rationale: a trace ID would be exact, but the API is often on another origin, where a trace header causes a preflight the API may refuse.
-5. WHEN nothing counts yet, the panel MUST look again after 5 and 15 seconds, then stop. Rationale: the collector writes in batches.
+5. WHEN nothing counts yet, the panel MUST look again after 5 and 15 seconds, then stop. A request sent more than 20 seconds before the first look MUST be looked for once. Rationale: the collector writes in batches.
 
 ### What is shown
 
@@ -48,7 +48,7 @@ Not covered: collecting new telemetry, changing Sentry, and problems without a r
 ## Constraints & Invariants
 
 - No SQL values, cache keys, headers or bodies: only what runtime telemetry and the Sentry import already keep.
-- Evidence is read when the developer asks for it on a problem, not for every problem in the list.
+- Evidence is read when the developer asks for it on a problem, not for every problem in the list. Requests the page sent are the exception: up to eight per component shown are looked up by themselves, one after another, without Sentry.
 - It never changes whether a problem counts as fixed.
 
 ## Failure Behavior

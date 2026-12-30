@@ -20,7 +20,7 @@ Not covered: bugs without an error or a failed request, and recording while the 
 
 ## Normative Behavior
 
-1. WHILE the inspector is open, the page script MUST report requests that fail or answer with 400 or more, and errors that are thrown, rejected or logged with `console.error`. A cancelled request MUST NOT be reported.
+1. WHILE the inspector is open, the page script MUST report requests that fail or answer with 400 or more, and errors that are thrown, rejected or logged with `console.error`. Of a request that worked it MUST report only method, address, status, start and duration. A cancelled request MUST NOT be reported.
 2. WHEN the inspector opens, the panel MUST list the requests that failed before, as far as the browser still knows them, and MUST say that they are earlier ones.
 3. The page script MUST NOT read what a request sent. It MUST read a response only for a status of 500 or more, and MUST keep only the exception, message, file and line of Laravel's and Symfony's debug report. The check of answers, which the developer turns on, is the only exception (@.archcore/frontend-assist/responses-checked-against-the-contract.spec.md).
 4. Before a problem is shown or sent, emails, ids, tokens, long numbers, quoted free text, address queries and SQL MUST be taken out of its texts.

@@ -112,6 +112,14 @@ def test_one_source_that_fails_does_not_hide_the_other():
     assert len(unconnected["missing"]) == 2
 
 
+def test_a_request_that_worked_is_found_without_reading_sentry():
+    unread = SimpleNamespace(issues=lambda *args, **kwargs: pytest.fail("Sentry was read"))
+    handler = {**SHOW, "file": "app/O.php", "line": 3}
+    found = evidence_of("api", handler, status=200, at=AT, ms=40, runtime=Runtime(span("a", status=200)), issue_store=unread, issues=False)
+    assert (found["request"]["status_code"], found["handler"], found["file"], found["line"]) == (200, "OrderController@show", "app/O.php", 3)
+    assert found["issues"] == [] and found["missing"] == []
+
+
 @pytest.fixture
 def back_end(monkeypatch):
     route = {"method": "GET", "path": "/api/orders/{order}", "file": "app/O.php", "line": 3, "declared": None, **{k: SHOW[k] for k in ("handler", "symbols")}}

@@ -223,7 +223,7 @@ def read_api_handler(
         raise HTTPException(400, str(exc)) from exc
 
 
-@router.get("/projects/{project_id}/request-evidence", summary="What the back end did for one failed request of a front end")
+@router.get("/projects/{project_id}/request-evidence", summary="What the back end did for one request of a front end")
 def read_request_evidence(
     project_id: str,
     method: Annotated[str, Query(pattern=r"^[A-Z]{2,10}$")],
@@ -232,6 +232,7 @@ def read_request_evidence(
     status: Annotated[int, Query(ge=0, le=599)] = 0,
     ms: Annotated[int, Query(ge=0, le=10**8)] = 0,
     exception: Annotated[str, Query(max_length=300)] = "",
+    issues: bool = True,
     x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
 ) -> dict[str, Any]:
     """Queries, time and Sentry issues, for each back end that answers the request (spec back-end-evidence-for-page-problems)."""
@@ -241,7 +242,7 @@ def read_request_evidence(
         raise HTTPException(status_code=401, detail="Unauthorized")
     try:
         validate_project_id(project_id)
-        return request_evidence(project_id, method=method, url=url, status=status, at=at, ms=ms, exception=exception)
+        return request_evidence(project_id, method=method, url=url, status=status, at=at, ms=ms, exception=exception, issues=issues)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
