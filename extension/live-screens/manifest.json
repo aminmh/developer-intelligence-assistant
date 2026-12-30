@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Developer Assistant: Inspector and screens",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Inspect the components of a page in local development, and send screen views of the sites you choose to the local helper.",
   "minimum_chrome_version": "121",
   "permissions": [
@@ -23,6 +23,7 @@
       "inspect/answer.js",
       "inspect/problems.js",
       "inspect/contract.js",
+      "inspect/screens.js",
       "inspect/service.js",
       "background.js"
     ]

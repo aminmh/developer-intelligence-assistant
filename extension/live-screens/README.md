@@ -20,6 +20,10 @@ Two tools for local development, neither of which changes the project under test
 API operations its requests call. Operations need an API contract attached to the project. Screens that show the component
 only through a dialog opened from code are not known; the panel names those components instead.
 
+**Screens it appears on** shows how those screens perform, with the figures of the UI map's Live tab: views, LCP, INP and CLS.
+The page you are on comes first. The figures are for the whole screen, not for the component, and count completed views only, so
+they do not show the effect of your last edit. They need the Runtime module, and views that were recorded: see "Live screens" below.
+
 **Requests** names the back-end code that answers each request: the controller method, its file and line. The back end is the
 project that provides or owns the API contract this front end uses, or one linked under API contracts. The token must be
 allowed to read it. "Possibly" means more than one route fits. The first look at a back end can take a minute.
@@ -60,6 +64,7 @@ content scripts. Rules: the spec `component-inspector` in `.archcore/frontend-as
 - `inspect/detect.js` runs in the page and reads what the framework's development build keeps about an element.
 - `inspect/bundle.js` finds the file of an Angular class in the dev server's scripts, for versions that do not record it.
 - `inspect/match.js` finds that in the UI map: by file, then selector, then name with the map's `uses` links.
+- `inspect/screens.js` names the page's screen and reads Live's figures for the panel.
 - `inspect/contract.js` compares the shape of an answer with the fields the code reads and the API contract.
 - `inspect/watch.js` records failed requests and errors in the page; `inspect/problems.js` ties them to the UI map and cleans them.
 - `inspect/answer.js` reads the AI's stream and splits its Markdown into plain blocks.

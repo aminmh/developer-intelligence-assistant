@@ -5,6 +5,8 @@
   const MAP_TTL = 10 * 60 * 1000;
   const PROJECT = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
   const maps = new Map();                                                 // address|project|app -> {at, promise}
+  const METRICS_TTL = 30 * 1000;                                           // views keep arriving while the developer uses the page
+  const metrics = new Map();                                               // address|project -> the figures of its screens
   const answers = new Map();                                               // address|project|revision -> the back-end code behind its requests
   /** origin|project -> the workspace application last seen on it. In session storage, since the worker stops when idle. */
   const seenApp = {
@@ -59,7 +61,7 @@
     if (response.ok) return response;
     const answer = await response.json().catch(() => null);
     if (response.status === 401) throw new Error('Developer Assistant refused the token. Create a new one in Settings → IDE extension and save it in the extension.');
-    throw Object.assign(new Error(typeof answer?.detail === 'string' ? answer.detail : `Developer Assistant answered ${response.status}.`), { status: response.status });
+    throw Object.assign(new Error(typeof answer?.detail === 'string' ? answer.detail : `Developer Assistant answered ${response.status}.`), { status: response.status, code: answer?.code });
   }
   /** Reads from Developer Assistant, or saves `body` there when one is given. */
   const read = (current, path, body) => call(current, path, { ...(body ? { method: 'PUT', body } : {}), signal: AbortSignal.timeout(body ? 10000 : 95000) })
@@ -111,6 +113,29 @@
     }
     const { operations } = await entry.operations.get(id);
     return { operations: (Array.isArray(operations) ? operations : []).slice(0, 100).map((item) => ({ operation: String(item?.operation || ''), contract: String(item?.contract || '') })) };
+  }
+
+  /** Live's figures for the screens a component is on, the page's own screen first. */
+  async function screensOf({ project, map, current }, { id, place, picked }) {
+    const detail = root.IndexrMatch.detail(map, id);
+    if (!detail) throw new Error('That component is no longer in the UI map.');
+    const { screens } = detail.impact;
+    const here = root.IndexrScreens.screenAt(map, root.IndexrScreens.viewPath(place?.path, place?.hash, place?.base));
+    const shown = here && (picked === true || screens.includes(here)) ? here : null;   // a picked component is on this page, even when the map cannot tell
+    if (!screens.length && !shown) return { state: 'unknown' };
+    const key = `${current.address}|${project}`;
+    let entry = metrics.get(key);
+    if (!entry || Date.now() - entry.at > METRICS_TTL) {
+      entry = { at: Date.now(), promise: read(current, `${encodeURIComponent(project)}/screens`) };
+      metrics.set(key, entry);
+      entry.promise.catch(() => { if (metrics.get(key) === entry) metrics.delete(key); });
+    }
+    let answer;
+    try { answer = await entry.promise; } catch (error) {
+      if (error.code === 'module_disabled') return { state: 'off', reason: error.message };
+      throw error.status === 404 ? new Error('This Developer Assistant does not give the extension screen metrics yet. Update it.') : error;
+    }
+    return { ...root.IndexrScreens.summary(answer, screens, shown), shared: (map.workspace_apps || []).length > 1 };
   }
 
   /** The back-end code behind every request of the project, asked for once per map: the same for each application of it. */
@@ -304,6 +329,7 @@
       return detail ? { detail } : { error: 'That component is no longer in the UI map.' };
     }
     if (message.type === 'inspect:operations') return operationsOf(loaded, message.id);
+    if (message.type === 'inspect:screens') return screensOf(loaded, message);
     if (message.type === 'inspect:select') return selectFor(loaded, message);
     if (message.type === 'inspect:handlers') return handlersOf(loaded, message.id);
     if (message.type === 'inspect:problem') return { problem: root.IndexrProblems.describe(map, message.report, origin) };
