@@ -364,6 +364,17 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.json({ ...data, back_ends: readable, hidden: all.length - readable.length });
   }));
 
+  // When the routes behind those requests were last recorded, and how often, in the back ends the user can read.
+  app.get('/api/ide/projects/:projectId/request-usage', needs('frontend'), guard('When the requests were last used is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const { response, data } = await python(`/frontend/projects/${encodeURIComponent(projectId)}/request-usage`, {}, 90_000);
+    if (!response.ok) return res.status(response.status).json(data);
+    const all = Array.isArray(data.back_ends) ? data.back_ends : [];
+    const readable = all.filter((row: any) => deps.canAccessProject(userOf(res), String(row.project_id)));
+    return res.json({ back_ends: readable, hidden: all.length - readable.length });
+  }));
+
   // The back-end code that answers any one address, also one the front end does not call. Source is for personal tokens
   // only (.archcore/api-alerts-and-requests/cross-team-requests.spec.md, clauses 6-11).
   app.get('/api/ide/projects/:projectId/api-handler', needs('frontend'), guard('The back-end code behind the address is unavailable.', async (req, res) => {
@@ -390,7 +401,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     if (!projectId) return;
     const request = failedRequest({ ...req.query, ...Object.fromEntries(['status', 'at', 'ms'].map((key) => [key, Number(req.query[key] || 0)])) });
     if (!request) return res.status(400).json({ detail: 'Name the request by its method, its address in the UI map and its time.' });
-    const query = new URLSearchParams({ method: request.method, url: request.url, status: String(request.status), at: String(request.at), ms: String(request.ms), exception: written(req.query.exception, 300), ...(req.query.issues === 'false' ? { issues: 'false' } : {}) });
+    const query = new URLSearchParams({ method: request.method, url: request.url, status: String(request.status), at: String(request.at), ms: String(request.ms), exception: written(req.query.exception, 300), ...(request.trace ? { trace: request.trace } : {}), ...(req.query.issues === 'false' ? { issues: 'false' } : {}) });
     const { response, data } = await python(`/frontend/projects/${encodeURIComponent(projectId)}/request-evidence?${query}`, {}, 90_000);
     if (!response.ok) return res.status(response.status).json(data);
     const all = Array.isArray(data.back_ends) ? data.back_ends : [];
@@ -420,14 +431,14 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
   };
   /** What went wrong on the page, as the extension cleaned it. The back-end method behind it stays only when the user can read
    * that project. Every text here may come from the page, so readers treat it as data. */
-  type FailedRequest = { method: string; url: string; status: number; at: number; ms: number };
+  type FailedRequest = { method: string; url: string; status: number; at: number; ms: number; trace?: string };
   /** A failed request as the UI map names it, with when it was sent; undefined when it is not one. */
   const failedRequest = (value: any): FailedRequest | undefined => {
     const url = written(value?.url, 1000);
     const whole = (number: unknown, most: number) => Number.isInteger(number) && (number as number) >= 0 && (number as number) <= most;
     if (!url || typeof value.method !== 'string' || !/^[A-Z]{2,10}$/.test(value.method) || !value.at
       || !whole(value.at, 1e14 - 1) || !whole(value.status, 599) || !whole(value.ms, 1e8)) return undefined;
-    return { method: value.method, url, status: value.status, at: value.at, ms: value.ms };
+    return { method: value.method, url, status: value.status, at: value.at, ms: value.ms, ...(typeof value.trace === 'string' && /^[0-9a-f]{32}$/.test(value.trace) ? { trace: value.trace } : {}) };
   };
   type Problem = { kind: 'request' | 'error' | 'contract'; title: string; findings?: string[]; request?: FailedRequest; place?: object; server?: object; handler?: { project: string; handler: string; file: string; line: number | null } };
   const problemOf = (res: Response, value: any): Problem | undefined => {

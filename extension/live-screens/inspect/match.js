@@ -138,7 +138,7 @@
   function behind(answer, method, url) {
     const short = (value) => (typeof value === 'string' ? value.slice(0, 400) : null);
     return (Array.isArray(answer?.back_ends) ? answer.back_ends : []).filter((row) => row.available).flatMap((row) => (row.handlers?.[`${method} ${url}`] || []).map((item) => ({
-      back_end: row.project_id, handler: short(item.handler) || 'closure', file: short(item.file), line: Number(item.line) || null, possible: item.possible === true })));
+      back_end: row.project_id, route: short(item.route), handler: short(item.handler) || 'closure', file: short(item.file), line: Number(item.line) || null, possible: item.possible === true })));
   }
 
   /** The back-end code behind a component's requests, in their order: `found` per back end, or null where the map has no
@@ -155,7 +155,16 @@
     };
   }
 
-  const api = { cleanHints, inFile, match, detail, impact, appOf, handlers, behind };
+  /** When the routes behind a component's requests were last recorded: per back end, only the routes `found` names. */
+  function usage(answer, found) {
+    const wanted = new Set(found.flat().filter(Boolean).map((entry) => `${entry.back_end} ${entry.route}`));
+    return Object.fromEntries((Array.isArray(answer?.back_ends) ? answer.back_ends : []).map((row) => [row.project_id, {
+      available: row.available === true, reason: typeof row.reason === 'string' ? row.reason.slice(0, 400) : null, since: Number(row.since) || null, hours: Number(row.window_hours) || 0,
+      routes: Object.fromEntries(Object.entries(row.routes || {}).filter(([route]) => wanted.has(`${row.project_id} ${route}`)).map(([route, item]) => [route, { requests: Number(item?.requests) || 0, last: Number(item?.last) || null }])),
+    }]));
+  }
+
+  const api = { cleanHints, inFile, match, detail, impact, appOf, handlers, behind, usage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.IndexrMatch = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

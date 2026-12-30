@@ -94,7 +94,8 @@ def _evidence(project_id: str, back_end: str, request: dict[str, Any], exception
     if not remote_source_allowed(back_end):
         return []
     found = request_evidence(project_id, method=str(request.get("method")), url=str(request.get("url")), status=int(request.get("status") or 0),
-                             at=int(request.get("at") or 0), ms=int(request.get("ms") or 0), exception=exception, only=back_end)
+                             at=int(request.get("at") or 0), ms=int(request.get("ms") or 0), exception=exception, only=back_end,
+                             trace=str(request.get("trace") or ""))
     return [line for row in found["back_ends"] for line in as_lines(row)]
 
 

@@ -1,8 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { note, split, lookupOf } = require('./called.js');
-const { callsNamed } = require('./problems.js');
+const { note, split, lookupOf, noteTiming, timingOf } = require('./called.js');
+const { callsNamed, markOf } = require('./problems.js');
 
 // One shared service that picks an endpoint from the page's address while the app runs.
 const API = 'https://api.shop.localhost';
@@ -58,4 +58,30 @@ test('other addresses and too many of them are left out', () => {
   for (let index = 0; index < 400; index += 1) note(seen, { method: 'GET', url: `http://h/${index}`, status: 200, at: index, ms: 1 });
   assert.equal(seen.size, 300);
   assert.ok(seen.has('GET http://h/399') && !seen.has('GET http://h/0'));
+});
+
+test('each different call stack of an address is kept, and few of them', () => {
+  const seen = new Map();
+  const send = (frames) => note(seen, { method: 'GET', url: 'http://h/a', status: 200, at: 1, ms: 1, frames });
+  send([{ url: 'http://h/x.js', line: 1 }]); send([{ url: 'http://h/x.js', line: 1 }]); send(null);
+  assert.deepEqual([...seen.get('GET http://h/a').from.values()], [{ frames: [{ url: 'http://h/x.js', line: 1 }] }, { frames: null }]);
+  for (let line = 2; line < 30; line += 1) send([{ url: 'http://h/x.js', line }]);
+  assert.equal(seen.get('GET http://h/a').from.size, 5);
+});
+
+test('a request gets its own trace ID, and none when the browser answered it', () => {
+  const timings = [], url = `${API}/api/tenant/profile/?with=Anna`;
+  const measured = (startTime, trace, more) => noteTiming(timings, { name: url, initiatorType: 'fetch', startTime, transferSize: 300, decodedBodySize: 10, serverTiming: trace ? [{ name: 'dia', description: trace }] : [], ...more });
+  measured(1000, 'a'.repeat(32)); measured(1400, 'b'.repeat(32));
+  measured(5000, null);                                                    // a back end that gives none
+  measured(6000, 'x', {}); measured(7000, 'c'.repeat(32), { transferSize: 0 }); measured(8000, 'd'.repeat(32), { initiatorType: 'img' });
+  measured(9000, 'e'.repeat(32), { workerStart: 9001, transferSize: 0 });   // a service worker: not known
+  const of = (start, address = url) => timingOf(timings, { mark: markOf(address), start });
+  assert.deepEqual([of(999)?.trace[0], of(1399)?.trace[0], of(5000), of(6000), of(8000 + 1), of(9000)], ['a', 'b', null, null, null, null]);
+  assert.deepEqual([of(7000).trace, of(7000).inside], [null, true]);
+  assert.equal(of(1000, `${API}/api/tenant/profile/?with=Ben`), null);     // another address with the same path
+  assert.ok(!/Anna/.test(JSON.stringify(timings)));
+  const [row] = split(requests, seenOf(['GET', '/api/tenant/profile/'])).called;
+  assert.equal(lookupOf(row, of(1000)).trace, 'a'.repeat(32));
+  assert.ok(!('trace' in lookupOf(row, null)));
 });

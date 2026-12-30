@@ -54,6 +54,18 @@ test('what the back end did names only back ends the user can read', async () =>
     calls.length = 0;
     await call(route, { params: { projectId: 'web' }, query: { ...query, issues: 'false' } });
     assert.equal(new URL(calls[0].slice(4)).searchParams.get('issues'), 'false');
+    const sent = async (trace: string) => { calls.length = 0; await call(route, { params: { projectId: 'web' }, query: { ...query, trace } }); return new URL(calls[0].slice(4)).searchParams.get('trace'); };
+    assert.deepEqual([await sent('a'.repeat(32)), await sent("a' OR 1=1")], ['a'.repeat(32), null]);
+  });
+});
+
+test('when requests were last used names only back ends the user can read', async () => {
+  const route = 'GET /api/ide/projects/:projectId/request-usage';
+  await withPython(() => ({ project_id: 'web', back_ends: [{ project_id: 'api', routes: {} }, { project_id: 'payroll', routes: { 'GET /salaries': {} } }] }), async (calls) => {
+    const { call } = ideApi(['web', 'api']);
+    assert.equal((await call(route, { params: { projectId: 'payroll' } })).statusCode, 403);
+    assert.deepEqual((await call(route, { params: { projectId: 'web' } })).body, { back_ends: [{ project_id: 'api', routes: {} }], hidden: 1 });
+    assert.deepEqual(calls, ['GET http://python-api/frontend/projects/web/request-usage']);
   });
 });
 
@@ -66,7 +78,8 @@ test('a problem keeps its request only when it is complete', async () => {
     await call(PUT, { params, body: { component: 'a', request: { text: 'Fix', problem: { title: 'GET failed', request: value } } } });
     return (await call(GET, { params })).body.selection.request.problem.request;
   };
-  assert.deepEqual(await kept({ ...request, body: 'secret' }), request);
+  assert.deepEqual(await kept({ ...request, body: 'secret', trace: 'x' }), request);
+  assert.deepEqual(await kept({ ...request, trace: 'b'.repeat(32) }), { ...request, trace: 'b'.repeat(32) });
   await call(PUT, { params, body: { component: 'a', request: { text: 'Fix', problem: { kind: 'contract', title: 'GET differs', findings: ['`a` is missing.', 7, '', ...Array(20).fill('x'.repeat(900))] } } } });
   const { problem } = (await call(GET, { params })).body.selection.request;
   assert.deepEqual([problem.kind, problem.findings.length, problem.findings[0], problem.findings[1].length], ['contract', 6, '`a` is missing.', 500]);

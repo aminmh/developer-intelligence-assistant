@@ -82,12 +82,23 @@
     return { place: own[0] || null, files: own.map((frame) => frame.file), component };
   }
 
+  /** The frames that can have sent a request. A template that is being drawn creates the components in it, so a parent's
+   * template is in the stack of what its children do when they start. */
+  const callersOf = (frames) => (Array.isArray(frames) ? frames : []).filter((frame) => !/(^|\.)(\w+_Template|_sfc_render)$/.test(String(frame?.fn || '')));
+
   const short = (component) => ({ id: component.id, name: component.name, file: component.file });
+  /** The component each call stack leads to, or null; and the components whose code has the request, for when none does. */
+  function sendersOf(map, { method, url }, stacks) {
+    const having = (field) => (map.components || []).filter((item) => (item[field] || []).some((index) => map.http_calls?.[index]?.method === method && map.http_calls[index].url === url));
+    const direct = having('http_calls');
+    return { senders: (Array.isArray(stacks) ? stacks : []).slice(0, 20).map((frames) => { const { component } = placeOf(map, callersOf(frames)); return component ? short(component) : null; }),
+      candidates: [...direct, ...having('via_imports').filter((item) => !direct.includes(item))].slice(0, MAX_CANDIDATES).map(short) };
+  }
   const MAX_CANDIDATES = 40, MAX_FINDINGS = 8;
 
   /** One report of the page as a problem; null when it says nothing. `raw.frames` come from the panel, which reads the scripts. */
   function describe(map, raw, origin) {
-    const { place, files, component } = placeOf(map, raw?.frames);
+    const { place, files, component } = placeOf(map, raw?.type === 'request' ? callersOf(raw.frames) : raw?.frames);
     const at = Number(raw?.at) || Date.now();
     if (raw?.type === 'error') {
       const name = text(raw.name, 200).replace(/[^\w$.:]/g, '') || 'Error';
@@ -175,7 +186,7 @@
     const { call, at, ms, status, kind } = problem || {};
     if (kind !== 'request' || !call?.sure || !/^[A-Z]{2,10}$/.test(call.method || '')) return null;
     const whole = (value) => Math.max(0, Math.round(Number(value) || 0));
-    return { method: call.method, url: text(call.url, 1000), status: whole(status), at: whole(at), ms: whole(ms) };
+    return { method: call.method, url: text(call.url, 1000), status: whole(status), at: whole(at), ms: whole(ms), ...(/^[0-9a-f]{32}$/.test(problem.trace || '') ? { trace: problem.trace } : {}) };
   }
 
   /** What Developer Assistant is told: nothing the panel does not show. */
@@ -189,7 +200,7 @@
       ...(Array.isArray(problem.handlers) && problem.handlers.length === 1 && problem.handlers[0].file ? { handler: { project: text(problem.handlers[0].back_end, 128), handler: text(problem.handlers[0].handler, 300), file: text(problem.handlers[0].file, 400), line: Number(problem.handlers[0].line) || null } } : {}) };
   }
 
-  const api = { cleanText, cleanUrl, callsOf, callsNamed, placeOf, describe, describeAnswer, addressOf, requestKey, markOf, sameProblem, worked, isGone, requestOf, wire };
+  const api = { cleanText, cleanUrl, callsOf, callsNamed, sendersOf, placeOf, describe, describeAnswer, addressOf, requestKey, markOf, sameProblem, worked, isGone, requestOf, wire };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; root.IndexrMatch = root.IndexrMatch || require('./match.js'); root.IndexrContract = root.IndexrContract || require('./contract.js'); }
   else root.IndexrProblems = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
