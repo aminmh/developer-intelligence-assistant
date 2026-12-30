@@ -17,7 +17,7 @@ const MANIFEST = JSON.parse(fs.readFileSync(path.join(SOURCE, 'manifest.json'), 
 async function ask(address: string, { directory = SOURCE, user = { sub: 'alice' } as { sub: string } | null, off = false } = {}) {
   const app = express();
   if (off) app.locals.modules = { off: async (name: string) => ({ name, title: 'UI map', detail: 'off' }) };
-  registerBrowserExtensionRoutes(app, { directory, getUser: () => user ?? undefined });
+  registerBrowserExtensionRoutes(app, { directory, webOrigin: 'https://dia.example:8443/', getUser: () => user ?? undefined });
   const web = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => web.once('listening', resolve));
   try {
@@ -39,7 +39,9 @@ test('the download holds every file the browser loads, unchanged, and no tests o
     const root = path.join(folder, 'unpacked');
     assert.ok(fs.existsSync(path.join(root, 'manifest.json')));
     const packed = (fs.readdirSync(root, { recursive: true }) as string[]).filter((name) => fs.statSync(path.join(root, name)).isFile());
-    for (const name of packed) assert.deepEqual(fs.readFileSync(path.join(root, name)), fs.readFileSync(path.join(SOURCE, name)), name);
+    // The one file that is made here: where this copy came from, so that nobody types the address.
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'connection.json'), 'utf8')), { address: 'https://dia.example:8443' });
+    for (const name of packed.filter((item) => item !== 'connection.json')) assert.deepEqual(fs.readFileSync(path.join(root, name)), fs.readFileSync(path.join(SOURCE, name)), name);
     assert.deepEqual(packed.filter((name) => /\.test\.js$|^dev\/|\.md$|\.py$/.test(name)), []);
     const html = fs.readFileSync(path.join(SOURCE, 'popup.html'), 'utf8');
     const needed = ['manifest.json', 'collector.js', 'bridge.js', 'inspect/panel.js', MANIFEST.background.service_worker, ...MANIFEST.background.scripts,

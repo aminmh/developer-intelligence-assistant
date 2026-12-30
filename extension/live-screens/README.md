@@ -8,9 +8,12 @@ Two tools for local development, neither of which changes the project under test
 ## Component inspector
 
 1. In Developer Assistant, create an IDE token (Settings → IDE extension).
-2. Open your app from its **development server**, open the extension, and save the Developer Assistant address, the token
-   and the project ID. Leave the project ID empty when the site is registered in the UI map's Live tab.
-3. Press **Inspect this page**, or Alt+Shift+C. Press any part of the page; press Esc to stop. Turn off **Selecting** to use
+2. Open your app from its **development server**, open the extension, paste the token and press **Save**. The Developer
+   Assistant address is already filled in: a downloaded copy knows where it came from, and a copy loaded from the
+   repository asks the helper on this computer. Check it when you use another one.
+3. Choose the project from the list and save again. It shows the indexed projects your token may open. A site that is
+   registered in the UI map's Live tab needs no choice.
+4. Press **Inspect this page**, or Alt+Shift+C. Press any part of the page; press Esc to stop. Turn off **Selecting** to use
    the page while the panel stays open.
 
 **If you change it** lists the screens a change to the component reaches, through every component that contains it, and the

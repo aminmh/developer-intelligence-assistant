@@ -190,6 +190,7 @@ GET /api/git-projects/repositories
 GET /api/health/llm
 GET /api/ide-tokens
 GET /api/ide/me
+GET /api/ide/projects
 GET /api/ide/projects/match
 GET /api/lmstudio/models
 GET /api/logs

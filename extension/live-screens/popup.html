@@ -36,8 +36,9 @@
         <input id="address" type="url" required placeholder="http://localhost:3000"></label>
       <label>IDE token
         <input id="token" type="password" autocomplete="off" placeholder="ide_…"></label>
-      <label>Project ID for this site
-        <input id="project" autocomplete="off" spellcheck="false" placeholder="Empty: use the Live tab's"></label>
+      <label>Project for this site
+        <select id="project" disabled></select></label>
+      <p id="projects" class="note"></p>
       <button type="submit" class="secondary">Save</button>
       <p id="problem" class="problem" role="alert"></p>
     </form>

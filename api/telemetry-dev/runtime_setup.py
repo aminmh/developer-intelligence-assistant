@@ -54,7 +54,7 @@ HELPER_STATE: dict = {"status": "idle", "message": "Ready", "updated": time.time
 HELPER_LOCK = threading.Lock()
 HELPER_USED_TOKENS: set[str] = set()
 # Bumped whenever helper endpoints change; the root justfile restarts an older helper.
-HELPER_API_VERSION = 48
+HELPER_API_VERSION = 49
 APPROVAL_TIMEOUT_SECONDS = 300
 SETUP_PLAN_TTL_SECONDS = 600
 # Previews created by the browser wizard, keyed by a single-use plan ID (only the latest is kept).
@@ -516,7 +516,8 @@ def serve_helper() -> None:
             if self.client_address[0] not in {"127.0.0.1", "::1", "::ffff:127.0.0.1"} or not live_views_local.extension_origin(self.headers.get("Origin", "")):
                 return self._json(403, {"detail": "Only the Live screens extension on this computer may look up a site."})
             found = LIVE_SITES.lookup(live_views_local.site_key((self._read_json(4096) or {}).get("origin")))
-            return self._json(200, {"project_id": found[0]["project_id"], "revision_id": found[0]["revision_id"]} if found else {"project_id": None})
+            site = {"project_id": found[0]["project_id"], "revision_id": found[0]["revision_id"]} if found else {"project_id": None}
+            return self._json(200, {**site, "app_address": helper_origin()})   # an extension that is not connected yet offers it
 
         def _live_view_site(self) -> None:
             """Register a site for the extension: its host, the front end's project and revision, and route templates."""

@@ -761,6 +761,7 @@ async function startServer() {
 
   registerBrowserExtensionRoutes(app, {
     directory: process.env.BROWSER_EXTENSION_DIR || path.resolve(process.cwd(), '../extension/live-screens'),
+    webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
     getUser: (res) => (res.locals as any).authUser,
   });
   registerFrontendRoutes(app, {

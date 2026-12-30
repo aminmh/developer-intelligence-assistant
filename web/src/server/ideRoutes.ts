@@ -172,6 +172,14 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.json({ tasks: (data.tasks || []).filter((task: any) => deps.canAccessProject(user, task.project_id)) });
   }));
 
+  // The projects with an indexed revision that the token's owner can read, for a list to choose from.
+  app.get('/api/ide/projects', guard('The projects are unavailable.', async (_req, res) => {
+    const { response, data } = await python('/telemetry/chat/revisions');
+    if (!response.ok || !Array.isArray(data.projects)) return res.status(502).json({ detail: 'The projects are unavailable.' });
+    const projects = data.projects.map((row: any) => String(row.project_id)).filter((projectId: string) => deps.canAccessProject(userOf(res), projectId));
+    return res.json({ projects: projects.sort() });
+  }));
+
   // Which projects a workspace's git remote belongs to, among those the user can read.
   app.get('/api/ide/projects/match', guard('Project matching is unavailable.', async (req, res) => {
     const remote = typeof req.query.remote === 'string' ? req.query.remote : '';

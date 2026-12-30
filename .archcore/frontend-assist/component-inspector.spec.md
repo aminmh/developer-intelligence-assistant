@@ -20,7 +20,9 @@ Not covered: production and staging builds, Vue 2, elements inside frames, and t
 - Extension to web server: `GET /api/ide/projects/:projectId/request-handlers`, once per project and revision.
 - Extension to web server: `PUT /api/ide/projects/:projectId/selection`, for each component shown.
 - Extension to web server: `POST /api/ide/projects/:projectId/ask`, streamed over a port that the panel closes to stop it.
-- Extension to helper: `POST /live-views/lookup` (@.archcore/frontend-assist/live-screens-through-the-local-helper.spec.md).
+- Extension to web server: `GET /api/ide/projects`, the indexed projects the token's owner can read.
+- The download adds `connection.json` with the app's address (@web/src/server/browserExtensionRoutes.ts).
+- Extension to helper: `POST /live-views/lookup`, which also names the app's address (@.archcore/frontend-assist/live-screens-through-the-local-helper.spec.md).
 
 ## Normative Behavior
 
@@ -46,9 +48,13 @@ Not covered: production and staging builds, Vue 2, elements inside frames, and t
 20. WHEN the pressed element is in the shown component's own source, the selection MUST carry its tag and class names. It MUST NOT carry the page's text, attributes or address. Rationale: page content can hold customer data, or text written to steer an agent.
 21. WHEN a component is shown, the panel MUST offer to ask DIA's AI about it and to give a typed request to the developer's coding agent. @.archcore/frontend-assist/ask-about-a-component.spec.md
 22. WHILE the inspector is open, the panel MUST list the page's failed requests and errors. @.archcore/frontend-assist/page-problems.spec.md
+23. WHILE no token is saved, the popup MUST offer the address in `connection.json`, else the one the helper gives, else `http://localhost:3000`.
+24. WHEN a token is saved, the popup MUST offer the indexed projects that token can read as a list.
+25. IF the saved project is not in that list, THEN the popup MUST keep it selected and say it was not found.
 
 ## Constraints & Invariants
 
+- The offered address MUST NOT come from an open page. Rationale: a page could name itself and receive the token.
 - The token MUST stay in the extension's trusted contexts and MUST be sent only to the address it was saved with.
 - The page's origin MUST come from the browser's sender data, not from a message.
 - Hints come through the page: at most 60 are read, their strings are bounded, and the panel writes them as text, never HTML.
@@ -62,4 +68,4 @@ Not covered: production and staging builds, Vue 2, elements inside frames, and t
 
 ## Conformance
 
-Clauses 3 to 10 and 13 to 16: @extension/live-screens/inspect/match.test.js, @extension/live-screens/inspect/detect.test.js and @extension/live-screens/inspect/bundle.test.js. Clauses 1, 2, 11, 12, 17 to 20, the token invariants and failures 1 and 2 were checked on 2026-12-22 and 2026-12-23 with the extension in Chromium against sample apps; that run is not in the repository.
+Clauses 3 to 10 and 13 to 16: @extension/live-screens/inspect/match.test.js, @extension/live-screens/inspect/detect.test.js and @extension/live-screens/inspect/bundle.test.js. Clauses 1, 2, 11, 12, 17 to 20, the token invariants and failures 1 and 2 were checked on 2026-12-22 and 2026-12-23 with the extension in Chromium against sample apps; that run is not in the repository. Clauses 23 to 25 were checked the same way on 2026-12-30, in Chrome 159 against a stand-in server; the route and the download: @web/tests/ideProjectRoutes.test.ts and @web/tests/browserExtension.test.ts.

@@ -12,13 +12,31 @@
     status = await chrome.runtime.sendMessage({ type: 'inspect:status', origin });
     const ready = Boolean(origin && status.connected && status.project);
     $('connection').textContent = !origin ? 'Open your app to inspect it.' : !status.connected ? 'Connect with an IDE token from Settings → IDE extension.'
-      : !status.project ? 'Enter the project ID of this site.' : `Project ${status.project}${status.source === 'registered' ? ' (from the Live tab)' : ''}`;
+      : !status.project ? 'Choose the project of this site.' : `Project ${status.project}${status.source === 'registered' ? ' (from the Live tab)' : ''}`;
     $('inspect').disabled = !ready;
     $('address').value = status.address;
     $('token').placeholder = status.connected ? 'Saved. Type to replace' : 'ide_…';
-    $('project').value = status.source === 'chosen' ? status.project : '';
+    showProjects([], status.connected ? 'Loading your projects…' : 'Save the address and token first. Your projects then appear here.');
     needToken();
     if (origin && !ready) openSettings(true);
+    if (status.connected) await loadProjects();
+  }
+
+  /** The list of projects. The saved one stays in it, even when it is not indexed: a save must not change it unseen. */
+  function showProjects(projects, note) {
+    const chosen = status.source === 'chosen' ? status.project : '';
+    const option = (value, text) => { const item = document.createElement('option'); item.value = value; item.textContent = text; return item; };
+    const missing = chosen && !projects.includes(chosen);
+    $('project').replaceChildren(option('', status.source === 'registered' ? `From the Live tab: ${status.project}` : projects.length ? 'Choose a project…' : 'No project'),
+      ...(missing ? [option(chosen, projects.length ? `${chosen} (not found)` : chosen)] : []), ...projects.map((project) => option(project, project)));
+    $('project').value = chosen;
+    $('project').disabled = !projects.length;
+    $('projects').textContent = note || (missing ? `“${chosen}” is not an indexed project you can open. Choose another one.` : '');
+    if (missing && !note) openSettings(true);
+  }
+  async function loadProjects() {
+    const answer = await chrome.runtime.sendMessage({ type: 'inspect:projects' });
+    showProjects(answer.projects || [], answer.error || (answer.projects.length ? '' : 'No indexed projects yet. Index one in Developer Assistant.'));
   }
   $('address').addEventListener('input', needToken);
 
