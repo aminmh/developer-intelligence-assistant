@@ -51,6 +51,24 @@ test('Vue: slot content belongs to the component whose template holds it', () =>
   assert.deepEqual(detect(element({ __vnode: { ctx: card }, __vueParentComponent: card }), {}).hints.map((hint) => hint.name), ['Card', 'Page']);
 });
 
+test('Vue 3.5: a root element is still its own component\'s after the parent rendered again', () => {
+  const page = { type: { __name: 'Page' }, vnode: {}, parent: null };
+  const button = { type: { __name: 'BaseButton' }, vnode: { ctx: page }, parent: page };
+  const names = (node) => detect(node, {}).hints.map((hint) => hint.name);
+  // Vue then links the element to the vnode of BaseButton, which Page wrote, and no longer to the one of <button>.
+  const own = element({ __vnode: { type: button.type, ctx: page }, __vueParentComponent: button });
+  button.subTree = { type: 'button', el: own, ctx: button };
+  assert.deepEqual(names(own), ['BaseButton', 'Page']);
+  // The root of a component without a template of its own, such as Transition, is what Page put into it.
+  const transition = { type: { name: 'BaseTransition' }, vnode: { ctx: page }, parent: page };
+  const passed = element({ __vnode: { type: () => null, ctx: page }, __vueParentComponent: transition });
+  transition.subTree = { type: 'div', el: passed, ctx: page };
+  assert.deepEqual(names(passed), ['Page']);
+  // A root that is no element, such as Suspense: the component it is mounted in.
+  const waiting = element({ __vnode: { type: button.type, ctx: page }, __vueParentComponent: { ...button, subTree: { type: {}, ctx: button } } });
+  assert.deepEqual(names(waiting), ['BaseButton', 'Page']);
+});
+
 test('Angular: attribute selectors are written as the UI map writes them', () => {
   assert.equal(angularSelector({ ɵcmp: { selectors: [['li', 'orderRow', '']] } }), 'li[orderRow]');
   assert.equal(angularSelector({ ɵcmp: { selectors: [['order-badge']] } }), 'order-badge');

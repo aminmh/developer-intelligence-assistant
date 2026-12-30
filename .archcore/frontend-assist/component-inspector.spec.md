@@ -57,6 +57,10 @@ Not covered: production and staging builds, Vue 2, elements inside frames, and t
 28. WHEN figures are shown, the panel MUST name their time window and say that they are for the whole screen, that only completed views count, and that views from before the latest change can be included. Rationale: they are no measurement of the component or of the last edit.
 29. WHEN the service left older views out, the panel MUST say how many views are counted.
 30. WHEN a figure was not measured, the panel MUST show a dash, not 0. The panel MUST NOT show an error count. Rationale: the extension does not record errors, so 0 would mean "not measured".
+31. WHEN a component is shown, the panel MUST show LCP, INP and CLS of the visit that is going on, measured in the page (@extension/live-screens/inspect/visit.js), with the thresholds of clause 26. It MUST NOT store or send them.
+32. WHEN the path changes without a page load, the panel MUST start a new visit without LCP. WHEN the inspector was opened after such a change, the visit MUST count from its opening and the panel MUST say so.
+33. The figures of the visit MUST leave out the inspector's own text, layout shifts and presses, and presses that pick a component.
+34. WHEN the developer reloads the page from the panel, the panel MUST return to the same view. It MUST stay hidden until the page has loaded and shown nothing larger for 1 s, a press or key, or 5 s. Rationale: the browser reports only paints larger than all before, so the panel's text would hide the page's LCP.
 
 ## Constraints & Invariants
 
@@ -75,4 +79,4 @@ Not covered: production and staging builds, Vue 2, elements inside frames, and t
 
 ## Conformance
 
-Clauses 3 to 10 and 13 to 16: @extension/live-screens/inspect/match.test.js, @extension/live-screens/inspect/detect.test.js and @extension/live-screens/inspect/bundle.test.js. Clauses 1, 2, 11, 12, 17 to 20, the token invariants and failures 1 and 2 were checked on 2026-12-22 and 2026-12-23 with the extension in Chromium against sample apps; that run is not in the repository. Clauses 23 to 25 were checked the same way on 2026-12-30, in Chrome 159 against a stand-in server; the route and the download: @web/tests/ideProjectRoutes.test.ts and @web/tests/browserExtension.test.ts. Clauses 26 to 30: @extension/live-screens/inspect/screens.test.js; the route: @web/tests/ideScreenRoutes.test.ts. Those clauses and failure 3 were also checked on 2026-12-30 in Chrome 159 with a Vue sample page and stand-in data.
+Clauses 3 to 10 and 13 to 16: @extension/live-screens/inspect/match.test.js, @extension/live-screens/inspect/detect.test.js and @extension/live-screens/inspect/bundle.test.js. Clauses 1, 2, 11, 12, 17 to 20, the token invariants and failures 1 and 2 were checked on 2026-12-22 and 2026-12-23 with the extension in Chromium against sample apps; that run is not in the repository. Clauses 23 to 25 were checked the same way on 2026-12-30, in Chrome 159 against a stand-in server; the route and the download: @web/tests/ideProjectRoutes.test.ts and @web/tests/browserExtension.test.ts. Clauses 26 to 30: @extension/live-screens/inspect/screens.test.js; the route: @web/tests/ideScreenRoutes.test.ts. Clauses 31 to 34: @extension/live-screens/inspect/visit.test.js. Clauses 26 to 34 and failure 3 were also checked on 2026-12-30 in Chrome 159 with a Vue sample page and stand-in data.

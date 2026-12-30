@@ -20,9 +20,14 @@ Two tools for local development, neither of which changes the project under test
 API operations its requests call. Operations need an API contract attached to the project. Screens that show the component
 only through a dialog opened from code are not known; the panel names those components instead.
 
+**This page now** measures LCP, INP and CLS of the visit that is going on, on any site, also one you do not track. After an edit,
+press **Reload and measure again**: the page loads again and the inspector returns to the same component, about a
+second after the page has loaded, because its own text would otherwise hide the page's LCP. LCP exists for a full page
+load only. For INP, turn off **Selecting** and use the page; INP is the slowest press or key since the visit began. Presses on the
+inspector and its own movements are left out. Nothing is stored or sent.
+
 **Screens it appears on** shows how those screens perform, with the figures of the UI map's Live tab: views, LCP, INP and CLS.
-The page you are on comes first. The figures are for the whole screen, not for the component, and count completed views only, so
-they do not show the effect of your last edit. They need the Runtime module, and views that were recorded: see "Live screens" below.
+The page you are on comes first. The figures are for the whole screen, not for the component, and count completed views only. They need the Runtime module, and views that were recorded: see "Live screens" below.
 
 **Requests** names the back-end code that answers each request: the controller method, its file and line. The back end is the
 project that provides or owns the API contract this front end uses, or one linked under API contracts. The token must be
@@ -65,6 +70,7 @@ content scripts. Rules: the spec `component-inspector` in `.archcore/frontend-as
 - `inspect/bundle.js` finds the file of an Angular class in the dev server's scripts, for versions that do not record it.
 - `inspect/match.js` finds that in the UI map: by file, then selector, then name with the map's `uses` links.
 - `inspect/screens.js` names the page's screen and reads Live's figures for the panel.
+- `inspect/visit.js` measures the visit that is going on.
 - `inspect/contract.js` compares the shape of an answer with the fields the code reads and the API contract.
 - `inspect/watch.js` records failed requests and errors in the page; `inspect/problems.js` ties them to the UI map and cleans them.
 - `inspect/answer.js` reads the AI's stream and splits its Markdown into plain blocks.
@@ -76,7 +82,8 @@ reloads only on a site you allowed. Saving the connection asks for it; the panel
 prompts were not tested there.
 
 **Tested with** (2026-12-22, Chromium, small sample apps): React 18.3 and 19.3 on Vite, Next.js 16 on Turbopack and webpack,
-Vue 3.4 and 3.5, Svelte 4 and 5, Angular 15, 17 and 22. The fields `detect.js` reads are not public API, so repeat the check
+Vue 3.4 and 3.5, Svelte 4 and 5, Angular 15, 17 and 22. Vue 3.5.41 and 3.5.42 again on 2026-12-30, also
+after a parent component rendered again. The fields `detect.js` reads are not public API, so repeat the check
 when a framework has a new major version.
 
 **Limits**
