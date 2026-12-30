@@ -962,6 +962,13 @@ def describe_stages(stages: list[dict]) -> str:
                      for stage in stages)
 
 
+def no_revision_reason(registry: SnapshotRegistry, project_id: str) -> str:
+    """Why a project has no ready revision to read. An ID without any revision is often a misspelled one."""
+    if registry.project_revisions(project_id):
+        return "The project has no indexed revision yet. Index the project first."
+    return f'No project "{project_id}" has been indexed here. Check the project ID, or index the project first.'
+
+
 # Pause before the sync queues a failed revision again: the first two failures retry at the next sync, then the
 # pause doubles from 10 minutes up to 6 hours.
 RETRY_FREE_ATTEMPTS = 2

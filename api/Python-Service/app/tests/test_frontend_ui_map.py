@@ -312,6 +312,22 @@ class FakeRegistry:
     def get_by_revision_id(self, _project_id, revision_id):
         return self.revision if self.revision and self.revision["revision_id"] == revision_id else None
 
+    def project_revisions(self, _project_id):
+        return [self.revision] if self.revision else []
+
+
+def test_a_misspelled_project_is_not_called_unindexed(tmp_path):
+    from projects.frontend.service import UiMapUnavailable, ui_map_for_revision
+    from telemetry.registry import SnapshotRegistry
+    from telemetry.snapshot import Snapshot
+
+    registry = SnapshotRegistry(tmp_path)
+    registry.register(Snapshot("shop-web", "a" * 40, "b" * 64))   # added, not indexed yet
+    with pytest.raises(UiMapUnavailable, match="^The project has no indexed revision yet. Index the project first.$"):
+        ui_map_for_revision("shop-web", registry=registry)
+    with pytest.raises(UiMapUnavailable, match='^No project "shopp-web" has been indexed here. Check the project ID'):
+        ui_map_for_revision("shopp-web", registry=registry)
+
 
 def test_revision_map_is_cached_and_reports_missing_source(tmp_path):
     from types import SimpleNamespace

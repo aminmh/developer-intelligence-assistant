@@ -729,7 +729,8 @@ class ContractService:
         revision = (self.registry.get_by_revision_id(attachment["project_id"], revision_id) if revision_id
                     else self.registry.latest_ready(attachment["project_id"]))
         if not revision or revision.get("state") != "ready":
-            raise ContractInputError("The project has no indexed revision yet. Index the project first.")
+            from telemetry.registry import no_revision_reason
+            raise ContractInputError(no_revision_reason(self.registry, attachment["project_id"]))
         header = {"project_id": attachment["project_id"], "revision_id": revision["revision_id"],
                   "attachment_id": attachment_id, "role": "provider",
                   "contract": {"source_id": source["source_id"], "name": source["name"], "project_id": source["project_id"]}}
