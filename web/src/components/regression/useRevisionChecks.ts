@@ -1,6 +1,6 @@
 /**
  * The regression checks of one candidate revision: the base picker, starting a check, opening one and polling it
- * while it runs. Shared by the Regression check tab and the Tests tab, which show the same check from two sides.
+ * while it runs.
  */
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue';
 import type { ProjectRevision } from '../../code-quality/projectRevisions';
@@ -9,7 +9,7 @@ import { preselectBase } from './regressionView';
 
 export type CheckHead = { check_id: string; base_revision_id: string; candidate_revision_id: string; state: string;
   error: string | null; created_at: string };
-type Source = { projectId: string; candidateRevisionId: string; revisions: ProjectRevision[]; preferredCheckId?: string };
+type Source = { projectId: string; candidateRevisionId: string; revisions: ProjectRevision[] };
 
 export async function regressionRequest<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, ...rest } = init || {};
@@ -84,7 +84,7 @@ export function useRevisionChecks<C extends CheckHead>(source: Readonly<Source>)
     await loadList();
     if (mine !== turn) return;
     loaded.value = true;
-    const first = pairChecks.value.find((c) => c.check_id === source.preferredCheckId) ?? pairChecks.value[0];
+    const first = pairChecks.value[0];
     if (first) void open(first.check_id);
   }, { immediate: true });
   watch(bases, (list) => { if (!list.some((r) => r.revision_id === base.value)) base.value = preselectBase(source.revisions, source.candidateRevisionId); });

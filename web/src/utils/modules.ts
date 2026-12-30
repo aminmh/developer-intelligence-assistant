@@ -18,7 +18,7 @@ export type ModuleInfo = {
 /** Every tab, in the order of the sidebar. */
 export const APP_TABS = ['chat', 'files', 'code-quality', 'runtime', 'check-ins', 'planning', 'handoff', 'schema', 'ui-map', 'data', 'logs', 'config'] as const;
 export type AppTab = typeof APP_TABS[number];
-export const QUALITY_PANELS = ['assessment', 'compare', 'regression', 'tests', 'performance', 'rules'] as const;
+export const QUALITY_PANELS = ['assessment', 'compare', 'tests', 'performance', 'rules'] as const;
 export const KNOWLEDGE_PANELS = ['files', 'git-source', 'business-rules', 'api-contracts'] as const;
 /** A part of Planning that belongs to another module. */
 export const PLANNING_PANELS = ['measures'] as const;

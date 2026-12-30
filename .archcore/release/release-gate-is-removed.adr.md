@@ -38,5 +38,5 @@ What other features need stays:
 - Developer Assistant no longer enforces anything in a pipeline. A weakened test is shown for review and nobody records an acceptance.
 - Pipelines that run the old CI step fail until the job is deleted, and branch protection that requires `release-gate/<environment>` waits forever until it is changed.
 - A regression check starts only when a person or an agent asks for one.
-- Drafted Semgrep rules and suggested boundary rules have no one-click save. Boundary rules can still be edited on the Regression check tab.
+- Drafted Semgrep rules and suggested boundary rules have no one-click save. Boundary rules can still be edited in the regression check, on the Tests tab.
 - Front-end release facts (environment variables, removed routes, guards, bundle size, vulnerable packages) have no panel of their own. They still reach verification and the improvement plan.

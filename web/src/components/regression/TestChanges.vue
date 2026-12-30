@@ -14,7 +14,7 @@ const advisory = computed(() => (data.value?.findings || []).filter((row) => !is
 </script>
 
 <template>
-  <section class="mt-6 rounded-xl border border-slate-800 p-4" aria-label="Test changes">
+  <section class="rounded-xl border border-slate-800 p-4" aria-label="Test changes">
     <h4 class="text-sm font-semibold">Test changes</h4>
     <p class="mt-1 text-xs text-slate-500">
       Tests compared between the two versions: removed, skipped or focused tests, fewer or looser assertions, rewritten expected values,

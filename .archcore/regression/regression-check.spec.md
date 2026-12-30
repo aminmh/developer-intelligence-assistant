@@ -9,7 +9,7 @@ tags:
 
 ## Purpose & Scope
 
-Normative for the regression check: given a base and a candidate revision of one project, report per route and per changed symbol whether observable behavior stayed the same, so developers can refactor or upgrade projects that have few or no tests. Dependents: the web UI "Regression check" view, the `regression_check` agent tool in the `code_refactor` workflow.
+Normative for the regression check: given a base and a candidate revision of one project, report per route and per changed symbol whether observable behavior stayed the same, so developers can refactor or upgrade projects that have few or no tests. Dependents: the "Regression check" part of the web UI's Tests tab, the `regression_check` agent tool in the `code_refactor` workflow.
 
 Covered: evidence tiers, static evidence (changed symbols, impact, contract diff, equivalence review, coverage), HTTP replay against developer-run targets, response comparison, characterization test generation, verdicts.
 
