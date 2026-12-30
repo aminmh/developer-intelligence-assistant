@@ -15,7 +15,7 @@ import { validateUploadIdentity } from '../services/uploadIdentity';
 import { useProjectScope, type ScopeRevision } from '../composables/useProjectScope';
 import { describeRevision, relativeAge } from '../utils/chatRevisions';
 import { fileIndexStatus } from '../utils/fileIndexStatus';
-import { canAddEmbeddings, describeStage, stagePercent, stagesMayChange, unfinishedStage, wasStopped, type IndexStage } from '../utils/indexStages';
+import { canAddEmbeddings, describeStage, readyNote, stagePercent, stagesMayChange, unfinishedStage, wasStopped, type IndexStage } from '../utils/indexStages';
 import { toastMessage } from '../composables/useToasts';
 
 const props = defineProps<{
@@ -300,7 +300,7 @@ const tabs = computed(() => [
                 <button v-else-if="wasStopped(stagesOf(rev))" type="button" class="kb-btn" :disabled="continuing[rev.revision_id]" title="Complete the index from where it stopped" @click="continueIndex(rev)"><Play aria-hidden="true" />Continue</button>
                 <button v-if="isIndexing(rev)" type="button" class="kb-btn" :disabled="cancelling[rev.revision_id]" title="Stop indexing this revision" @click="cancelIndex(props.projectId, rev.revision_id)"><X aria-hidden="true" />Cancel</button>
                 <span v-if="isIndexing(rev)" class="kb-tag" data-tone="warn"><LoaderCircle class="kb-spin-live" aria-hidden="true" />{{ progressOf(rev).percent }}%</span>
-                <span v-else-if="rev.indexed && improvingStage(rev)" class="kb-tag" data-tone="ok"><Check aria-hidden="true" />Usable, improving</span>
+                <span v-else-if="rev.indexed && improvingStage(rev)" class="kb-tag" data-tone="ok"><Check aria-hidden="true" />Ready to use</span>
                 <span v-else-if="rev.indexed" class="kb-tag" data-tone="ok"><Check aria-hidden="true" />Indexed</span>
                 <span v-else class="kb-tag" data-tone="warn"><TriangleAlert aria-hidden="true" />{{ rev.vectors_missing ? 'Data missing' : rev.state === 'failed' ? (rev.error_code === 'indexing_cancelled' ? 'Cancelled' : 'Failed') : 'Not indexed' }}</span>
               </span>
@@ -310,7 +310,8 @@ const tabs = computed(() => [
               </div>
               <div v-else-if="stageNote(rev)" class="kb-progress-row">
                 <div v-if="improvingStage(rev)" class="kb-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="stagePercent(improvingStage(rev)!)" :aria-label="describeStage(improvingStage(rev)!)"><span :style="{ width: stagePercent(improvingStage(rev)!) + '%' }"></span></div>
-                <span class="kb-progress-label">{{ stageNote(rev) }}</span>
+                <span v-if="readyNote(stagesOf(rev))" class="kb-progress-label">{{ readyNote(stagesOf(rev)) }}</span>
+                <span class="kb-progress-label"><template v-if="improvingStage(rev)">Background step · </template>{{ stageNote(rev) }}</span>
               </div>
             </li>
           </ul>

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ref } from 'vue';
 import type { ScopeProject } from '../src/composables/useProjectScope';
-import { canAddEmbeddings, describeStage, stagePercent, stagesMayChange, unfinishedStage, wasStopped, type IndexStage } from '../src/utils/indexStages';
+import { canAddEmbeddings, describeStage, readyNote, stagePercent, stagesMayChange, unfinishedStage, wasStopped, type IndexStage } from '../src/utils/indexStages';
 import { mountView, renderView } from './viewHarness';
 
 // The view polls while a stage runs; its timer must not keep the test process alive.
@@ -48,13 +48,23 @@ test('a stage is described by its count, and by why it stands still', () => {
 
 test('a revision without its embeddings shows as usable, with progress and a way to stop', async () => {
   const html = await renderView(VIEW, options([stage('running')]).view);
-  assert.match(html, /Usable, improving/);
+  assert.match(html, /Ready to use/);
+  assert.match(html, /Indexing is done: you can use search and chat now/);
   assert.match(html, /Embeddings: 120 of 13,383/);
   assert.match(html, /<\/svg>Stop<\/button>/);
 
   const finished = await renderView(VIEW, options([stage('complete', 13383)]).view);
   assert.match(finished, /<\/svg>Indexed<\/span>/);
-  assert.doesNotMatch(finished, /Embeddings|Usable, improving/);
+  assert.doesNotMatch(finished, /Embeddings|Ready to use|Indexing is done/);
+});
+
+test('the note names what is incomplete during each background step', () => {
+  assert.match(readyNote([stage('running')]), /search by meaning is incomplete/);
+  assert.match(readyNote([{ ...stage('running'), stage: 'references' }]), /callers and references can be missing/);
+  assert.equal(readyNote([stage('complete', 13383)]), '');
+  assert.equal(readyNote([stage('failed')]), '');
+  assert.match(readyNote([{ ...stage('partial', 2804), stage: 'references' }]), /nothing is running/);
+  assert.equal(readyNote([stage('partial', 120, 'cancelled')]), '');
 });
 
 test('references are shown before the embeddings that wait for them', async () => {
