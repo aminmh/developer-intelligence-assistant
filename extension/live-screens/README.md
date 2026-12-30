@@ -20,14 +20,18 @@ Two tools for local development, neither of which changes the project under test
 API operations its requests call. Operations need an API contract attached to the project. Screens that show the component
 only through a dialog opened from code are not known; the panel names those components instead.
 
-**This page now** measures LCP, INP and CLS of the visit that is going on, on any site, also one you do not track. After an edit,
-press **Reload and measure again**: the page loads again and the inspector returns to the same component, about a
-second after the page has loaded, because its own text would otherwise hide the page's LCP. LCP exists for a full page
-load only. For INP, turn off **Selecting** and use the page; INP is the slowest press or key since the visit began. Presses on the
-inspector and its own movements are left out. Nothing is stored or sent.
+The **Performance** tab has two parts. The panel stays on the tab you chose, for the next component and after a reload.
 
-**Screens it appears on** shows how those screens perform, with the figures of the UI map's Live tab: views, LCP, INP and CLS.
-The page you are on comes first. The figures are for the whole screen, not for the component, and count completed views only. They need the Runtime module, and views that were recorded: see "Live screens" below.
+**This page now** measures LCP, INP and CLS of the visit that is going on, on any site, also one you do not track. The white dot
+on each scale is this visit; the thin line is the usual value of the page, from recorded views. After an edit, press **Reload and
+measure**: the page loads again and the inspector returns to the same component, about a second after the page has loaded,
+because its own text would otherwise hide the page's LCP. LCP exists for a full page load only. For INP, turn off **Selecting**
+and use the page; INP is the slowest press or key since the visit began. Presses on the inspector and its own movements are left
+out. Nothing of this visit is stored or sent.
+
+**Other screens it appears on** has the recorded LCP, INP and CLS of those screens, as in the UI map's Live tab. Recorded figures
+are for the whole screen, not for the component, and count completed views only. They need the Runtime module, and views that were
+recorded: see "Live screens" below.
 
 **Requests** names the back-end code that answers each request: the controller method, its file and line. The back end is the
 project that provides or owns the API contract this front end uses, or one linked under API contracts. The token must be

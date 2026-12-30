@@ -115,14 +115,13 @@
     return { operations: (Array.isArray(operations) ? operations : []).slice(0, 100).map((item) => ({ operation: String(item?.operation || ''), contract: String(item?.contract || '') })) };
   }
 
-  /** Live's figures for the screens a component is on, the page's own screen first. */
-  async function screensOf({ project, map, current }, { id, place, picked }) {
+  /** Live's figures for the page's own screen and for the others a component is on. */
+  async function screensOf({ project, map, current }, { id, place }) {
     const detail = root.IndexrMatch.detail(map, id);
     if (!detail) throw new Error('That component is no longer in the UI map.');
     const { screens } = detail.impact;
     const here = root.IndexrScreens.screenAt(map, root.IndexrScreens.viewPath(place?.path, place?.hash, place?.base));
-    const shown = here && (picked === true || screens.includes(here)) ? here : null;   // a picked component is on this page, even when the map cannot tell
-    if (!screens.length && !shown) return { state: 'unknown' };
+    if (!screens.length && !here) return { state: 'unknown' };
     const key = `${current.address}|${project}`;
     let entry = metrics.get(key);
     if (!entry || Date.now() - entry.at > METRICS_TTL) {
@@ -135,7 +134,7 @@
       if (error.code === 'module_disabled') return { state: 'off', reason: error.message };
       throw error.status === 404 ? new Error('This Developer Assistant does not give the extension screen metrics yet. Update it.') : error;
     }
-    return { ...root.IndexrScreens.summary(answer, screens, shown), shared: (map.workspace_apps || []).length > 1 };
+    return { ...root.IndexrScreens.summary(answer, screens, here), shared: (map.workspace_apps || []).length > 1 };
   }
 
   /** The back-end code behind every request of the project, asked for once per map: the same for each application of it. */

@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { viewPath, screenAt, summary } = require('./screens.js');
+const { viewPath, screenAt, vitals, summary } = require('./screens.js');
 const collector = require('../collector.js');
 
 const map = (...paths) => ({ routes: paths.map((path) => ({ path })) });
@@ -29,16 +29,18 @@ test('an address is named by its most specific route, as the helper does', () =>
 const screen = (route, more = {}) => ({ route, views: 4, last_view: '2026-12-30 10:00:00.123456789', poor_share: 0, lcp_p75_ms: 1200, inp_p75_ms: 90, cls_p75: 0.01, ...more });
 const answer = (screens, more = {}) => ({ available: true, window_hours: 24, truncated: false, screens, ...more });
 
-test("the page's screen comes first, then the others as Live orders them, and screens without views are counted", () => {
-  const found = summary(answer([screen('/slow'), screen('/elsewhere'), screen('/orders'), screen('/orders/:id')]), ['/orders', '/orders/:id', '/slow', '/never'], '/orders/:id');
-  assert.deepEqual(found.rows.map((row) => [row.path, row.here]), [['/orders/:id', true], ['/slow', false], ['/orders', false]]);
-  assert.deepEqual([found.state, found.hours, found.quiet, found.counted], ['ready', 24, 1, null]);
-  assert.equal(found.rows[0].last, Date.UTC(2026, 11, 30, 10, 0, 0, 123));
+test("the page's screen stands apart; the others with views come as Live orders them, then those without", () => {
+  const found = summary(answer([screen('/slow'), screen('/elsewhere'), screen('/orders'), screen('/orders/:id')]), ['/never', '/orders', '/orders/:id', '/slow'], '/orders/:id');
+  assert.deepEqual([found.state, found.hours, found.counted, found.page.path, found.page.views], ['ready', 24, null, '/orders/:id', 4]);
+  assert.deepEqual(found.rows.map((row) => [row.path, row.views]), [['/slow', 4], ['/orders', 4], ['/never', 0]]);
+  assert.equal(found.page.last, Date.UTC(2026, 11, 30, 10, 0, 0, 123));
 });
 
-test("the page's screen is listed without views, also when the map does not lead the component to it", () => {
-  const { rows, quiet } = summary(answer([screen('/orders')]), [], '/dialogs');
-  assert.deepEqual([rows.map((row) => [row.path, row.views, row.vitals]), quiet], [[['/dialogs', 0, []]], 0]);
+test("the page's screen has its figures also when the map does not lead the component to it, and may have no views", () => {
+  assert.equal(summary(answer([screen('/dialogs')]), ['/orders'], '/dialogs').page.views, 4);
+  const { page, rows } = summary(answer([screen('/orders')]), [], '/dialogs');
+  assert.deepEqual([page.path, page.views, page.vitals.map((item) => item.text), rows], ['/dialogs', 0, ['–', '–', '–'], []]);
+  assert.equal(summary(answer([screen('/orders')]), ['/orders'], null).page, null);
 });
 
 test('figures are graded as in the Live tab, and one that was not measured is a dash', () => {
@@ -47,6 +49,12 @@ test('figures are graded as in the Live tab, and one that was not measured is a 
     [['LCP', '4.8 s', 'poor'], ['INP', '201 ms', 'fair'], ['CLS', '0', 'good']],
     [['LCP', '–', null], ['INP', '200 ms', 'good'], ['CLS', '0.25', 'poor']]]);
   assert.deepEqual(rows.map((row) => row.poor), [33, 0]);
+});
+
+test('the place on the scale lies in the part of its grade', () => {
+  const at = (lcp) => vitals({ lcp })[0].at;
+  assert.deepEqual([0, 1250, 2500, 3250, 4000, 6000, 8000, 60000].map(at), [0, 16.7, 33.3, 50, 66.7, 83.3, 100, 100]);
+  assert.equal(at(null), null);
 });
 
 test('no views, no answer and a cut-off answer are told apart', () => {
