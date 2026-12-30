@@ -151,6 +151,19 @@ def test_index_config_and_server_argv(tmp_path, monkeypatch):
     assert result["status"] == "unavailable" and "not enabled" in result["reason"]
 
 
+def test_index_run_starts_the_server_with_the_interpreter_arguments(monkeypatch):
+    import lsp.indexer as indexer
+    from lsp import registry as live
+
+    seen = {}
+    monkeypatch.setattr(indexer, "index_workspace",
+                        lambda root, adapter, argv, *rest, **kwargs: seen.update(argv=argv) or {"status": "complete"})
+    live.index_workspace("php", "/nowhere")
+    extra = [str(arg) for arg in live.index_config("php")["interpreter_args"]]
+    plain = live.server_argv("php")
+    assert "opcache.enable_cli=1" in extra and seen["argv"] == [plain[0], *extra, *plain[1:]]
+
+
 def test_live_config_enables_php_indexing_with_limits():
     from lsp import registry as live
 
