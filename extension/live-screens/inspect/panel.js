@@ -56,9 +56,41 @@
     .problem .mono b { color: #fecdd3; }
     .problem.better .mono b { color: #a7f3d0; }
     .good { color: #a7f3d0; font-size: 12px; }
-    .fair { color: #fcd34d; }
-    .poor { color: #fda4af; }
-    .figures { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; }
+    .fair { color: #fcd34d; font-size: 12px; }
+    .poor { color: #fda4af; font-size: 12px; }
+    [hidden] { display: none !important; }
+    .tabs { display: flex; gap: 20px; margin: 6px -14px 18px; padding: 0 14px; border-bottom: 1px solid rgb(148 163 255 / .16); }
+    .tab { height: auto; margin-bottom: -1px; padding: 9px 0 12px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: #94a0b8; font-size: 13px; }
+    .tab:hover { border-color: rgb(148 163 255 / .4); }
+    .tab[aria-selected="true"] { border-color: #67e8f9; color: #fff; }
+    [role="tabpanel"] > h3:first-child { margin-top: 0; }
+    .lead { display: flex; align-items: flex-end; gap: 10px; }
+    .lead > :first-child { flex: 1; min-width: 0; }
+    .lead b { font-weight: 600; }
+    .lead button { flex: none; }
+    .metric { padding: 10px 0; }
+    .metric + .metric { border-top: 1px solid rgb(148 163 255 / .16); }
+    .big { flex: none; font-size: 22px; line-height: 1.15; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .none { color: #94a0b8; }
+    .scale { position: relative; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 3px; height: 6px; margin: 9px 0 6px; }
+    .scale i { border-radius: 3px; background: rgb(52 211 153 / .55); }
+    .scale i:nth-child(2) { background: rgb(251 191 36 / .55); }
+    .scale i:nth-child(3) { background: rgb(251 113 133 / .55); }
+    .dot { position: absolute; top: -5px; width: 16px; height: 16px; margin-left: -8px; border: 3px solid #0d1224; border-radius: 50%; background: #fff; box-shadow: inset 0 0 0 2px currentColor; transition: left .35s; }
+    .tick { position: absolute; top: -5px; width: 2px; height: 16px; margin-left: -1px; border-radius: 1px; background: #c6cfe2; }
+    .key { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+    .key > span { display: inline-flex; align-items: center; gap: 7px; }
+    .key .sample { position: static; margin: 0; }
+    .key .dot { width: 8px; height: 8px; border: 0; box-shadow: none; }
+    .key .tick { height: 12px; }
+    hr { height: 1px; margin: 12px 0 11px; border: 0; background: rgb(148 163 255 / .16); }
+    table { width: 100%; margin-top: 9px; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
+    th { padding: 0 0 6px; color: #94a0b8; font-size: 11px; font-weight: 400; text-align: right; }
+    td { padding: 9px 0; border-top: 1px solid rgb(148 163 255 / .16); font-size: 13px; font-weight: 600; text-align: right; vertical-align: top; }
+    td[class] { font-size: 13px; }
+    th:first-child, td:first-child { width: 40%; padding-right: 8px; font-weight: 400; text-align: left; }
+    small { display: block; font-size: 11px; font-weight: 400; }
+    @media (prefers-reduced-motion: reduce) { .dot { transition: none; } }
     a { color: #a5f3fc; }
     details { margin-top: 4px; }
     summary { cursor: pointer; }
@@ -271,52 +303,100 @@
   const inPanel = (rect) => { const own = panel.getBoundingClientRect(); return rect.left >= own.left - SHADOW && rect.right <= own.right + SHADOW; };
   const visit = globalThis.IndexrVisit.watch(window, { inPanel, own: (event) => ours(event) || (selecting && !event.type.startsWith('key')), changed: () => drawVisit(),
     path: (url = location) => globalThis.IndexrScreens.viewPath(url.pathname, url.hash, basePath()) });
-  const visitNow = h('div');                                                // redrawn while the button below it stays: a press on it must not be lost
-  const visitPlace = h('div', { 'aria-live': 'off' }, visitNow, h('div', { class: 'row gap' },
-    h('button', { type: 'button', title: 'Loads the page again and brings the inspector back', onclick: () => reload() }, 'Reload and measure again')));
-  let drawn = '';
+  const GRADES = { good: 'good', fair: 'needs improvement', poor: 'poor' };
+  const pagePath = () => globalThis.IndexrScreens.viewPath(location.pathname, location.hash, basePath());
+  /** One figure of this visit on a scale from good to poor, with the usual one of the page as a thin line. Its nodes stay, so the dot moves. */
+  const metric = (title, name) => {
+    const note = h('div', { class: 'dim' }), value = h('div', { class: 'big' }), dot = h('span', { class: 'dot' }), tick = h('span', { class: 'tick' }), usual = h('div', { class: 'dim' });
+    const place = (node, vital) => { node.hidden = !vital?.grade; if (vital?.grade) node.style.left = `${Math.min(98, Math.max(2, vital.at))}%`; };
+    return {
+      node: h('div', { class: 'metric' }, h('div', { class: 'lead' }, h('div', null, h('b', null, title), ' ', h('span', { class: 'dim' }, name), note), value),
+        h('div', { class: 'scale', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), tick, dot), usual),
+      draw(vital, hint, recorded) {
+        value.textContent = vital.text;
+        value.className = `big ${vital.grade || 'none'}`;
+        note.textContent = vital.grade ? GRADES[vital.grade][0].toUpperCase() + GRADES[vital.grade].slice(1) : hint;
+        note.className = vital.grade || 'dim';
+        dot.className = `dot ${vital.grade || ''}`;
+        place(dot, vital);
+        place(tick, recorded);
+        usual.textContent = recorded?.grade ? `Usually ${recorded.text}${recorded.grade === 'good' ? '' : `, ${GRADES[recorded.grade]}`}` : '';
+        usual.hidden = !recorded?.grade;
+      },
+    };
+  };
+  const metrics = [metric('Loading', 'LCP'), metric('Response', 'INP'), metric('Stability', 'CLS')];
+  const visitPath = h('div', { class: 'dim mono' });
+  const visitPlace = h('div', { 'aria-live': 'off' }, h('div', { class: 'lead' }, h('div', null, h('b', null, 'This page now'), visitPath),
+    h('button', { type: 'button', title: 'Loads the page again and brings the inspector back', onclick: () => reload() }, '↻ Reload and measure')), metrics.map((item) => item.node));
+  let drawn = '', page = null, measured = pagePath(), readMetrics = () => {};      // `page`: the recorded figures of the page's own screen
   function drawVisit() {
+    if (measured !== pagePath()) { measured = pagePath(); page = null; readMetrics(); }
     const now = visit.read();
     const vitals = globalThis.IndexrScreens.vitals(now);
-    const state = JSON.stringify([now.since, vitals, selecting]);
+    const state = JSON.stringify([now.since, vitals, selecting, page, measured]);
     if (state === drawn) return;
     drawn = state;
-    const missing = [now.lcp === null && (now.since === 'load' ? 'The browser reported no LCP.' : 'LCP is measured on a full page load only.'), now.inp === null && `INP needs a press or a key on the page${selecting ? ': turn off Selecting first' : ''}.`].filter(Boolean);
-    visitNow.replaceChildren(h('div', { class: 'dim' }, now.since === 'opened' ? 'This visit, since the inspector opened' : 'This visit so far'), figures(vitals),
-      ...(missing.length ? [h('div', { class: 'dim' }, missing.join(' '))] : []));
+    visitPath.textContent = `${page?.path || measured}${now.since === 'opened' ? ' · since the inspector opened' : ''}`;
+    const hints = [now.since === 'load' ? 'Not reported by the browser' : 'Measured on a full page load only', selecting ? 'Turn off Selecting and use the page' : 'Press or type on the page', 'Not measured by this browser'];
+    metrics.forEach((item, index) => item.draw(vitals[index], hints[index], page?.views ? page.vitals[index] : null));
   }
 
-  /** Live's figures for the screens the component is on, filled in after the details show. `picked`: it is on this page. */
-  const figures = (vitals) => h('div', { class: 'figures' }, vitals.map((vital) => h('span', { title: vital.grade ? null : 'Not measured' }, h('span', { class: 'dim' }, `${vital.name} `),
-    h('b', { class: vital.grade }, vital.text), vital.grade && vital.grade !== 'good' && h('span', { class: vital.grade }, ` ${GRADES[vital.grade]}`))));
-  const GRADES = { good: 'good', fair: 'needs improvement', poor: 'poor' };
-  function screenMetrics(item, picked) {
-    if (!item.impact.screens.length && !picked) return null;
-    const place = h('div', null, h('h3', null, 'Screens it appears on'), h('p', { class: 'dim' }, 'Reading the screen metrics…'));
-    const say = (...lines) => place.replaceChildren(place.firstChild, ...lines.flat().filter(Boolean));
-    ask({ type: 'inspect:screens', id: item.id, place: { path: location.pathname, hash: location.hash, base: basePath() }, picked }).then((reply) => {
-      if (!place.isConnected) return;
-      const dim = (...text) => h('p', { class: 'dim' }, ...text);
-      const period = reply.hours ? ` in the last ${plural(reply.hours, 'hour')}` : '';
-      if (reply.error) return say(dim(`The screen metrics could not be read: ${reply.error}`));
-      if (reply.state === 'unknown') return place.remove();
-      if (reply.state === 'off') return say(dim(`There are no screen metrics. ${reply.reason}`));
-      if (reply.state === 'unavailable') return say(dim(`The screen metrics could not be read: ${reply.reason}`));
-      if (reply.state === 'empty') return say(dim(`No screen views${period || ' yet'}. To record them, register this address in the UI map's Live tab, then press "Track this site" in the extension.`));
-      const row = (screen) => h('li', null, h('div', null, h('span', { class: 'mono' }, screen.path), screen.here && h('span', { class: 'dim' }, ' · this page')),
-        screen.views ? [figures(screen.vitals),
-        h('div', { class: 'dim' }, plural(screen.views, 'view'), screen.last && ` · last one ${ago(screen.last)}`, screen.poor > 0 && ` · ${screen.poor}% poor`)]
-          : h('div', { class: 'dim' }, `No views${period}.`));
-      const list = h('ul');
-      const more = h('button', { type: 'button', class: 'chip gap', onclick: () => { list.replaceChildren(...reply.rows.map(row)); more.remove(); } }, `Show all ${reply.rows.length}`);
-      list.append(...reply.rows.slice(0, 4).map(row));
-      say(reply.rows.length > 0 && list, reply.rows.length > 4 && more,
-        reply.quiet > 0 && dim(`${reply.rows.length ? `${plural(reply.quiet, 'other screen')} had` : `Its ${plural(reply.quiet, 'screen')} had`} no views${period}.`),
-        reply.rows.some((screen) => screen.views) && dim(`Completed views${period}, for the whole screen and not for this component alone. Three in four views were at least this good.`,
-          ' They can include views from before your latest change.', reply.counted && ` Only the project's latest ${reply.counted} views are counted.`,
-          reply.shared && ' Applications of this workspace that have the same route share its figures.'));
-    });
-    return place;
+  /** The Performance tab: this visit, then Live's figures for the component's other screens, filled in when they are read. */
+  function performanceOf(item) {
+    const key = h('div', { class: 'key dim' }), rest = h('div');
+    readMetrics = () => {
+      if (!rest.isConnected) return;
+      const path = pagePath();
+      key.replaceChildren('Reading the recorded views…');
+      ask({ type: 'inspect:screens', id: item.id, place: { path: location.pathname, hash: location.hash, base: basePath() } }).then((reply) => {
+        if (!rest.isConnected || path !== pagePath()) return;              // another component or screen is asked for by now
+        page = reply.page || null;
+        drawVisit();
+        const period = reply.hours ? ` in the last ${plural(reply.hours, 'hour')}` : '';
+        key.replaceChildren(...(page?.views ? [h('span', null, h('span', { class: 'dot sample' }), 'This visit'), h('span', null, h('span', { class: 'tick sample' }), `Usual, from ${plural(page.views, 'view')}${period}`)]
+          : page ? [`No recorded views of this page${period}.`] : []));
+        const message = (title, text) => [h('hr'), h('b', null, title), h('p', { class: 'dim' }, text)];
+        if (reply.error) return rest.replaceChildren(...message('Recorded views could not be read', reply.error));
+        if (reply.state === 'unknown') return rest.replaceChildren();
+        if (reply.state === 'off') return rest.replaceChildren(...message('No recorded views', reply.reason));
+        if (reply.state === 'unavailable') return rest.replaceChildren(...message('Recorded views could not be read', reply.reason));
+        if (reply.state === 'empty') return rest.replaceChildren(...message(`No recorded views${period || ' yet'}`, 'Register this address in the UI map\'s Live tab, then press "Track this site" in the extension.'));
+        const cell = (vital) => h('td', { class: vital.grade || 'none' }, vital.text, vital.grade && vital.grade !== 'good' && h('small', null, vital.grade === 'poor' ? 'poor' : 'needs work'));
+        const row = (screen) => h('tr', null, h('td', null, h('span', { class: 'mono' }, screen.path), h('small', { class: 'dim' }, screen.views ? plural(screen.views, 'view') : 'No views')), screen.vitals.map(cell));
+        const rows = h('tbody', null, reply.rows.slice(0, 4).map(row));
+        const more = reply.rows.length > 4 && h('button', { type: 'button', class: 'gap', onclick: () => { rows.replaceChildren(...reply.rows.map(row)); more.remove(); } }, `Show all ${reply.rows.length}`);
+        const about = [page?.views && `This page: ${plural(page.views, 'view')}${page.last ? `, the last one ${ago(page.last)}` : ''}${page.poor ? `, ${page.poor}% of them poor` : ''}.`,
+          `The recorded figures describe the whole screen, not this component alone. Usual means that three in four completed views${period} were at least this good. Views from before your latest change can be included.`,
+          reply.counted && `Only the project's latest ${reply.counted} views are counted.`, reply.shared && 'Applications of this workspace that have the same route share its figures.'].filter(Boolean).join(' ');
+        rest.replaceChildren(...[h('hr'), reply.rows.length > 0 && h('b', null, 'Other screens it appears on'),
+          reply.rows.length > 0 && h('table', null, h('thead', null, h('tr', null, ['Screen', 'LCP', 'INP', 'CLS'].map((name) => h('th', { scope: 'col' }, name)))), rows), more,
+          h('details', { class: 'gap' }, h('summary', { class: 'dim' }, 'About these figures'), h('p', { class: 'dim' }, about))].filter(Boolean));
+      });
+    };
+    return [visitPlace, key, rest];
+  }
+
+  /** Two views of one component. The chosen one stays for the next component, and after a reload. */
+  let tab = 'details';
+  function tabs(details, fill) {
+    const panes = { details: h('div', { role: 'tabpanel', id: 'details', 'aria-labelledby': 'tab-details' }, details), performance: h('div', { role: 'tabpanel', id: 'performance', 'aria-labelledby': 'tab-performance' }) };
+    const names = Object.keys(panes);
+    const buttons = names.map((name) => h('button', { type: 'button', class: 'tab', role: 'tab', id: `tab-${name}`, 'aria-controls': name, onclick: () => choose(name) }, name[0].toUpperCase() + name.slice(1)));
+    function choose(name) {
+      tab = name;
+      names.forEach((other, index) => { panes[other].hidden = other !== name; buttons[index].setAttribute('aria-selected', String(other === name)); buttons[index].tabIndex = other === name ? 0 : -1; });
+      if (name === 'performance' && !panes.performance.firstChild) { panes.performance.append(...fill()); readMetrics(); }
+      if (view.name === 'detail') { view.tab = name; keep(); }
+    }
+    const onArrow = (event) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      const next = names.length - 1 - names.indexOf(tab);                  // there are two
+      choose(names[next]);
+      buttons[next].focus();
+    };
+    return { nodes: [h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'About this component', onkeydown: onArrow }, buttons), panes.details, panes.performance], start: () => choose(tab) };
   }
 
   /** What the page says about its own application, read from its root element before anything is picked. */
@@ -794,15 +874,17 @@
 
   function showDetail(item, notes, index, element) {
     const pressed = about(element) || null;
-    show(h('h2', null, item.name), h('p', { class: 'mono' }, `${item.file}:${item.line}`, item.selector ? ` · <${item.selector}>` : ''),
-      item.other_apps.length > 0 && h('p', { class: 'dim' }, `Also in ${item.other_apps.join(', ')}.`), notes, handOff(item, pressed), problemsOf(item), askBox(item, pressed), around(item.id, index),
-      h('h3', null, 'If you change it'), reach(item), item.requests.length > 0 && operations(item), section('This page now', visitPlace), screenMetrics(item, index !== undefined),
+    const shown = tabs([handOff(item, pressed), problemsOf(item), askBox(item, pressed), around(item.id, index),
+      h('h3', null, 'If you change it'), reach(item), item.requests.length > 0 && operations(item),
       item.routes.length > 0 && item.routes.length < item.impact.screens.length && section('Its own routes', h('div', { class: 'row' }, item.routes.map((path) => h('span', { class: 'chip' }, path)))),
       section('Uses', chips(item.uses), 'No project components.'),
       section('Used by', chips(item.used_by), 'No other component.'),
       section('Stores and services', item.stores.length ? h('ul', null, item.stores.map((store) => h('li', null, h('b', null, store.name), h('span', { class: 'dim' }, ` · ${store.kind} · ${store.at}`)))) : null, 'None.'),
-      requests(item));
-    view = before = { name: 'detail', id: item.id };
+      requests(item)].flat(), () => performanceOf(item));
+    show(h('h2', null, item.name), h('p', { class: 'mono' }, `${item.file}:${item.line}`, item.selector ? ` · <${item.selector}>` : ''),
+      item.other_apps.length > 0 && h('p', { class: 'dim' }, `Also in ${item.other_apps.join(', ')}.`), notes, shown.nodes);
+    view = before = { name: 'detail', id: item.id, tab };
+    shown.start();
     keep();
   }
 
@@ -923,6 +1005,6 @@
   document.dispatchEvent(new CustomEvent('indexr-watch', { detail: 'start' }));
   connected.then(async () => {
     const last = await resumed;
-    if (last && view.name === 'intro' && !project.error) { changed(); if (last.name === 'detail') await open(last.id); else if (last.name === 'problems' || problems.length) showProblems(); }
+    if (last && view.name === 'intro' && !project.error) { changed(); if (last.name === 'detail') { tab = last.tab === 'performance' ? last.tab : 'details'; await open(last.id); } else if (last.name === 'problems' || problems.length) showProblems(); }
   });
 })();

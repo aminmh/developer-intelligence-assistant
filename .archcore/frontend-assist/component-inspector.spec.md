@@ -52,15 +52,15 @@ Not covered: production and staging builds, Vue 2, elements inside frames, and t
 23. WHILE no token is saved, the popup MUST offer the address in `connection.json`, else the one the helper gives, else `http://localhost:3000`.
 24. WHEN a token is saved, the popup MUST offer the indexed projects that token can read as a list.
 25. IF the saved project is not in that list, THEN the popup MUST keep it selected and say it was not found.
-26. WHEN a component is shown, the panel MUST list, after the rest of the details, the screens of clause 13 that have views, each with its number of views, its last view, and its LCP, INP and CLS. A figure that is not good MUST also carry its grade in words, not by color alone. Thresholds: those of the Live tab (@web/src/utils/uiMap.ts).
-27. WHEN the page's address matches a route of the UI map, the panel MUST list that screen first when it is one of clause 13 or the component was picked on the page, also when it has no views. The match MUST follow the rules by which the helper names views (@api/Python-Service/app/projects/frontend/route_match.py).
+26. WHEN a component is shown, the panel MUST offer two tabs, Details and Performance. Performance MUST list the screens of clause 13 other than the page's own, each with its number of views, LCP, INP and CLS, those with views first. A figure that is not good MUST also carry its grade in words, not by color alone. Thresholds: those of the Live tab (@web/src/utils/uiMap.ts).
+27. WHEN the page's address matches a route of the UI map, Performance MUST show the recorded figures of that screen beside those of the current visit (clause 31), and say so when it has no views. The match MUST follow the rules by which the helper names views (@api/Python-Service/app/projects/frontend/route_match.py).
 28. WHEN figures are shown, the panel MUST name their time window and say that they are for the whole screen, that only completed views count, and that views from before the latest change can be included. Rationale: they are no measurement of the component or of the last edit.
 29. WHEN the service left older views out, the panel MUST say how many views are counted.
 30. WHEN a figure was not measured, the panel MUST show a dash, not 0. The panel MUST NOT show an error count. Rationale: the extension does not record errors, so 0 would mean "not measured".
-31. WHEN a component is shown, the panel MUST show LCP, INP and CLS of the visit that is going on, measured in the page (@extension/live-screens/inspect/visit.js), with the thresholds of clause 26. It MUST NOT store or send them.
+31. WHEN Performance is shown, the panel MUST show LCP, INP and CLS of the visit that is going on, measured in the page (@extension/live-screens/inspect/visit.js), with the thresholds of clause 26. It MUST NOT store or send them.
 32. WHEN the path changes without a page load, the panel MUST start a new visit without LCP. WHEN the inspector was opened after such a change, the visit MUST count from its opening and the panel MUST say so.
 33. The figures of the visit MUST leave out the inspector's own text, layout shifts and presses, and presses that pick a component.
-34. WHEN the developer reloads the page from the panel, the panel MUST return to the same view. It MUST stay hidden until the page has loaded and shown nothing larger for 1 s, a press or key, or 5 s. Rationale: the browser reports only paints larger than all before, so the panel's text would hide the page's LCP.
+34. WHEN the developer reloads the page from the panel, the panel MUST return to the same component and tab. It MUST stay hidden until the page has loaded and shown nothing larger for 1 s, a press or key, or 5 s. Rationale: the browser reports only paints larger than all before, so the panel's text would hide the page's LCP.
 
 ## Constraints & Invariants
 
