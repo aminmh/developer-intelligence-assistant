@@ -117,6 +117,23 @@ def test_a_server_that_stops_answering_fails_the_run(tmp_path):
     assert out["status"] == "partial", "an answer in between starts the count again"
 
 
+def test_a_class_without_a_name_belongs_to_the_function_around_it(tmp_path):
+    _write_project(tmp_path)
+
+    def symbol(name, kind, line, end, *children):
+        return {"name": name, "kind": kind, "range": {"start": {"line": line, "character": 0}, "end": {"line": end, "character": 9}},
+                "selectionRange": {"start": {"line": line, "character": 4}, "end": {"line": line, "character": 9}},
+                "children": list(children)}
+
+    symbols = {"GreetController.php": [
+        symbol("GreetController", 5, 8, 16, symbol("show", 6, 10, 15)),
+        symbol("class@anonymous", 5, 11, 14, symbol("run", 6, 12, 13))]}
+    out = _index(tmp_path, lambda **kw: FakeServer(tmp_path, references=_default_refs(tmp_path), symbols=symbols, **kw))
+    assert out["status"] == "complete" and "@" not in str(out["definitions"]) + str(out["references"])
+    calls = [r["scope"] for r in out["references"] if r["to_member"] == "execute"]
+    assert calls and all(scope.endswith("GreetController::show") for scope in calls)
+
+
 # --- the program and its isolation ---------------------------------------------------------------------
 
 
