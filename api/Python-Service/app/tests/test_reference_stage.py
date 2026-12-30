@@ -159,6 +159,14 @@ def test_ready_queues_references_then_embeddings(world):
     assert world.registry.claim_stage()[2] == EMBEDDINGS
 
 
+def test_the_source_a_killed_run_left_behind_is_removed(world):
+    left = world.registry.root / "references_killed"
+    (left / "app").mkdir(parents=True)
+    world.index()
+    world.find()
+    assert not list(world.registry.root.glob("references_*"))
+
+
 def test_complete_coverage_replaces_parser_references(world):
     world.index()
     assert world.graph.calls() == {(CALLEE, "php-parser"), (OTHER, "php-parser")}

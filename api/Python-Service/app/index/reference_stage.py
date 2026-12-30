@@ -7,9 +7,11 @@ the stored language-server export within the time its language has left.
 from __future__ import annotations
 
 import logging
+import shutil
 import tempfile
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 from infra.php_tools import extract_zip_safely
@@ -107,6 +109,8 @@ def find_references(registry: Any, storage: Any, project_id: str, source_ref: st
         archive = storage.get_snapshot_archive(archive_key)
         identity = {"project_id": project_id, "commit_sha": snapshot.commit_sha, "revision_id": row["revision_id"],
                     "source_archive_sha256": snapshot.source_archive_sha256}
+        for left in Path(registry.root).glob("references_*"):
+            shutil.rmtree(left, ignore_errors=True)   # source of a run whose process was killed; only one runs at a time
         with tempfile.TemporaryDirectory(prefix="references_", dir=registry.root) as workspace:
             extract_zip_safely(archive, workspace)
             run = _Run(registry, stage, snapshot, identity)
