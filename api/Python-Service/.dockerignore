@@ -23,10 +23,11 @@ env/
 
 **/.env
 **/.env.*
-!app/tests/fixtures/frameworks/laravel/*/.env.example
+!app/tests/fixtures/frameworks/laravel/12/.env.example
+!app/tests/fixtures/frameworks/laravel/13/.env.example
 
-# Local run data written under the bind-mounted app/: never part of an image. On Linux root owns some of it, and a
-# `!**/...` exception in this file would make the build read it and fail.
+# Local run data written under the bind-mounted app/: never part of an image. On Linux root owns some of it, and an
+# exception with a wildcard (`!**/...`) in this file would make the build read it and fail.
 app/data/
 app/downloads/
 app/logs/
