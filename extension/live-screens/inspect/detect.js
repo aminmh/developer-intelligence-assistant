@@ -36,8 +36,16 @@
     for (var i = 0; i < children.length; i += 1) { var found = inSlot(children[i], element, inside); if (found !== null) return found; }
     return null;
   }
+  /** The element's own vnode. After a parent renders again, Vue 3.5 links the root element of a child component to the child's
+   * component vnode, whose `ctx` is the parent. The innermost component still has the element's own vnode as its root. */
+  function vnodeOf(node) {
+    var vnode = node.__vnode;
+    if (!vnode || !vnode.type || typeof vnode.type === 'string') return vnode;
+    var root = node.__vueParentComponent.subTree;
+    return root && root.el === node && typeof root.type === 'string' ? root : null;
+  }
   function vue(node) {
-    var hints = [], seen = [], instance = node.__vnode && node.__vnode.ctx;
+    var hints = [], seen = [], vnode = vnodeOf(node), instance = vnode && vnode.ctx;
     if (!instance) {
       instance = node.__vueParentComponent;
       if (inSlot(instance.subTree, node, false) && instance.vnode && instance.vnode.ctx) instance = instance.vnode.ctx;

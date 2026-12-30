@@ -82,7 +82,8 @@ reloads only on a site you allowed. Saving the connection asks for it; the panel
 prompts were not tested there.
 
 **Tested with** (2026-12-22, Chromium, small sample apps): React 18.3 and 19.3 on Vite, Next.js 16 on Turbopack and webpack,
-Vue 3.4 and 3.5, Svelte 4 and 5, Angular 15, 17 and 22. The fields `detect.js` reads are not public API, so repeat the check
+Vue 3.4 and 3.5, Svelte 4 and 5, Angular 15, 17 and 22. Vue 3.5.41 and 3.5.42 again on 2026-12-30, also
+after a parent component rendered again. The fields `detect.js` reads are not public API, so repeat the check
 when a framework has a new major version.
 
 **Limits**
