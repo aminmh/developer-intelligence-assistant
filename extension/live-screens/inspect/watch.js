@@ -1,4 +1,4 @@
-/* Runs in the page (world MAIN) while the component inspector is open: reports the requests it sends (method, address, status and time)
+/* Runs in the page (world MAIN) while the component inspector is open: reports the requests it sends (method, address, status, time and call stack)
  * and errors that are thrown or logged, as events on the document that only carry strings. It never reads what a request sent. Of a response it
  * reads only a server error's own report (exception, message, file, line), and only when the status is 500 or more. When the
  * developer turned the check of answers on, it also reads JSON answers, and passes on their field names and types: no value. */
@@ -70,7 +70,7 @@
     }
     /** Our own listeners stay out of Angular's zone, so watching a page does not make it render again. */
     function outside(run) { return env.Zone && env.Zone.root ? env.Zone.root.run(run) : run(); }
-    /** An Error made at the call; its stack is only written out if the request fails. */
+    /** An Error made at the call: its stack tells which code sent the request. */
     function here() {
       var limit = env.Error.stackTraceLimit;
       env.Error.stackTraceLimit = 200;                                     // interceptors put many library frames before the component
@@ -80,8 +80,8 @@
     function begin(method, url) { return { method: String(method || 'GET').toUpperCase().slice(0, 10), url: absolute(url).slice(0, 4000), at: Date.now(), t0: env.performance.now(), from: here() }; }
     function end(call, status, text) {
       if (!/^https?:/.test(call.url)) return;
-      if (status && status < 400) { emit({ type: 'ok', method: call.method, url: call.url, status: status, at: call.at, ms: Math.round(env.performance.now() - call.t0) }); return; }
-      emit({ type: 'request', method: call.method, url: call.url, status: status, at: call.at, ms: Math.round(env.performance.now() - call.t0),
+      if (status && status < 400) { emit({ type: 'ok', method: call.method, url: call.url, status: status, at: call.at, start: call.t0, ms: Math.round(env.performance.now() - call.t0), stack: String(call.from.stack || '').slice(0, 40000) }); return; }
+      emit({ type: 'request', method: call.method, url: call.url, status: status, at: call.at, start: call.t0, ms: Math.round(env.performance.now() - call.t0),
              stack: String(call.from.stack || '').slice(0, 40000), server: status >= 500 ? serverError(text) : null });
     }
     /** Whether this answer is to be looked at: the check is on, and the same address was not looked at a moment ago. */

@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { cleanText, cleanUrl, callsOf, describe, requestKey, markOf, sameProblem, worked, isGone, wire } = require('./problems.js');
+const { cleanText, cleanUrl, callsOf, describe, requestKey, requestOf, sendersOf, markOf, sameProblem, worked, isGone, wire } = require('./problems.js');
 const { modulesIn, fileAt, framesOf } = require('./bundle.js');
 
 const MAP = {
@@ -54,6 +54,23 @@ test('a failed request names its component, or asks which one', () => {
   assert.equal(request('/nothing/9').component, null);
   assert.ok(row.key.startsWith(requestKey(MAP, { method: 'GET', url: `${ORIGIN}/api/orders/12` }, ORIGIN)));   // the same request later, with another id
   assert.ok(!shared.key.startsWith(requestKey(MAP, { method: 'GET', url: `${ORIGIN}/api/orders/12` }, ORIGIN)));
+});
+
+test('a request is tied to the component whose code sent it, not to the one that draws it', () => {
+  const at = (file, fn) => ({ file, fn });
+  // Side draws Row, and Row asks for the users while it starts: Side's template is in the stack too.
+  const started = [at('src/api.ts', 'Api.users'), at('src/row.ts', 'RowComponent.ngOnInit'), at('src/side.ts', 'SideComponent_Template')];
+  const found = sendersOf(MAP, { method: 'GET', url: '{apiUrl}/users' }, [started, [at('src/api.ts', 'Api.users'), at('src/side.ts', 'SideComponent_div_0_Template')], []]);
+  assert.deepEqual(found.senders.map((item) => item && item.name), ['RowComponent', null, null]);
+  assert.deepEqual(found.candidates.map((item) => item.name), ['RowComponent', 'SideComponent']);
+  assert.equal(request('/api/users', { frames: started.slice(2) }).component, null);
+  assert.deepEqual(sendersOf(MAP, {}, 'x'), { senders: [], candidates: [] });
+});
+
+test('a failed request is looked up by its trace ID when the back end gave one', () => {
+  const problem = { kind: 'request', call: { method: 'GET', url: '/orders', sure: true }, at: 1, ms: 2, status: 500 };
+  assert.equal(requestOf({ ...problem, trace: 'a'.repeat(32) }).trace, 'a'.repeat(32));
+  assert.ok(!('trace' in requestOf({ ...problem, trace: "a' OR 1" })));
 });
 
 test('only cleaned fields leave the browser', () => {

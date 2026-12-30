@@ -129,7 +129,7 @@ def back_end(monkeypatch):
 
     def ask(url="{api}/orders/{id}", **more):
         return request_evidence("web", method="GET", url=url, status=500, at=AT, ms=400, store=object(), registry=object(), source_resolver=object(),
-                                cache_dir=object(), runtime=Runtime(span("a")), issue_store=Issues(), **more)["back_ends"]
+                                cache_dir=object(), runtime=Runtime({**span("a"), "method": "GET"}), issue_store=Issues(), **more)["back_ends"]
     return ask
 
 
@@ -140,9 +140,29 @@ def test_only_the_route_that_certainly_answers_is_looked_up(back_end):
     assert [row["project_id"] for row in back_end("/api/orders/{id}", only="api")] == ["api"] and back_end("/api/none") == []
 
 
+def test_a_trace_id_finds_the_request_itself(back_end):
+    trace = "a" * 32
+    [api] = back_end("/api/orders/{id}", trace=trace)                                # `billing` cannot have it, so it is not asked
+    assert (api["request"]["trace_id"], api["request"]["matched_by"], api["handler"], api["issues"]) == (trace, "trace", "OrderController@show", [])
+    assert as_lines(api)[0].startswith("The stored request, found by its trace ID: 500")
+    # Not stored: a request that only fits in time is another one, so none is shown, and it is looked for again.
+    api, billing = back_end("/api/orders/{id}", trace="b" * 32)
+    assert api["request"] is None and api["candidates"] == [] and api["retry"] and billing["retry"]
+
+
+def test_a_traced_request_names_its_route_when_the_index_has_no_code_for_it():
+    row = {**span("a", route="/api/new/{x}", status=200), "method": "POST"}
+    assert evidence._handler_of(row, [{"method": "GET", "path": "/api/new/{x}"}])["handler"] == "POST /api/new/{x}"
+    runtime = Runtime(row)
+    assert evidence.request_of_trace("api", "a" * 32, at=AT, runtime=runtime)["route"] == "/api/new/{x}"
+    sql, project, parameters = runtime.asked[0]
+    assert project == "api" and parameters["param_trace"] == "a" * 32 and "sentry" in sql
+    assert evidence.request_of_trace("api", "b" * 32, at=AT, runtime=Runtime(row)) is None
+
+
 def test_what_the_model_reads_has_counts_and_shapes():
     calls = [{"span_id": "1", "operation": "SELECT", "table_ids": ["orders"], "symbol_id": None, "duration_ms": 300, "shape": "select * from orders where id = ?"}]
     lines = as_lines(look(Runtime(span("a"), calls=calls), issue(frame=SHOW["symbols"][0])))
     assert lines[0] == "The stored request, matched by route, status and time: 500 in 412 ms, 1 queries in 300 ms, error type ErrorException"
     assert "select * from orders where id = ?" in lines[1] and lines[2].startswith("Sentry: ErrorException (the same error), 7 times")
-    assert as_lines({"missing": ["x"]}) == [] and evidence._route_key("api/orders/{order?}/") == evidence._route_key("/api/Orders/{id}")
+    assert as_lines({"missing": ["x"]}) == [] and evidence.route_key("api/orders/{order?}/") == evidence.route_key("/api/Orders/{id}")

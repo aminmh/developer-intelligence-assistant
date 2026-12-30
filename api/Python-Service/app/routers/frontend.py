@@ -223,6 +223,24 @@ def read_api_handler(
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.get("/projects/{project_id}/request-usage", summary="When the back-end routes behind a front end's requests were last recorded")
+def read_request_usage(
+    project_id: str,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+) -> dict[str, Any]:
+    from projects.frontend.request_usage import usage_for_project
+
+    if not settings.internal_secret or x_internal_secret != settings.internal_secret:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        validate_project_id(project_id)
+        return usage_for_project(project_id)
+    except UiMapUnavailable as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/projects/{project_id}/request-evidence", summary="What the back end did for one request of a front end")
 def read_request_evidence(
     project_id: str,
@@ -233,6 +251,7 @@ def read_request_evidence(
     ms: Annotated[int, Query(ge=0, le=10**8)] = 0,
     exception: Annotated[str, Query(max_length=300)] = "",
     issues: bool = True,
+    trace: Annotated[str, Query(pattern=r"^([0-9a-f]{32})?$")] = "",
     x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
 ) -> dict[str, Any]:
     """Queries, time and Sentry issues, for each back end that answers the request (spec back-end-evidence-for-page-problems)."""
@@ -242,7 +261,7 @@ def read_request_evidence(
         raise HTTPException(status_code=401, detail="Unauthorized")
     try:
         validate_project_id(project_id)
-        return request_evidence(project_id, method=method, url=url, status=status, at=at, ms=ms, exception=exception, issues=issues)
+        return request_evidence(project_id, method=method, url=url, status=status, at=at, ms=ms, exception=exception, issues=issues, trace=trace)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 

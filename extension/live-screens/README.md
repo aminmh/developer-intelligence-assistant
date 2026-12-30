@@ -36,11 +36,19 @@ recorded: see "Live screens" below.
 **Requests** lists what the page really sent since it loaded, the newest first, with status, time and how often. Requests that
 the component's code can also make, but the page did not send, are folded below it: a shared service often picks one of several
 endpoints while the app runs. For requests from before the inspector opened, the browser knows the address but not the method.
-The browser cannot say which component sent a request, so one made through imports can come from another component. A request
-that is not listed may still be used: apps reuse answers they already have.
+
+**Sent by** names the component whose code sent the request, read from the call stack at the request. When the stack does not
+show it, for example after some RxJS operators, "Probably sent by" names the only component on the page whose code can. A
+request from before the inspector opened has no call stack: reload the page with the inspector open.
+
+**Last recorded**, on the folded endpoints, is when Runtime last had a request to that route, from any page or client, and how
+many. "Not recorded" does not prove that an endpoint is unused.
 
 **Recorded by OpenTelemetry**, under a request, means that Runtime has it for the linked back end. The controller method, duration
-and queries then come from the running back end. It is found by route, status and time, also when the API is on another host.
+and queries then come from the running back end. 
+"Exactly this request" means that the back end gave the page the request's trace ID. The Developer Assistant PHP packages do so
+in development environments, in the `Server-Timing` response header. "Matched by time" means that it was found by route, status
+and time, so another request to that route at the same moment can be taken for it. Both work when the API is on another host.
 When several fit, only their number is given. The first eight are looked up by themselves, the others on a press. This needs
 Runtime set up for the back-end project, and that project linked to the front end under API contracts.
 
@@ -57,7 +65,7 @@ taken out of messages, and what a request sent is never read.
 
 **What the back end did**, on a failed request, shows how long the back end took, its queries (the slowest and the repeated ones)
 and the Sentry issues of the method that answers it. It needs Runtime telemetry or Sentry connected for the back-end project. The
-stored request is found by route, status and time. When several fit, the nearest five are listed, and you open the one you mean.
+stored request is found by its trace ID, or else by route, status and time. When several fit, the nearest five are listed, and you open the one you mean.
 
 **Check answers**, under Problems, finds bugs that raise no error: a field your code reads that the real answer does not have, or
 that has another type than the API contract says. It names the line that reads the field and, if there is one, the field that may be

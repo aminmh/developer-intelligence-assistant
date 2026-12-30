@@ -153,6 +153,20 @@
     return root.IndexrMatch.handlers(loaded.map, id, await answerOf(loaded));
   }
 
+  /** When the routes behind a component's requests were last recorded. The figures move on, so they are kept for a minute. */
+  const usages = new Map();
+  async function usageOf(loaded, id) {
+    const { requests } = await handlersOf(loaded, id);
+    const key = `${loaded.current.address}|${loaded.project}`;
+    let entry = usages.get(key);
+    if (!entry || Date.now() - entry.at > 60_000) {
+      entry = { at: Date.now(), promise: read(loaded.current, `${encodeURIComponent(loaded.project)}/request-usage`) };
+      usages.set(key, entry);
+      entry.promise.catch(() => { if (usages.get(key) === entry) usages.delete(key); });
+    }
+    return { usage: root.IndexrMatch.usage(await entry.promise, requests) };
+  }
+
   /** The operation an address has in the contracts attached to the project, with its schemas and where it comes from; null
    * when no contract has it. Asked for once per map and address. */
   function operationAt({ project, current, entry }, method, address) {
@@ -333,6 +347,8 @@
     if (message.type === 'inspect:handlers') return handlersOf(loaded, message.id);
     if (message.type === 'inspect:problem') return { problem: root.IndexrProblems.describe(map, message.report, origin) };
     if (message.type === 'inspect:seen') return { found: (Array.isArray(message.seen) ? message.seen : []).slice(0, 300).map((entry) => root.IndexrProblems.callsNamed(map, entry?.method, entry?.url)) };
+    if (message.type === 'inspect:senders') return root.IndexrProblems.sendersOf(map, message.call || {}, message.stacks);
+    if (message.type === 'inspect:usage') return usageOf(loaded, message.id);
     if (message.type === 'inspect:worked') return { key: root.IndexrProblems.requestKey(map, message.report || {}, origin) };
     if (message.type === 'inspect:check') return checkAnswer(loaded, message.report);
     if (message.type === 'inspect:evidence') return evidenceOf(loaded, message.problem, message.issues !== false);

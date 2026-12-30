@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { match, detail, impact, appOf, handlers, cleanHints } = require('./match.js');
+const { match, detail, impact, appOf, handlers, usage, cleanHints } = require('./match.js');
 
 const component = (file, name, extra = {}) => ({ id: `${file}#${name}`, file, name, line: 1, uses: [], stores: [], http_calls: [], via_imports: [], ...extra });
 const map = {
@@ -119,10 +119,14 @@ test('in a workspace, the page\'s application is the one that alone contains a c
 test('the code that answers each request is kept in the order the requests are shown', () => {
   const page = { components: [component('p.ts', 'Page', { http_calls: [0, 1], via_imports: [2] })], routes: [], stores: [],
     http_calls: [{ id: 0, method: 'GET', url: '/a', file: 'p.ts', line: 1 }, { id: 1, method: 'GET', url: null, raw: 'x', file: 'p.ts', line: 2 }, { id: 2, method: 'POST', url: '/b', file: 'api.ts', line: 3 }] };
-  const api = { project_id: 'api', available: true, handlers: { 'GET /a': [{ handler: 'A@index', file: 'app/A.php', line: 7 }] } };
+  const api = { project_id: 'api', available: true, handlers: { 'GET /a': [{ handler: 'A@index', route: 'GET /api/a', file: 'app/A.php', line: 7 }] } };
   const found = handlers(page, 'p.ts#Page', { back_ends: [api, { project_id: 'old', available: false, reason: 'Not indexed.' }], hidden: 0 });
-  assert.deepEqual(found.requests, [[{ back_end: 'api', handler: 'A@index', file: 'app/A.php', line: 7, possible: false }], null, []]);   // unknown address, then no route
+  assert.deepEqual(found.requests, [[{ back_end: 'api', route: 'GET /api/a', handler: 'A@index', file: 'app/A.php', line: 7, possible: false }], null, []]);   // unknown address, then no route
   assert.deepEqual([found.state, found.reasons], ['ready', ['old: Not indexed.']]);
+  // When they were last used: only the routes this component's requests lead to.
+  const used = usage({ back_ends: [{ project_id: 'api', available: true, since: 5, window_hours: 168, routes: { 'GET /api/a': { requests: 3, last: 9 }, 'GET /api/pay': { requests: 1, last: 1 } } }, { project_id: 'x', available: false, reason: 'Off.' }] }, found.requests);
+  assert.deepEqual(used.api, { available: true, reason: null, since: 5, hours: 168, routes: { 'GET /api/a': { requests: 3, last: 9 } } });
+  assert.deepEqual([used.x.available, used.x.reason, used.x.routes, usage(null, [])], [false, 'Off.', {}, {}]);
   const state = (answer) => handlers(page, 'p.ts#Page', answer).state;
   assert.deepEqual([state({ back_ends: [] }), state({ back_ends: [], hidden: 1 }), state({ back_ends: [{ available: false }] }), state(null)], ['none', 'hidden', 'unavailable', 'none']);
 });

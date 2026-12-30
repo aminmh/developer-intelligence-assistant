@@ -259,6 +259,10 @@
   const seen = new Map();                                                  // the page's requests since it loaded (called.js)
   let lost = false;                                                        // the browser's own list was full before the inspector opened
   let sent = null;                                                         // the Requests section that is shown now
+  const timings = [];                                                      // trace IDs the back end gave, and answers from inside the browser
+  const timer = new PerformanceObserver((list) => list.getEntries().forEach((entry) => globalThis.IndexrCalled.noteTiming(timings, entry)));
+  try { timer.observe({ type: 'resource', buffered: true }); } catch (error) { /* without it, requests are matched by time */ }
+  const timingOf = (entry) => globalThis.IndexrCalled.timingOf(timings, entry);
   let sorting = 0;
   /** After new requests: finds which of the UI map's they are, and draws the section again. */
   function sentMore() {
@@ -279,12 +283,17 @@
    * be stored yet, so it is looked for again after 5 and 15 seconds. */
   function confirm(row) {
     const { last } = row;
+    const { start } = last;
     const problem = globalThis.IndexrCalled.lookupOf(row);
     const mine = last.proof = { at: last.at, loading: true };
     const current = () => last.proof === mine && host.isConnected && sent?.node.isConnected;
     const read = async (waits) => {
       if (!current()) { if (last.proof === mine) last.proof = null; return; }
-      const reply = await ask({ type: 'inspect:evidence', problem, issues: false });
+      // The browser measures a request when its whole answer has arrived, a moment after the page got it.
+      for (let tries = 0; tries < 4 && !last.earlier && last.start === start && !timingOf(last); tries += 1) await new Promise((resolve) => setTimeout(resolve, 150));
+      const timing = timingOf({ mark: last.mark, start });
+      if (timing?.inside) { Object.assign(mine, { loading: false, inside: true, back_ends: [] }); if (sent?.node.isConnected) sent.draw(); return; }
+      const reply = await ask({ type: 'inspect:evidence', problem: { ...problem, ...(timing?.trace ? { trace: timing.trace } : {}) }, issues: false });
       const again = !reply.error && waits.length > 0 && reply.evidence.back_ends.some((entry) => entry.retry);
       Object.assign(mine, { loading: false, error: reply.error || null, back_ends: reply.evidence?.back_ends || [], hidden: reply.evidence?.hidden || 0, waiting: again });
       if (sent?.node.isConnected) sent.draw();
@@ -293,8 +302,48 @@
     turnToConfirm = turnToConfirm.then(() => read(Date.now() - last.at < 20000 ? [5000, 10000] : []));
   }
 
+  /** Finds which component sent a request, from the call stacks it was sent with. Scripts are read for it, so only for
+   * requests that are shown. */
+  async function findSenders(row, entry) {
+    const open = [...entry.from.values()].filter((item) => !item.asked);
+    open.forEach((item) => { item.asked = true; });
+    const stacks = await Promise.all(open.map((item) => (item.frames ? filesOf(item.frames) : [])));
+    const reply = await ask({ type: 'inspect:senders', call: { method: row.call.method, url: row.call.url }, stacks });
+    if (reply.error) return;
+    open.forEach((item, index) => { item.sender = reply.senders[index] || null; });
+    const all = [...entry.from.values()];
+    entry.senders = [...new Map(all.filter((item) => item.sender).map((item) => [item.sender.id, item.sender])).values()];
+    entry.unknown = all.some((item) => !item.sender);
+    const here = entry.senders.length ? [] : onPage(reply.candidates);
+    entry.probable = here.length === 1 ? here[0] : null;
+    if (sent?.node.isConnected) sent.draw();
+  }
+  function sentBy(row, item) {
+    if (row.fits.some((entry) => entry.senders === undefined)) return null;
+    const name = (one) => (one.id === item.id ? h('b', null, one.name) : h('button', { type: 'button', class: 'chip', onclick: () => open(one.id) }, one.name));
+    const senders = [...new Map(row.fits.flatMap((entry) => entry.senders).map((one) => [one.id, one])).values()];
+    const list = senders.flatMap((one, index) => (index ? [h('span', { class: 'dim' }, 'and'), name(one)] : [name(one)]));
+    const some = row.fits.some((entry) => entry.unknown);
+    if (senders.length) return h('div', { class: 'row' }, h('span', { class: 'dim' }, 'Sent by'), list, some && h('span', { class: 'dim' }, row.fits.some((entry) => entry.earlier) ? '· earlier ones are not known' : 'and code that the call stack does not name'));
+    const probable = row.fits.map((entry) => entry.probable).find(Boolean);
+    if (probable) return h('div', { class: 'row' }, h('span', { class: 'dim' }, 'Probably sent by'), name(probable), h('span', { class: 'dim' }, 'the only one on the page whose code can'));
+    return h('div', { class: 'dim' }, row.last.earlier ? 'Reload the page with the inspector open to see which component sent it.' : 'The call stack does not show which component sent it.');
+  }
+
+  /** When a route was last recorded, whoever called it. */
+  function lastUsed(entry, usage) {
+    const row = usage?.[entry.back_end];
+    const route = row?.available && row.routes[entry.route];
+    if (!route) return null;
+    const days = Math.round(row.hours / 24);
+    const span = days > 1 ? `${days} days` : `${row.hours} hours`;
+    const young = row.since && Date.now() - row.since < row.hours * 3600000 * 0.95;
+    const within = young ? `since the first recorded request on ${new Date(row.since).toLocaleDateString([], { day: 'numeric', month: 'long' })}` : `in the last ${span}`;
+    return h('div', null, route.requests ? [h('b', null, `Last recorded ${ago(route.last)}`), h('span', { class: 'dim' }, ` · ${plural(route.requests, 'request')} ${within}`)] : h('span', { class: 'dim' }, `Not recorded ${within}`));
+  }
+
   /** The back-end code of one request: what OpenTelemetry recorded, else what the code says can answer it. */
-  function answeredBy(row, possible, backEnds) {
+  function answeredBy(row, possible, backEnds, usage) {
     const proof = row?.last.proof;
     const recorded = (proof?.back_ends || []).filter((entry) => entry.request || entry.candidates?.length);
     const code = (entry, lead, ...more) => h('div', { class: 'answer' }, h('span', { class: 'dim' }, lead), h('b', { class: 'mono' }, entry.handler),
@@ -303,15 +352,16 @@
       return recorded.map((entry) => {
         const one = entry.request;
         const facts = one && queries(one).filter(Boolean);
-        return code(entry, '→ ', h('div', { class: 'good', title: 'Found by route, status and time' }, '✓ Recorded by OpenTelemetry', proof.at !== row.last.at && `, sent at ${clockTime(proof.at)}`),
+        return code(entry, '→ ', h('div', { class: 'good' }, '✓ Recorded by OpenTelemetry', one?.matched_by === 'trace' ? h('span', { class: 'dim', title: 'The back end gave this request\'s trace ID to the page' }, ' · exactly this request') : one && h('span', { class: 'dim', title: 'The back end gives no trace ID, so another request to this route at the same moment can be taken for it' }, ' · matched by time'),
+            proof.at !== row.last.at && h('span', { class: 'dim' }, ` · the one sent at ${clockTime(proof.at)}`)),
           one ? h('div', null, result(one)) : h('div', { class: 'dim' }, `${entry.fits} recorded requests of this route fit it in time, so its own figures are not certain.`),
           facts?.length > 0 && h('details', { open: row.last.open, ontoggle: (event) => { row.last.open = event.target.open; } }, h('summary', { class: 'dim' }, 'Its queries'), facts));
       });
     }
-    const lines = !possible ? [] : possible.length ? possible.map((entry) => code(entry, entry.possible ? 'possibly ' : '→ '))
+    const lines = !possible ? [] : possible.length ? possible.map((entry) => code(entry, entry.possible ? 'possibly ' : '→ ', !row && lastUsed(entry, usage)))
       : [h('div', { class: 'dim' }, `No route in ${backEnds.join(' or ')} answers this.`)];
     if (!proof) return row?.sure && globalThis.IndexrCalled.lookupOf(row) ? [...lines, h('div', { class: 'row gap' }, h('button', { type: 'button', class: 'chip', onclick: () => { confirm(row); sent?.draw(); } }, 'Look for it in OpenTelemetry'))] : lines;
-    const say = proof.loading ? ['Looking for it in OpenTelemetry…'] : proof.error ? [`OpenTelemetry data could not be read: ${proof.error}`] : proof.waiting ? ['Not in OpenTelemetry yet. Looking again in a few seconds…']
+    const say = proof.inside ? ['Answered inside the browser, from its cache, so it did not reach the back end.'] : proof.loading ? ['Looking for it in OpenTelemetry…'] : proof.error ? [`OpenTelemetry data could not be read: ${proof.error}`] : proof.waiting ? ['Not in OpenTelemetry yet. Looking again in a few seconds…']
       : !proof.back_ends.length ? [proof.hidden ? 'It is answered by a back end you cannot open in Developer Assistant.' : null]
         : [...new Set(proof.back_ends.flatMap((entry) => entry.missing || []))].map((line) => (/^No stored request/.test(line) ? 'OpenTelemetry has no record of this request.' : line));
     return [...lines, ...say.filter(Boolean).map((line) => h('div', { class: 'dim' }, line))];
@@ -323,7 +373,7 @@
     sent = null;
     if (!item.requests.length) return section('Requests', null, 'This component makes no requests itself or through the modules it imports.');
     for (const entry of seen.values()) if (entry.proof && (entry.proof.at !== entry.at || entry.proof.loading || entry.proof.waiting || entry.proof.error)) entry.proof = null;
-    let handlers = null, unfold = null, automatic = 0;
+    let handlers = null, unfold = null, automatic = 0, usage = null, usageNote = null;
     const status = h('p', { class: 'dim' }, 'Finding the back-end code that answers them. The first time can take a minute…');
     const top = h('div'), rest = h('ul'), restTitle = h('summary', { class: 'dim' });
     const others = h('details', { class: 'gap' }, restTitle, rest);
@@ -331,26 +381,38 @@
     const line = (call, row) => h('li', null, h('div', { class: 'mono' }, h('span', { class: 'method' }, call.method), ` ${call.url}`),
       row && h('div', null, h('span', { class: row.last.status >= 400 ? 'poor' : 'good' }, row.last.status || (row.last.earlier ? 'Sent' : 'No answer')), h('span', { class: 'dim' }, ` in ${time(row.last.ms)} · at ${clockTime(row.last.at)}`,
         row.count > 1 && ` · ${row.count} times${row.addresses > 1 ? `, ${row.addresses} addresses` : ''}`, row.last.earlier ? ' · before the inspector opened' : row.last.at < opened && ' · before the page\'s address changed')),
+      row && sentBy(row, item),
       row && !row.sure && h('div', { class: 'dim' }, 'Possibly this one: the address also fits another request in the code.'),
       h('div', { class: 'dim' }, call.at, call.direct ? '' : ' · through imports', call.dynamic ? ' · address built at run time, so it cannot be recognized' : ''),
       empties.has(`${call.method} ${call.url}`) && h('div', { class: 'dim' }, 'Its last answer had an empty list: ', marked(empties.get(`${call.method} ${call.url}`).map((path) => `\`${path}\``).join(', '))),
-      answeredBy(row, handlers?.requests[item.requests.indexOf(call)], handlers?.back_ends));
+      answeredBy(row, handlers?.requests[item.requests.indexOf(call)], handlers?.back_ends, usage));
     let drawn = '';
     const draw = () => {
       const { called, rest: left } = globalThis.IndexrCalled.split(item.requests, seen);
       for (const row of called) if (!row.last.proof && automatic < MAX_CONFIRMED && globalThis.IndexrCalled.lookupOf(row)) { automatic += 1; confirm(row); }
-      const state = JSON.stringify([called, left.length, handlers, opened, lost, [...empties]]);
+      for (const row of called) for (const entry of row.fits) if ([...entry.from.values()].some((place) => !place.asked)) findSenders(row, entry);
+      const state = JSON.stringify([called, left.length, handlers, usage, usageNote, opened, lost, [...empties]]);
       if (state === drawn) return;                                         // nothing new: keep what the developer reads or has focused
       drawn = state;
-      const shared = called.some((row) => !row.call.direct);
       top.replaceChildren(...[called.length ? h('ul', { class: 'sent' }, called.map((row) => line(row.call, row))) : h('p', { class: 'dim' }, 'The page has sent none of these since it loaded. The app may use an answer it already has.'),
-        shared && h('p', { class: 'dim gap' }, 'The browser shows that the page sent a request, not which component did. One made through imports can come from another component.'),
         lost && h('p', { class: 'dim' }, 'The page sent more requests than the browser lists, so some from before the inspector opened can be missing. Reload the page with the inspector open to see them all.')].filter(Boolean));
       others.hidden = !left.length;
       others.open = unfold ?? !called.length;
       restTitle.textContent = `In the code, not sent since the page loaded: ${left.length}`;
-      rest.replaceChildren(...left.map((call) => line(call, null)));
+      rest.replaceChildren(...left.map((call) => line(call, null)), ...(left.length && (usage || usageNote) ? [h('li', { class: 'dim' }, usageNote || 'Recorded by OpenTelemetry in the back end, for any page or client. An endpoint that was not recorded can still be in use.')] : []));
     };
+    /** Read when the other requests are looked at: until then nobody needs it. */
+    const readUsage = async () => {
+      if (!others.open || others.hidden || !handlers || usage || usageNote) return;
+      usageNote = 'Reading when they were last used…';
+      const reply = await ask({ type: 'inspect:usage', id: item.id });
+      const known = Object.entries(reply.usage || {});
+      usage = known.some(([, row]) => row.available) ? reply.usage : null;
+      const missing = known.filter(([, row]) => !row.available).map(([name, row]) => `${name}: ${row.reason}`);
+      usageNote = usage ? null : `When they were last used is not known. ${reply.error || missing.join(' ')}`.trim();
+      if (node.isConnected) draw();
+    };
+    others.addEventListener('toggle', readUsage);
     ask({ type: 'inspect:handlers', id: item.id }).then((reply) => {
       if (!status.isConnected) return;
       const say = (message) => { status.textContent = message; };
@@ -361,6 +423,7 @@
       status.remove();
       handlers = reply;
       draw();
+      readUsage();
     });
     const node = h('div', { 'aria-live': 'off' }, status, top, others);
     sent = { node, draw };
@@ -618,9 +681,11 @@
   const modules = new Map();                                               // script address -> promise of where its modules start
 
   /** The source file of each frame: from its address, or from the module marks in a bundled script of the page's own origin. */
-  async function filesOf(stack) {
+  const LIBRARY = /\/(node_modules|@vite|@id)\/|\/(vendor|polyfills|runtime)\.js(\?|$)/;
+  const callFrames = (stack) => globalThis.IndexrBundle.framesOf(stack).filter((frame) => !LIBRARY.test(frame.url)).slice(0, 60);
+  async function filesOf(calls) {
     const frames = [];
-    for (const frame of globalThis.IndexrBundle.framesOf(stack)) {
+    for (const frame of calls) {
       let file = null;
       const inPack = /^webpack-internal:.*?\/\.\/(.+?)(?:\?.*)?$/.exec(frame.url);
       if (inPack) file = inPack[1];
@@ -660,7 +725,7 @@
     let report;
     try { report = JSON.parse(event.detail); } catch (error) { return; }
     if (report?.url && (report.type === 'ok' || report.status)) answered.add(hostOf(report.url));
-    if (report?.type === 'ok' || report?.type === 'request') { globalThis.IndexrCalled.note(seen, report); sentMore(); }
+    if (report?.type === 'ok' || report?.type === 'request') { globalThis.IndexrCalled.note(seen, { ...report, frames: callFrames(report.stack) }); sentMore(); }
     if (report?.type !== 'since' && waiting >= 60) return;
     waiting += 1;
     turnOf = turnOf.then(() => take(report)).catch(() => {}).then(() => { waiting -= 1; });
@@ -674,7 +739,7 @@
       const entries = performance.getEntriesByType('resource').filter((entry) => entry.startTime < since);
       lost = entries.length >= globalThis.IndexrCalled.LIST_SIZE;
       for (const entry of entries) {
-        if (/^(fetch|xmlhttprequest)$/.test(entry.initiatorType)) globalThis.IndexrCalled.note(seen, { url: entry.name, status: entry.responseStatus, ms: entry.duration, at: Math.round(performance.timeOrigin + entry.startTime), earlier: true });
+        if (/^(fetch|xmlhttprequest)$/.test(entry.initiatorType)) globalThis.IndexrCalled.note(seen, { url: entry.name, status: entry.responseStatus, ms: entry.duration, at: Math.round(performance.timeOrigin + entry.startTime), start: entry.startTime, earlier: true });
       }
       sentMore();
       for (const entry of entries) {
@@ -694,7 +759,7 @@
       return;
     }
     if (report.type === 'shape') { await compared(report); return; }
-    await add({ ...report, frames: await filesOf(report.stack), stack: undefined });
+    await add({ ...report, frames: await filesOf(globalThis.IndexrBundle.framesOf(report.stack)), stack: undefined });
   }
 
   /** One answer, compared with the fields the code reads and the contract. A difference in a field the code reads is a problem;
@@ -780,6 +845,8 @@
     const known = problems.find((item) => globalThis.IndexrProblems.sameProblem(item.key, problem.key));
     if (known) problems = problems.filter((item) => item !== known);
     const item = known ? Object.assign(known, problem.method ? { key: problem.key, method: problem.method, title: problem.title, earlier: false } : {}, { count: known.count + 1, at: problem.at, ms: problem.ms, evidence: null, similar: null, before: false, place: problem.place || known.place, component: known.component || problem.component }) : { ...problem, count: 1 };
+    if (item.kind === 'request') Object.assign(item, { mark: globalThis.IndexrProblems.markOf(report.url), start: Number(report.start) || 0, trace: null });
+    if (item.kind === 'request') setTimeout(() => { item.trace = timingOf(item)?.trace || null; }, 700);   // measured a moment after the answer
     if (item.kind === 'request') item.marks = [...new Set([...(item.marks || []), globalThis.IndexrProblems.markOf(report.url)])].slice(-20);
     else Object.assign(item, { path: pathNow(), alone: pressed <= opened, after: Math.max(0, item.at - opened) });
     problems = [item, ...problems].slice(0, MAX_PROBLEMS);
@@ -813,7 +880,7 @@
     const { at } = item;
     if (waits.length === 2) item.evidence = { loading: true };
     changed();
-    const reply = await ask({ type: 'inspect:evidence', problem: { kind: item.kind, call: item.call, at, ms: item.ms, status: item.status, server: item.server } });
+    const reply = await ask({ type: 'inspect:evidence', problem: { kind: item.kind, call: item.call, at, ms: item.ms, status: item.status, server: item.server, trace: item.trace || timingOf(item)?.trace } });
     if (item.at !== at || !problems.includes(item) || !host.isConnected) return;      // it failed again meanwhile, or is gone
     const again = !reply.error && waits.length > 0 && reply.evidence.back_ends.some((row) => row.retry);
     item.evidence = reply.error ? { error: reply.error } : { ...reply.evidence, waiting: again };
@@ -1058,7 +1125,7 @@
   async function load(message) {
     project = await ask({ ...message, hints: await pageHints() });
     if (!project.error) checkAnswers(project.answers);
-    for (const entry of seen.values()) { entry.calls = undefined; entry.proof = null; }   // another application has another UI map
+    for (const entry of seen.values()) { entry.calls = undefined; entry.proof = null; entry.senders = undefined; entry.from.forEach((place) => { place.asked = false; }); }   // another application has another UI map
     chain = [];
     intro();
   }
@@ -1071,6 +1138,7 @@
     for (const talk of talks.values()) talk.port?.disconnect();
     clearTimeout(saving);
     clearTimeout(sorting);
+    timer.disconnect();
     clearInterval(clock);
     clearInterval(checking);
     visit.stop();
