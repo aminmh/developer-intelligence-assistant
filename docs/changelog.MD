@@ -1,5 +1,6 @@
 **Linked repositories**
 
+- While Knowledge Base completes an index in the background, the revision now shows **Ready to use** and says that search and chat already work, and what is still incomplete.
 - Resetting a password with `just menu` now signs that account out of the app at once, on every device.
 - `just menu` has **Connect a coding agent (MCP)**, which adds Developer Assistant to Claude Code, Codex or Cursor.
 - On Linux, starting the app over SSH no longer stops the Runtime approval dialog and token saving from working: the helper uses the signed-in desktop session.

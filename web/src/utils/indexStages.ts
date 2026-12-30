@@ -47,3 +47,11 @@ export function describeStage(stage: IndexStage): string {
   if (stage.state === 'partial' || stage.state === 'skipped') return `${count} · stopped`;
   return count;
 }
+
+/** Says that nothing is being waited for while a background step runs; empty when none does. */
+export function readyNote(stages: IndexStage[] = []): string {
+  const stage = unfinishedStage(stages);
+  if (!stage) return '';
+  const missing = stage.stage === 'references' ? 'some callers and references can be missing' : 'search by meaning is incomplete';
+  return `Indexing is done: you can use search and chat now. Until this background step finishes, ${missing}, and Code Quality assessment waits for it.`;
+}
