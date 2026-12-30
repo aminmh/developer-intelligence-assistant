@@ -42,5 +42,6 @@ Decided by the user on 2026-12-30 ("phrost, phpactor backup").
 - With the driver's final settings, skiplanner is complete in 121 s, and in 7 s after an edit to one file. The API container's process memory peaked at 615 MiB.
 - Coverage of large PHP projects becomes complete, so the parser's PHP references are now replaced there. Of the parser's 14,002 references between project symbols, phrost lacks 150; the sampled ones are mostly the same call on another line of a statement.
 - phrost was seven weeks old with no stars when it was chosen. If it is abandoned, phpactor remains and only speed is lost.
+- phrost names every anonymous class `class@anonymous`, which the graph cannot hold. The driver leaves such classes out, and a use inside one belongs to the function around it.
 - The filter does not limit which files phrost can read in the container.
 - A run still keeps at most 50,000 references; skiplanner has 42,431. A larger project stays `partial`.
