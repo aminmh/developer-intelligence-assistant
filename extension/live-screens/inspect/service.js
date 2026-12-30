@@ -14,21 +14,38 @@
 
   try { chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch?.(() => {}); } catch (error) { /* Firefox */ }
 
+  const DEFAULT_ADDRESS = 'http://localhost:3000';
+  const originOf = (address) => { try { const url = new URL(address); return /^https?:$/.test(url.protocol) ? url.origin : ''; } catch (error) { return ''; } };
   async function config() {
     const { inspect } = await chrome.storage.local.get({ inspect: {} });
-    return { address: inspect.address || 'http://localhost:3000', token: inspect.token || '', sites: inspect.sites || {} };
+    return { address: inspect.address || DEFAULT_ADDRESS, token: inspect.token || '', sites: inspect.sites || {} };
   }
   const save = (change) => config().then((current) => chrome.storage.local.set({ inspect: { ...current, ...change } }));
+
+  /** What the helper on this computer knows about a page: the project it is registered for, and Developer Assistant's address. */
+  async function lookup(origin, helper) {
+    try {
+      const response = await fetch(`${helper}/live-views/lookup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ origin }), signal: AbortSignal.timeout(2000) });
+      return response.ok ? await response.json() : null;
+    } catch (error) { return null; }                                     // the helper is optional here
+  }
+
+  /** The address to offer before the first connection: the Developer Assistant this copy was downloaded from, else the one
+   * the helper on this computer belongs to. Never from an open page, which could name itself to get the token. */
+  async function offeredAddress(origin, helper) {
+    try {
+      const packed = originOf((await (await fetch(chrome.runtime.getURL('connection.json'))).json()).address);
+      if (packed) return packed;
+    } catch (error) { /* loaded from the repository, which has no such file */ }
+    return originOf((await lookup(origin, helper))?.app_address) || DEFAULT_ADDRESS;
+  }
 
   /** The project the developer chose for this origin, else the one its address is registered for in the Live tab. */
   async function projectFor(origin, current, helper) {
     const chosen = current.sites[origin];
     if (chosen?.project) return { project: chosen.project, app: chosen.app, source: 'chosen' };
-    try {
-      const response = await fetch(`${helper}/live-views/lookup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ origin }), signal: AbortSignal.timeout(2000) });
-      const found = response.ok ? await response.json() : null;
-      if (PROJECT.test(found?.project_id || '')) return { project: found.project_id, app: chosen?.app, source: 'registered' };
-    } catch (error) { /* the helper is optional here */ }
+    const found = await lookup(origin, helper);
+    if (PROJECT.test(found?.project_id || '')) return { project: found.project_id, app: chosen?.app, source: 'registered' };
     return { project: '', app: undefined, source: null };
   }
 
@@ -306,11 +323,18 @@
     const current = await config();
     if (message.type === 'inspect:status') {
       const { project, source } = await projectFor(message.origin, current, helper);
-      return { address: current.address, connected: Boolean(current.token), project, source };
+      const address = current.token ? current.address : await offeredAddress(message.origin, helper);
+      return { address, connected: Boolean(current.token), project, source };
+    }
+    if (message.type === 'inspect:projects') {
+      if (!current.token) return { projects: [] };
+      const response = await call(current, '/projects', { signal: AbortSignal.timeout(10000) })
+        .catch((error) => { throw error.status === 404 ? new Error('This Developer Assistant cannot list its projects yet. Update it.') : error; });
+      const { projects } = await response.json();
+      return { projects: (Array.isArray(projects) ? projects : []).filter((project) => PROJECT.test(project)) };
     }
     if (message.type === 'inspect:save') {
-      let address;
-      try { const url = new URL(message.address); address = /^https?:$/.test(url.protocol) ? url.origin : ''; } catch (error) { address = ''; }
+      const address = originOf(message.address);
       if (!address) return { error: 'Enter the address of Developer Assistant, for example http://localhost:3000.' };
       const token = String(message.token || '').trim();
       if (token && !/^ide_[^\s]{8,300}$/.test(token)) return { error: 'An IDE token starts with ide_. Create one in Settings → IDE extension.' };

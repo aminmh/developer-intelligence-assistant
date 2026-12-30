@@ -3,10 +3,8 @@
 import { onMounted, ref } from 'vue';
 import { Copy, Download, KeyRound, LoaderCircle } from 'lucide-vue-next';
 import { makeRequest } from '../../ui/makeRequest';
-import { useProjectScope } from '../../composables/useProjectScope';
 import { BROWSER_PAGES, browserOf, type Browser } from '../../utils/browserExtension';
 
-const { projectId } = useProjectScope();
 const version = ref<string | null>(null);
 const loaded = ref(false);
 const loadError = ref('');
@@ -92,18 +90,15 @@ onMounted(load);
 
       <li class="st-card br-card">
         <h3><span class="be-number" aria-hidden="true">3</span>Connect it</h3>
-        <p>Open your own app in the browser, press the extension's icon, and enter these values under <b>Connection settings</b>. Then press <b>Save</b> and allow access when the browser asks.</p>
+        <p>Open your own app in the browser, press the extension's icon, and paste an IDE token under <b>Connection settings</b>. Press <b>Save</b> and allow access when the browser asks. Then choose your front-end project from the list and press <b>Save</b> again.</p>
         <dl class="be-values">
-          <dt>Developer Assistant address</dt>
-          <dd class="be-copy"><code>{{ address }}</code><button type="button" class="st-btn" aria-label="Copy the address" @click="copy('address', address)"><Copy aria-hidden="true" />{{ copied === 'address' ? 'Copied' : 'Copy' }}</button></dd>
           <dt>IDE token</dt>
           <dd v-if="token" class="be-copy" role="status"><code>{{ token }}</code><button type="button" class="st-btn" aria-label="Copy the token" @click="copy('token', token)"><Copy aria-hidden="true" />{{ copied === 'token' ? 'Copied' : 'Copy' }}</button></dd>
           <dd v-else><button type="button" class="st-btn" :disabled="creating" @click="createToken"><KeyRound aria-hidden="true" />{{ creating ? 'Creating…' : 'Create a token' }}</button></dd>
-          <dt>Project ID for this site</dt>
-          <dd v-if="projectId" class="be-copy"><code>{{ projectId }}</code><button type="button" class="st-btn" aria-label="Copy the project ID" @click="copy('project', projectId)"><Copy aria-hidden="true" />{{ copied === 'project' ? 'Copied' : 'Copy' }}</button></dd>
-          <dd v-else>The ID of your front-end project. Select the project at the top of the page to see it here.</dd>
+          <dt>Developer Assistant address</dt>
+          <dd class="be-copy"><code>{{ address }}</code><button type="button" class="st-btn" aria-label="Copy the address" @click="copy('address', address)"><Copy aria-hidden="true" />{{ copied === 'address' ? 'Copied' : 'Copy' }}</button></dd>
         </dl>
-        <p v-if="projectId" class="br-hint">This is the project selected now. It must be the front end you are opening.</p>
+        <p class="br-hint">The address is filled in for you. Copy it from here only when the extension shows another one.</p>
         <p v-if="token" class="br-hint">Copy the token now; it is not shown again. It expires after 90 days, and you can revoke it under <b>IDE extension</b>.</p>
         <p v-if="tokenError" role="alert">{{ tokenError }}</p>
       </li>

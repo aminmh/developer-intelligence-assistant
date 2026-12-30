@@ -15,11 +15,15 @@ import { needs } from './modules';
  * folder the user picks is the one with manifest.json. Without a version, so that an update can take the same place.
  */
 const ZIP_NAME = 'developer-assistant-extension.zip';
+/** Tells the extension which Developer Assistant it came from, so nobody has to type the address. */
+const CONNECTION = 'connection.json';
 const SHIPPED = /\.(?:js|json|html|css|png)$/;
 const UNAVAILABLE = 'The extension files are not part of this install.';
 
 export interface BrowserExtensionDependencies {
   directory: string;
+  /** The app's own address, from its configuration: a request could name another one. */
+  webOrigin: string;
   getUser: (res: Response) => { sub?: string } | undefined;
 }
 
@@ -92,7 +96,8 @@ export function registerBrowserExtensionRoutes(app: Express, deps: BrowserExtens
     if (!await version()) return res.status(404).json({ detail: UNAVAILABLE });
     try {
       return res.set({ 'Content-Type': 'application/zip', 'Cache-Control': 'no-store',
-        'Content-Disposition': `attachment; filename="${ZIP_NAME}"` }).send(zip(await shippedFiles(deps.directory)));
+        'Content-Disposition': `attachment; filename="${ZIP_NAME}"` }).send(zip([...(await shippedFiles(deps.directory)).filter((file) => file.name !== CONNECTION),
+        { name: CONNECTION, data: Buffer.from(`${JSON.stringify({ address: deps.webOrigin.replace(/\/+$/, '') })}\n`) }]));
     } catch { return res.status(500).json({ detail: 'The extension could not be packed. Try again.' }); }
   });
 }

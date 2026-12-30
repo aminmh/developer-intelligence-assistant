@@ -192,7 +192,8 @@ def test_revision_checks_are_cached_by_archive(tmp_path, no_eslint):
     assert first["revision_id"] == revision["revision_id"] and [f["rule"] for f in first["findings"]] == ["a11y-link-no-href"]
     (root / "src/A.vue").unlink()
     assert checks_for_revision("web", **options)["findings"] == first["findings"]
-    empty = SimpleNamespace(latest_ready=lambda _project: None, get_by_revision_id=lambda _project, _id: None)
+    empty = SimpleNamespace(latest_ready=lambda _project: None, get_by_revision_id=lambda _project, _id: None,
+                            project_revisions=lambda _project: [])
     with pytest.raises(UiMapUnavailable):
         checks_for_revision("web", **{**options, "registry": empty})
 

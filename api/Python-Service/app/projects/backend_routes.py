@@ -254,7 +254,8 @@ def routes_for_revision(project_id: str, revision_id: str | None = None, *, regi
     revision = (registry.get_by_revision_id(project_id, revision_id) if revision_id
                 else registry.latest_ready(project_id))
     if not revision or revision.get("state") != "ready":
-        raise RoutesUnavailable("The project has no indexed revision yet. Index the project first.")
+        from telemetry.registry import no_revision_reason
+        raise RoutesUnavailable(no_revision_reason(registry, project_id))
     try:
         source = source_resolver(ToolContext(workflow="chat", project_id=project_id, revision_id=revision["revision_id"]))
     except ToolCallRejected as exc:
