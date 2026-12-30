@@ -63,6 +63,8 @@ test('the note names what is incomplete during each background step', () => {
   assert.match(readyNote([{ ...stage('running'), stage: 'references' }]), /callers and references can be missing/);
   assert.equal(readyNote([stage('complete', 13383)]), '');
   assert.equal(readyNote([stage('failed')]), '');
+  assert.match(readyNote([{ ...stage('partial', 2804), stage: 'references' }]), /nothing is running/);
+  assert.equal(readyNote([stage('partial', 120, 'cancelled')]), '');
 });
 
 test('references are shown before the embeddings that wait for them', async () => {

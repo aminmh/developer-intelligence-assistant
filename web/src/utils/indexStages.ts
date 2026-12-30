@@ -48,10 +48,14 @@ export function describeStage(stage: IndexStage): string {
   return count;
 }
 
-/** Says that nothing is being waited for while a background step runs; empty when none does. */
+/** Says that nothing is being waited for while a background step runs, or after one ended short of its total. */
 export function readyNote(stages: IndexStage[] = []): string {
   const stage = unfinishedStage(stages);
-  if (!stage) return '';
+  if (!stage) {
+    // A partial step without an error ran out of its time. Its count looks like work that is still going on.
+    return stages.some((ended) => ended.state === 'partial' && !ended.error)
+      ? 'Indexing is finished and nothing is running: you can use search and chat. Some of the index is missing; the next revisions add the rest.' : '';
+  }
   const missing = stage.stage === 'references' ? 'some callers and references can be missing' : 'search by meaning is incomplete';
   return `Indexing is done: you can use search and chat now. Until this background step finishes, ${missing}, and Code Quality assessment waits for it.`;
 }

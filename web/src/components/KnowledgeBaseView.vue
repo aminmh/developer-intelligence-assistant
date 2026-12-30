@@ -310,7 +310,7 @@ const tabs = computed(() => [
               </div>
               <div v-else-if="stageNote(rev)" class="kb-progress-row">
                 <div v-if="improvingStage(rev)" class="kb-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="stagePercent(improvingStage(rev)!)" :aria-label="describeStage(improvingStage(rev)!)"><span :style="{ width: stagePercent(improvingStage(rev)!) + '%' }"></span></div>
-                <span v-if="improvingStage(rev)" class="kb-progress-label">{{ readyNote(stagesOf(rev)) }}</span>
+                <span v-if="readyNote(stagesOf(rev))" class="kb-progress-label">{{ readyNote(stagesOf(rev)) }}</span>
                 <span class="kb-progress-label"><template v-if="improvingStage(rev)">Background step · </template>{{ stageNote(rev) }}</span>
               </div>
             </li>
