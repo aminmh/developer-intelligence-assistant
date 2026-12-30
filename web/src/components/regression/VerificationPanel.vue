@@ -64,10 +64,10 @@ watch(() => props.checkId, load);
 </script>
 
 <template>
-  <section class="mt-6 rounded-xl border border-slate-800 p-4" aria-label="Verify the tests">
+  <section class="rounded-xl border border-slate-800 p-4" aria-label="Verify the tests">
     <h4 class="text-sm font-semibold">Verify the tests</h4>
     <p class="mt-1 text-xs text-slate-500">
-      Download the tests in the Regression check tab, under Replay &amp; tests, run them yourself and upload the reports your runner writes: JUnit XML for results (run on the base version twice to
+      Download the tests above, run them yourself and upload the reports your runner writes: JUnit XML for results (run on the base version twice to
       check stability), a coverage report from a candidate run (Cobertura, Clover or lcov), and optionally a mutation report
       (Stryker, Infection or mutmut). The tests are matched by their name, {{ data?.bundle || 'RegressionCheck…' }}.
     </p>

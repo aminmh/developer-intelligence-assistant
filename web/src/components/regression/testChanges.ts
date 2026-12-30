@@ -21,13 +21,3 @@ const CERTAIN = new Set(['test_removed', 'test_skipped', 'test_focused', 'assert
 export const isWeakened = (row: Pick<TestFinding, 'signal' | 'confidence' | 'behavior_changed'>): boolean => CERTAIN.has(row.signal)
   || (row.signal === 'mock_drift' && row.confidence === 'confirmed')
   || (row.signal === 'expectation_changed' && (row.behavior_changed || row.confidence === 'confirmed'));
-
-/** The one line the Regression check tab shows; the Tests tab has the findings. */
-export function testChangesSentence(section: TestChangesSection): string {
-  if (section.state !== 'done') return section.reason || 'The tests of the two versions were not compared.';
-  const held = section.findings.filter(isWeakened).length;
-  const review = section.findings.length - held;
-  const gaps = section.gaps.length ? `${section.gaps.length} not compared` : '';
-  const found = [held ? `${held} weakened` : '', review ? `${review} to review` : ''].filter(Boolean);
-  return [found.length ? found.join(', ') : 'no weakened tests found', gaps].filter(Boolean).join('; ');
-}

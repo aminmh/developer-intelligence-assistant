@@ -228,7 +228,7 @@ modules:
     purpose: Compares two revisions of a project, and lists what the change may break.
     entry: regression.module
     audience: both
-    views: [code-quality/regression]
+    views: [code-quality/tests]
     settings:
       - {name: chat-model, title: Chat model, features: [Equivalence review, Test drafts]}
       - {name: external-chat-model, title: External chat model, features: [Drafted rules for a project without rules]}

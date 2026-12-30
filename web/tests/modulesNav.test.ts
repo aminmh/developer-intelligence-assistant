@@ -32,8 +32,9 @@ test('navigation follows the modules of the API', () => {
   // Code quality stays for the regression check and the tests.
   assert.deepEqual(tabs(only('regression', 'test-checks')), ['files', 'code-quality', 'data', 'logs', 'config']);
   const quality = viewsOf(only('regression', 'test-checks'));
-  assert.deepEqual(QUALITY_PANELS.filter((panel) => quality.shown(`code-quality/${panel}`)), ['regression', 'tests']);
-  assert.equal(quality.first(QUALITY_PANELS, 'code-quality'), 'regression');
+  assert.deepEqual(QUALITY_PANELS.filter((panel) => quality.shown(`code-quality/${panel}`)), ['tests']);
+  assert.equal(quality.first(QUALITY_PANELS, 'code-quality'), 'tests');
+  assert.equal(viewsOf(only('regression')).shown('code-quality/tests'), true, 'the regression check shows there without the test checks');
   assert.equal(quality.first(APP_TABS), 'files', 'the address names no view and Chat is off');
   assert.equal(viewsOf(ROWS).first(APP_TABS), 'chat');
   // Two modules share the page: it goes when both are off.
@@ -64,10 +65,11 @@ test('a module that failed to load keeps its place in navigation and says why it
 });
 
 test('the page of a view that is off names the module, the reason and who can switch it on', () => {
-  const page = mountView('components/ModuleOff.vue', { modules: only('regression'), props: { view: 'code-quality/tests' } });
-  assert.deepEqual([page.state.names.value, page.state.selection.value], [TITLES['test-checks'], ['test-checks']]);
-  page.props.view = 'code-quality';
+  const page = mountView('components/ModuleOff.vue', { modules: only('regression'), props: { view: 'code-quality/assessment' } });
+  assert.deepEqual([page.state.names.value, page.state.selection.value], [TITLES['code-quality'], ['code-quality']]);
+  page.props.view = 'code-quality/tests';
   assert.equal(page.state.stopped.value.length, 0, 'the regression check still shows there');
+  page.props.view = 'code-quality';
   page.list.value = only();
   assert.match(page.state.names.value, / and /);
   assert.equal(page.state.stopped.value.length, 3);
@@ -78,17 +80,20 @@ test('the page of a view that is off names the module, the reason and who can sw
 test('Code quality, Knowledge base and Settings offer only the panels of modules that are on', async () => {
   const modules = only('regression', 'test-checks');
   const quality = mountView('components/CodeQualityView.vue', { modules, props: { files: [] }, address: '/?tab=code-quality' });
-  assert.deepEqual([...quality.state.visibleTabs.value].map((tab: any) => tab.id), ['regression', 'tests']);
-  assert.equal(quality.state.activeTab.value, 'regression', 'Assessment is off, so the first tab that is on opens');
+  assert.deepEqual([...quality.state.visibleTabs.value].map((tab: any) => tab.id), ['tests']);
+  assert.equal(quality.state.activeTab.value, 'tests', 'Assessment is off, so the first tab that is on opens');
   assert.equal(quality.state.panelOff.value, false);
-  quality.state.activeTab.value = 'tests';
-  assert.equal(quality.page.searchParams.get('panel'), 'tests');
-  quality.state.activeTab.value = 'regression';
-  assert.equal(quality.page.searchParams.get('panel'), null);
+  const all = mountView('components/CodeQualityView.vue', { modules: ROWS, props: { files: [] }, address: '/?tab=code-quality' });
+  all.state.activeTab.value = 'tests';
+  assert.equal(all.page.searchParams.get('panel'), 'tests');
+  all.state.activeTab.value = 'assessment';
+  assert.equal(all.page.searchParams.get('panel'), null);
+  const moved = mountView('components/CodeQualityView.vue', { modules: ROWS, props: { files: [] }, address: '/?tab=code-quality&panel=regression' });
+  assert.equal(moved.state.activeTab.value, 'tests', 'a link to the former Regression check tab opens Tests');
   const linked = mountView('components/CodeQualityView.vue', { modules, props: { files: [] }, address: '/?tab=code-quality&panel=rules' });
   assert.deepEqual([linked.state.activeTab.value, linked.state.panelOff.value], ['rules', true], 'a link is not redirected');
   const removed = mountView('components/CodeQualityView.vue', { modules, props: { files: [] }, address: '/?tab=code-quality&panel=release-gate' });
-  assert.equal(removed.state.activeTab.value, 'regression', 'a link to the removed release gate opens the first tab');
+  assert.equal(removed.state.activeTab.value, 'tests', 'a link to the removed release gate opens the first tab');
   const settings = mountView('components/RAGConfig.vue', { modules, props: { config: {}, appearance: {} } });
   assert.equal(settings.state.visibleSections.value.some((section: any) => ['prompt', 'runtime'].includes(section.value)), false);
 });
@@ -111,8 +116,15 @@ test('parts of a module that is off say so', async () => {
   // The regression report without the test checks, and its upgrade notes without the chat.
   const report = { props: { projectId: 'shop', candidateRevisionId: 'rev_b', revisions: [] }, stubs: { useRevisionChecks: checks } };
   const alone = await renderView('components/regression/RegressionCheck.vue', { ...report, modules: only('regression') });
-  assert.ok(partOff(alone, 'test-checks') && !alone.includes('name="TestChangesSummary"'));
-  assert.ok((await renderView('components/regression/RegressionCheck.vue', { ...report, modules: ROWS })).includes('name="TestChangesSummary"'));
+  assert.ok(partOff(alone, 'test-checks') && !alone.includes('name="TestChanges"') && alone.includes('name="RegressionRoutes"'));
+  assert.ok((await renderView('components/regression/RegressionCheck.vue', { ...report, modules: ROWS })).includes('name="TestChanges"'));
+  const revision = { projectId: 'shop', candidateRevisionId: 'rev_b', revisions: [] };
+  const testsAlone = await renderView('components/regression/TestsView.vue', { modules: only('regression'), props: revision });
+  assert.ok(partOff(testsAlone, 'test-checks') && testsAlone.includes('name="RegressionCheck"') && !testsAlone.includes('name="TestPriorities"'));
+  assert.ok((await renderView('components/regression/TestsView.vue', { modules: ROWS, props: revision })).includes('name="TestPriorities"'));
+  const replay = { props: { projectId: 'shop', checkId: 'rc_1', checkUrl: '/x', checklist: [] }, stubs: { useRegressionRows: { useRegressionRows: () => ({ total: ref(0), rows: ref([]), load() {} }) } } };
+  assert.equal((await renderView('components/regression/RegressionReplayTests.vue', { ...replay, modules: only('regression') })).includes('name="VerificationPanel"'), false);
+  assert.ok((await renderView('components/regression/RegressionReplayTests.vue', { ...replay, modules: ROWS })).includes('name="VerificationPanel"'));
   const packages = { props: { projectId: 'shop', checkUrl: '/x', contractChanges: [], focus: null }, stubs: { useRegressionRows: upgrade } };
   assert.match(await renderView('components/regression/RegressionDependencies.vue', { ...packages, modules: ROWS }), /with the agent/);
   assert.equal((await renderView('components/regression/RegressionDependencies.vue', { ...packages, modules: without('chat') })).includes('with the agent'), false);

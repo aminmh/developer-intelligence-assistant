@@ -4,13 +4,12 @@ import {
   AlertCircle, Copy, Flag, ArrowDownRight, ArrowRight, ArrowUpRight, Boxes, Bug, Calendar, ChevronDown, ChevronsUpDown, CircleCheck, Code, Cpu,
   Download, Eye, Files, FileSearch, FlaskConical, Gauge, GitBranch, GitCommitHorizontal, GitCompareArrows, Library, LifeBuoy, ListChecks,
   LoaderCircle, Play, Radar, RefreshCw, Save, SearchCode, ShieldAlert, SlidersHorizontal, Sparkles, Trash2, TriangleAlert,
-  Waypoints, Wrench, X, Zap, Workflow, BookOpen, Languages, Accessibility, ShieldCheck, Activity, CircleStop,
+  Waypoints, Wrench, X, Zap, Workflow, BookOpen, Languages, Accessibility, Activity, CircleStop,
 } from 'lucide-vue-next';
 import ConfirmModal from './ConfirmModal.vue';
 import { toastMessage } from '../composables/useToasts';
 import { makeRequest } from '../ui/makeRequest';
 import PerformanceSetup from './code-quality/PerformanceSetup.vue';
-import RegressionCheck from './regression/RegressionCheck.vue';
 import TestsView from './regression/TestsView.vue';
 import RuleManager from './code-quality/RuleManager.vue';
 import SourcePreview from './code-quality/SourcePreview.vue';
@@ -98,15 +97,12 @@ const modules = useModules();
 type ReportSection = 'diagnostics' | 'plan' | 'findings' | 'live';
 // The sections of one report, as tabs under the scores; kept in the URL (?section=) so a reload or a shared link opens the same one.
 const reportSection = useUrlTab<ReportSection>({ values: ['diagnostics', 'plan', 'findings', 'live'], fallback: 'findings', queryKey: 'section' });
-const activeTab = useUrlTab<QualityTab>({ values: QUALITY_PANELS, fallback: () => modules.first(QUALITY_PANELS, 'code-quality') });
+const activeTab = useUrlTab<QualityTab>({ values: QUALITY_PANELS, fallback: () => modules.first(QUALITY_PANELS, 'code-quality'),
+  moved: { regression: 'tests' } });
 const visibleTabs = computed(() => qualityTabs.filter((tab) => modules.shown(`code-quality/${tab.id}`)));
-// This page also holds the regression check and the tests, which run without the assessment.
+// This page also holds the tests and their regression check, which run without the assessment.
 const assessmentOn = computed(() => modules.on('code-quality'));
 const panelOff = computed(() => modules.stopped(`code-quality/${activeTab.value}`).length > 0);
-// The check a link on the Regression check tab opens on the Tests tab; opening Tests any other way shows the newest one.
-const testsCheckId = ref('');
-const openTests = (checkId: string) => { testsCheckId.value = checkId; activeTab.value = 'tests'; };
-watch(activeTab, (tab) => { if (tab !== 'tests') testsCheckId.value = ''; });
 const selectedRevision = ref('');
 // The header switcher picks the project; this page lists that project's revisions.
 const scope = useProjectScope();
@@ -939,7 +935,6 @@ const categoryMeta: Record<CategoryId, { color: string; icon: unknown }> = {
 const qualityTabs = [
   { id: 'assessment' as const, label: 'Assessment', icon: Gauge, domId: 'quality-assessment-tab', panel: 'quality-assessment-panel' },
   { id: 'compare' as const, label: 'Compare', icon: GitCompareArrows, domId: 'quality-compare-tab', panel: 'quality-compare-panel' },
-  { id: 'regression' as const, label: 'Regression check', icon: ShieldCheck, domId: 'quality-regression-tab', panel: 'quality-regression-panel' },
   { id: 'tests' as const, label: 'Tests', icon: FlaskConical, domId: 'quality-tests-tab', panel: 'quality-tests-panel' },
   { id: 'performance' as const, label: 'Performance', icon: Zap, domId: 'quality-performance-tab', panel: 'quality-performance-panel' },
   { id: 'rules' as const, label: 'Checks', icon: ListChecks, domId: 'quality-rules-tab', panel: 'quality-rules-panel' },
@@ -1661,13 +1656,9 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
         </section>
       </div>
 
-      <div v-else-if="activeTab === 'regression'" id="quality-regression-panel" role="tabpanel" aria-labelledby="quality-regression-tab" class="cq-legacy">
-        <RegressionCheck @ask-agent="(prompt: string) => emit('askAgent', prompt)" @open-tests="openTests" :project-id="selectedProject?.project_id || ''" :candidate-revision-id="selectedProject?.revision_id || ''"
-                         :revisions="projects.filter((item) => item.project_id === selectedProject?.project_id)" />
-      </div>
       <div v-else-if="activeTab === 'tests'" id="quality-tests-panel" role="tabpanel" aria-labelledby="quality-tests-tab" class="cq-legacy">
         <TestsView @ask-agent="(prompt: string) => emit('askAgent', prompt)" :project-id="selectedProject?.project_id || ''" :candidate-revision-id="selectedProject?.revision_id || ''"
-                   :revisions="projects.filter((item) => item.project_id === selectedProject?.project_id)" :preferred-check-id="testsCheckId" />
+                   :revisions="projects.filter((item) => item.project_id === selectedProject?.project_id)" />
       </div>
       <div v-else-if="activeTab === 'performance'" id="quality-performance-panel" role="tabpanel" aria-labelledby="quality-performance-tab" class="cq-legacy">
         <PerformanceSetup :project-id="selectedProject?.project_id || ''" :revision-id="selectedProject?.revision_id || ''" />

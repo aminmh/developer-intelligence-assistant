@@ -1,3 +1,8 @@
+**Regression check on the Tests tab**
+
+- Code Quality no longer has a separate **Regression check** tab. The whole check, with **Before an upgrade**, is now on the **Tests** tab, below **Where to test first**. Old links open the Tests tab, and earlier checks are kept.
+- Weakened tests are the first section of the report, **Test changes**. You upload your test reports under **Replay & tests**, next to the test download.
+
 **Linked repositories**
 
 - The browser extension fills in the Developer Assistant address by itself and offers your indexed projects in a list, so no project ID has to be typed. Download the extension again under Settings → Browser extension to get this; your connection is kept.
@@ -65,7 +70,7 @@
 
 **Release gate removed**
 
-- The Release gate tab, its API, its commit statuses, the coding-agent tool `get_release_gate` and the CI step `ide/ci/release-gate` are gone. The Regression check and Tests tabs stay and show the same changes; you start a check there yourself.
+- The Release gate tab, its API, its commit statuses, the coding-agent tool `get_release_gate` and the CI step `ide/ci/release-gate` are gone. The regression check stays, on the Tests tab; you start a check there yourself.
 - **Before you upgrade:** delete the release gate job from your pipelines and its `release-gate/<environment>` status from branch protection, or merges will wait for it.
 - If that job uploaded tool reports (ESLint, coverage, npm audit and others), use the new step `ide/ci/tool-reports`. The report inputs have the same names, and existing CI tokens keep working.
 - An install whose `DIA_MODULES` still names `release-gate` starts normally and runs `regression` in its place.

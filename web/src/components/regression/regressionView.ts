@@ -7,7 +7,7 @@ import type { ProjectRevision } from '../../code-quality/projectRevisions';
 export type Verdict = 'unchanged' | 'changed_expected' | 'suspected_regression' | 'not_covered';
 export type Role = 'production' | 'test' | 'migration' | 'generated';
 export type Section = 'routes' | 'symbols' | 'packages' | 'rules' | 'other_requests' | 'dependencies';
-export type Tab = 'routes' | 'symbols' | 'packages' | 'rules' | 'replay';
+export type Tab = 'tests' | 'routes' | 'symbols' | 'packages' | 'rules' | 'replay';
 
 export type AttentionItem = { kind: string; title: string; detail: string; section: string; query: string;
   path: string | null; line: number | null };

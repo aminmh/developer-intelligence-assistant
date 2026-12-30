@@ -1,14 +1,18 @@
 <script setup lang="ts">
 /**
- * Replay & tests tab: how to start both versions, replay, other replayed requests that differ, and
- * characterization tests. Replay itself is unchanged (@.archcore/regression/regression-check.spec.md 10-21).
+ * Replay & tests tab: how to start both versions, replay, other replayed requests that differ,
+ * characterization tests, and the reports that show whether they hold. Replay itself is unchanged (@.archcore/regression/regression-check.spec.md 10-21).
  */
 import { ref, toRef } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
 import ReplayPanel from './ReplayPanel.vue';
 import RowsPager from './RowsPager.vue';
+import VerificationPanel from './VerificationPanel.vue';
 import { at, show, type Difference } from './regressionView';
 import { useRegressionRows } from './useRegressionRows';
+import { useModules } from '../../composables/useModules';
+
+const modules = useModules();
 
 type ChecklistItem = { kind: string; name: string; detail: string; file: string; line: number | null };
 type OtherRequest = { method: string; path: string; equal: boolean | null; differences: Difference[] };
@@ -64,7 +68,7 @@ function changed() { emit('reportChanged'); void others.load(); }
       <h4 class="text-sm font-semibold">Characterization tests</h4>
       <p class="mt-1 text-xs text-slate-500">
         Tests that pin what the base version returned in the recorded baseline, written for this project's test runner, plus a request
-        file replay can import. Run them on the base version first (they must pass), then on the changed version, and upload the reports in the Tests tab.
+        file replay can import. Run them on the base version first (they must pass), then on the changed version, and upload the reports under Verify the tests.
         Tests for changed code without a route are written by the model and must be reviewed.
       </p>
       <p v-if="error" class="mt-2 text-xs text-rose-300" role="alert">{{ error }}</p>
@@ -72,5 +76,7 @@ function changed() { emit('reportChanged'); void others.load(); }
         {{ downloading ? 'Writing tests…' : 'Download tests (ZIP)' }}
       </button>
     </section>
+
+    <VerificationPanel v-if="modules.on('test-checks')" :project-id="props.projectId" :check-id="props.checkId" />
   </div>
 </template>
