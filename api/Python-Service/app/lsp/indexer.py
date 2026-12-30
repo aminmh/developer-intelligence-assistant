@@ -223,6 +223,9 @@ def _line(position: Dict[str, Any]) -> int:
     return int(position.get("line", 0)) + 1
 
 
+_ANONYMOUS = "class@anonymous"  # phrost's name for every PHP class without one: not a name the graph can hold
+
+
 def _symbols_of(items: List[Dict[str, Any]], adapter: Any, relpath: str, namespace: str,
                 owner: Optional[str] = None, lines: Optional[List[str]] = None) -> List[_Symbol]:
     """Flatten hierarchical DocumentSymbols into graph symbols with qualified names."""
@@ -235,6 +238,8 @@ def _symbols_of(items: List[Dict[str, Any]], adapter: Any, relpath: str, namespa
         if not full or not selection:
             continue
         raw_name = str(item.get("name") or "")
+        if raw_name.startswith(_ANONYMOUS):
+            continue  # with its members; a use inside it belongs to the function around it
         start = selection.get("start") or {}
         common = dict(file=relpath, line=_line(start), character=int(start.get("character", 0)),
                       start=_line(full.get("start") or {}), end=_line(full.get("end") or {}))
