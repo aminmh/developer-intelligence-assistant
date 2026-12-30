@@ -560,7 +560,7 @@ def _plan_reuse(definitions: List[_Symbol], previous: Optional[Dict[str, Any]], 
         return definitions, _Reuse(current, set(current), set(), [])
     changed, removed = changed_files(earlier_files, current)
     answered = set(previous.get("queried") or [])
-    run.slow = {_key(d) for d in definitions}.intersection(previous.get("slow") or []) - answered
+    run.slow = _slow_before(definitions, previous, answered)
     references = [r for r in previous.get("references") or [] if isinstance(r, dict) and r.get("target")]
     if by_call_site:
         first = [d for d in definitions if d.file in changed and _key(d) not in answered]
@@ -584,6 +584,19 @@ def _plan_reuse(definitions: List[_Symbol], previous: Optional[Dict[str, Any]], 
     run.stats.update(changed_files=len(changed), removed_files=len(removed), reused_definitions=len(reused),
                      changed_set=len(first), backlog=len(backlog))
     return first + backlog, _Reuse(current, changed, reused, references)
+
+
+def _slow_before(definitions: List[_Symbol], previous: Dict[str, Any], answered: Set[str]) -> Set[str]:
+    """The definitions that timed out in an earlier run.
+
+    Exports stored before 2026-12-30 do not name them. Those runs asked in order, so what is unanswered before the
+    last answered definition had its turn.
+    """
+    keys = [_key(d) for d in definitions]
+    if "slow" in previous:
+        return set(keys).intersection(previous["slow"] or []) - answered
+    last = max((i for i, key in enumerate(keys) if key in answered), default=0)
+    return set(keys[:last]) - answered
 
 
 def _slow_last(definitions: List[_Symbol], run: _Run) -> List[_Symbol]:

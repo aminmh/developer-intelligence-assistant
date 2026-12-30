@@ -662,6 +662,19 @@ def test_definitions_that_timed_out_before_are_asked_after_the_backlog(tmp_path)
     assert again["reuse"]["slow"] == [] and again["status"] == "complete"
 
 
+def test_an_older_export_without_slow_names_puts_what_it_skipped_last(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    order = list(_asked())
+    # The older run answered the second definition only: the first timed out, the others never had their turn.
+    by_line = {("GreetAction.php", 4): "class App\\Actions\\GreetAction",
+               ("GreetAction.php", 6): "method App\\Actions\\GreetAction::execute"}
+    assert order[:2] == list(by_line)
+    older = {"files": full["reuse"]["files"], "queried": [by_line[order[1]]], "references": []}
+    _run(tmp_path, references=_default_refs(tmp_path), previous=older)
+    assert _asked() == [*order[2:], order[0]]
+
+
 def test_coverage_complete_needs_every_definition_queried_or_reused(tmp_path):
     _write_project(tmp_path)
     full = _run(tmp_path, references=_default_refs(tmp_path))
