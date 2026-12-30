@@ -88,7 +88,7 @@ Entry points: `index_source` and `SourceService.process_one` in @api/Python-Serv
 
 ## Constraints & Invariants
 
-- One index worker MUST run all stages. Rationale: python_api has a 1,536 MB limit and peaked at 1,132 MB with one phpactor.
+- One index worker MUST run all stages. Rationale: python_api has a 1,536 MB limit by default and peaked at 1,132 MB with one phpactor.
 - A background stage MUST NOT change source, chunk text, chunk identity or revision identity.
 - An embedding made from the former text of an unchanged chunk, which also named language-server references, MUST count as that chunk's embedding. Rationale: otherwise each project would embed those chunks again once.
 - A Cohere generation MUST be published only with all its embeddings, so an upload that writes one makes them before `ready`.

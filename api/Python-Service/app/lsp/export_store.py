@@ -2,7 +2,7 @@
 
 One JSON file per source archive checksum under ``LSP_EXPORT_DIR`` (default ``/app/data/lsp_exports``),
 like the repo map. Per language it keeps the content hash of every source file, the definitions whose
-references were queried or reused, and the references with the definition each one points at
+references were queried or reused, those that timed out and wait, and the references with the definition each one points at
 (external-analyzer spec clauses 37c-37d; decision in
 @.archcore/agent-tools/lsp-indexing-reuses-unchanged-files-and-runs-servers-in-parallel.adr.md).
 The file goes when the last revision with that archive is removed (revision-removal clause 7).
@@ -37,6 +37,7 @@ def reuse_state(export: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         if isinstance(state, dict) and isinstance(state.get("files"), dict):
             found[language] = {"status": (export.get("languages") or {}).get(language, {}).get("status"),
                                "files": state["files"], "queried": list(state.get("queried") or []),
+                               "slow": list(state.get("slow") or []),
                                "references": list(state.get("references") or [])}
     return found
 
@@ -55,15 +56,16 @@ def clean_reuse_state(state: Any, selected: Optional[Set[str]] = None) -> Option
     """
     if not isinstance(state, dict) or not isinstance(state.get("files"), dict):
         return None
-    queried, references = state.get("queried") or [], state.get("references") or []
-    if not isinstance(queried, list) or not isinstance(references, list):
+    queried, slow, references = (state.get(name) or [] for name in ("queried", "slow", "references"))
+    if not all(isinstance(value, list) for value in (queried, slow, references)):
         return None
     files = {}
     for path, digest in list(state["files"].items())[:MAX_REUSE_FILES]:
         if (isinstance(path, str) and 0 < len(path) <= 1024 and isinstance(digest, str) and _SHA256.match(digest)
                 and (selected is None or path in selected)):
             files[path] = digest
-    kept_queried = [k for k in queried[:MAX_REUSE_QUERIED] if isinstance(k, str) and 0 < len(k) <= 600]
+    kept_queried, kept_slow = ([k for k in keys[:MAX_REUSE_QUERIED] if isinstance(k, str) and 0 < len(k) <= 600]
+                               for keys in (queried, slow))
     kept_references = []
     for record in references[:MAX_REUSE_REFERENCES]:
         if not isinstance(record, dict) or record.get("kind") not in _REFERENCE_KINDS:
@@ -83,7 +85,7 @@ def clean_reuse_state(state: Any, selected: Optional[Set[str]] = None) -> Option
             continue
         clean["origin"] = "lsp"
         kept_references.append(clean)
-    return {"files": files, "queried": kept_queried, "references": kept_references}
+    return {"files": files, "queried": kept_queried, "slow": kept_slow, "references": kept_references}
 
 
 def clean_reuse_states(states: Any, selected: Optional[Set[str]] = None) -> Optional[Dict[str, Dict[str, Any]]]:

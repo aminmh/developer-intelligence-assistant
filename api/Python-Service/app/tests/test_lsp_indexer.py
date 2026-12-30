@@ -9,9 +9,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
+
 from lsp.adapters.php import Adapter
 from lsp.client import LspConnectionError, LspTimeoutError
-from lsp.indexer import IndexLimits, index_workspace, isolated_env, source_files
+from lsp.indexer import IndexLimits, auto_servers, index_workspace, isolated_env, source_files
 
 ACTION = """<?php
 
@@ -574,6 +576,21 @@ def test_parallel_server_count_comes_from_config():
     assert IndexLimits.from_config({}).servers == 1
 
 
+@pytest.mark.parametrize("limit, cpus, servers", [
+    ("1610612736", 16, 1),    # 1,536 MiB: the 8 GB laptop
+    ("2684354560", 16, 3),    # 2,560 MiB: what the installer sets with 16 GB or more
+    ("2684354560", 4, 2),
+    ("34359738368", 16, 3),   # more servers are not faster
+    ("536870912", 16, 1),
+    ("max", 16, 1),
+])
+def test_auto_servers_fit_the_containers_memory(tmp_path, monkeypatch, limit, cpus, servers):
+    (tmp_path / "memory.max").write_text(limit + "\n")
+    monkeypatch.setattr("os.cpu_count", lambda: cpus)
+    assert auto_servers(str(tmp_path / "memory.max")) == servers
+    assert auto_servers(str(tmp_path / "missing")) == 1
+
+
 # --- reuse across revisions (speed-up plan T6-T8; spec clauses 37d-37g) -------------------------------
 
 FORMAT = "method App\\Actions\\GreetAction::format"
@@ -631,6 +648,31 @@ def test_backlog_definitions_no_earlier_run_queried_are_asked_next(tmp_path):
     again = _run(tmp_path, references=_default_refs(tmp_path), previous=earlier)
     assert _asked() == [("GreetAction.php", 11)], "nothing changed: only the backlog is asked"
     assert _edges(again) == _edges(full) and again["status"] == "complete"
+
+
+def test_definitions_that_timed_out_before_are_asked_after_the_backlog(tmp_path):
+    _write_project(tmp_path)
+    refs = {**_default_refs(tmp_path), ("GreetAction.php", 4): LspTimeoutError("slow")}   # asked before the methods
+    first = _run(tmp_path, references=refs)
+    slow = "class App\\Actions\\GreetAction"
+    assert first["reuse"]["slow"] == [slow] and slow not in first["reuse"]["queried"]
+    earlier = {**first["reuse"], "queried": [k for k in first["reuse"]["queried"] if k != FORMAT]}
+    again = _run(tmp_path, references=_default_refs(tmp_path), previous=earlier)
+    assert _asked() == [("GreetAction.php", 11), ("GreetAction.php", 4)], "the slow one waits for the other"
+    assert again["reuse"]["slow"] == [] and again["status"] == "complete"
+
+
+def test_an_older_export_without_slow_names_puts_what_it_skipped_last(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    order = list(_asked())
+    # The older run answered the second definition only: the first timed out, the others never had their turn.
+    by_line = {("GreetAction.php", 4): "class App\\Actions\\GreetAction",
+               ("GreetAction.php", 6): "method App\\Actions\\GreetAction::execute"}
+    assert order[:2] == list(by_line)
+    older = {"files": full["reuse"]["files"], "queried": [by_line[order[1]]], "references": []}
+    _run(tmp_path, references=_default_refs(tmp_path), previous=older)
+    assert _asked() == [*order[2:], order[0]]
 
 
 def test_coverage_complete_needs_every_definition_queried_or_reused(tmp_path):

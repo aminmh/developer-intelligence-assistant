@@ -27,6 +27,8 @@ Use a local Docker Linux engine, Docker 24+, Compose 2.24.4+ (required for
 Node 22+, Ollama 0.11+, mkcert 1.4.4+, curl, tar, OpenSSL, Make, SSH and sudo.
 Allow at least 40 GiB free disk, four Docker CPUs and 8 GiB Docker memory.
 Ollama also needs host memory.
+Where Docker has 16 GB or more, the installer sets `PYTHON_API_MEM_LIMIT=2560m` in `api/.env`, so that three PHP
+analyzers find references at a time instead of one. Change the value there and run `just up` to apply it.
 The report distinguishes host tools from container-provided application runtimes.
 
 On macOS the approved automatic package step uses existing Homebrew for

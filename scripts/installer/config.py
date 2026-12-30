@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 import re
 import secrets
+import subprocess
 from pathlib import Path
 from urllib.parse import quote
 
@@ -156,6 +157,23 @@ def module_names() -> list[str]:
 NO_DOWNLOAD = {"none": "none", "built-in": "builtIn"}
 
 
+def docker_memory() -> int:
+    """Bytes of memory Docker has: the machine's on Linux, the virtual machine's on macOS; 0 when unknown."""
+    try:
+        answer = subprocess.run(["docker", "info", "--format", "{{.MemTotal}}"], capture_output=True, text=True,
+                                timeout=30).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+    return int(answer) if answer.isdigit() else 0
+
+
+def api_memory(env: dict) -> dict:
+    """Room for three PHP language servers instead of one, where Docker has 16 GB; a value already set stays."""
+    if "PYTHON_API_MEM_LIMIT" in env or docker_memory() < 15 * 1024**3:
+        return {}
+    return {"PYTHON_API_MEM_LIMIT": "2560m"}
+
+
 def embedding_provider(c: dict, env: dict) -> str:
     """"none", "builtIn", or empty for a model that Ollama runs."""
     if not c["models"]:
@@ -272,6 +290,7 @@ def generate() -> None:
         save(STATE / "choices.json", choices)
     api["MINIO_ROOT_USER"] = api.get("MINIO_ROOT_USER") or "devassistant"
     api["NEO4J_USER"] = api.get("NEO4J_USER") or "neo4j"
+    api.update(api_memory(api))
     models = choices.get("models", defaults()["models"])
     api.setdefault("OLLAMA_EMBED_MODEL", (models or defaults()["models"])[0])
     if not models:

@@ -35,9 +35,13 @@ php:
     # stops there, the retries run, and unused time goes back to the first pass (skiplanner, 2026-12-07:
     # without it no retry started and 110-420 slow definitions were lost).
     retry_share: 0.25
-    # Language-server processes sharing the references queue (about 390 MiB each). 1 keeps python_api within
-    # the 8 GB laptop budget; the analyzer worker sets 3. Raise it only with the container's memory.
-    servers: ${LSP_INDEX_PHP_SERVERS:-1}
+    # PHP's compiler cache, off by default for command-line programs: 6 servers took 68 instead of 112 s for the
+    # same 600 definitions (skiplanner, i7-11700, 2026-12-30).
+    interpreter_args: ["-d", "opcache.enable_cli=1", "-d", "opcache.jit=tracing", "-d", "opcache.jit_buffer_size=128M"]
+    # Language-server processes sharing the references queue (about 390 MiB each). `auto` takes as many as the
+    # container's memory limit holds, at most 3: with 1, 3 and 6 the same 600 definitions took 130, 60 and 68 s.
+    # The default limit (1,536 MiB, for the 8 GB laptop budget) gives 1; PYTHON_API_MEM_LIMIT raises it.
+    servers: ${LSP_INDEX_PHP_SERVERS:-auto}
     run_timeout: 900           # seconds for the whole run
     max_files: 5000
     max_definitions: 20000

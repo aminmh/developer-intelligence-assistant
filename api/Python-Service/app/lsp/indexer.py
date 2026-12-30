@@ -49,6 +49,21 @@ _SCOPE_KINDS = {"method", "function"}
 _DEFAULT_SKIP_DIRS = frozenset({"vendor", "node_modules", ".git", ".svn", ".hg", ".idea", ".vscode"})
 
 
+_MIB = 1024 ** 2
+# The API container's memory with one server, and what each more needs (staged-indexing spec, constraints).
+_ONE_SERVER_MEMORY, _SERVER_MEMORY = 1536 * _MIB, 450 * _MIB
+_MOST_SERVERS = 3  # more are not faster (config/lsps.yml)
+
+
+def auto_servers(limit_file: str = "/sys/fs/cgroup/memory.max") -> int:
+    """How many language servers this container has room for; 1 when it has no memory limit to go by."""
+    try:
+        spare = int(Path(limit_file).read_text().strip()) - _ONE_SERVER_MEMORY
+    except (OSError, ValueError):
+        return 1
+    return max(1, min(_MOST_SERVERS, (os.cpu_count() or 2) // 2, 1 + spare // _SERVER_MEMORY))
+
+
 @dataclass(frozen=True)
 class IndexLimits:
     request_timeout: float = 1.0
@@ -59,8 +74,8 @@ class IndexLimits:
     # need (one retry_timeout per waiting definition per server). Without it the first pass of a large
     # project uses the whole run and no retry ever starts (skiplanner, 2026-12-07: 110-420 lost).
     retry_share: float = 0.25
-    # Language-server processes sharing the references queue (spec clause 37b). A setting per host: 1 in the
-    # API container (8 GB budget), more where memory allows, such as the analyzer worker.
+    # Language-server processes sharing the references queue (spec clause 37b): as many as the host's memory
+    # allows, 1 within the 8 GB budget.
     servers: int = 1
     run_timeout: float = 900.0
     prepare_timeout: float = 300.0
@@ -81,7 +96,7 @@ class IndexLimits:
             request_timeout=num("request_timeout", cls.request_timeout),
             retry_timeout=num("retry_timeout", cls.retry_timeout),
             retry_share=min(0.9, max(0.0, num("retry_share", cls.retry_share))),
-            servers=max(1, int(num("servers", cls.servers))),
+            servers=auto_servers() if cfg.get("servers") == "auto" else max(1, int(num("servers", cls.servers))),
             run_timeout=num("run_timeout", cls.run_timeout),
             prepare_timeout=num("prepare_timeout", cls.prepare_timeout),
             max_files=int(num("max_files", cls.max_files)),
@@ -121,6 +136,7 @@ class _Run:
     retry: List["_Symbol"] = field(default_factory=list)
     lock: Any = field(default_factory=threading.Lock)
     queried: Set[str] = field(default_factory=set)  # definition keys answered (or skipped by name) this run
+    slow: Set[str] = field(default_factory=set)     # definition keys that timed out in this run or an earlier one
     window: float = 0.0  # seconds left when reference collection started
     servers: int = 1
     lines: Dict[str, List[str]] = field(default_factory=dict)
@@ -436,6 +452,7 @@ def index_workspace(
             # A cut file is left out, so the next run sees it as changed and looks up all of its use sites.
             result["reuse"] = {"files": {path: digest for path, digest in reuse.files.items() if path not in run.cut_files},
                                "queried": sorted(covered),
+                               "slow": sorted(run.slow - covered),
                                "references": [{**{k: v for k, v in r.items() if k != "_target"}, "target": r["_target"]}
                                               for r in references if r.get("_target")]}
         run.stats["definitions"] = len(records)
@@ -532,7 +549,8 @@ def _plan_reuse(definitions: List[_Symbol], previous: Optional[Dict[str, Any]], 
     spells a definition becomes a use site to resolve, and only definitions no run answered are asked,
     those in changed files first. Without it, asked first are the definitions in changed files and every
     definition whose name a changed file spells (a new caller may use it). Then the backlog no run has
-    asked. The rest is reused.
+    asked, with those that timed out in an earlier run last: asked in their usual order, they would take the start
+    of every run. The rest is reused.
     """
     from lsp.export_store import changed_files, file_hashes
 
@@ -542,12 +560,13 @@ def _plan_reuse(definitions: List[_Symbol], previous: Optional[Dict[str, Any]], 
         return definitions, _Reuse(current, set(current), set(), [])
     changed, removed = changed_files(earlier_files, current)
     answered = set(previous.get("queried") or [])
+    run.slow = _slow_before(definitions, previous, answered)
     references = [r for r in previous.get("references") or [] if isinstance(r, dict) and r.get("target")]
     if by_call_site:
         first = [d for d in definitions if d.file in changed and _key(d) not in answered]
         first_keys = {_key(d) for d in first}
         reused = {_key(d) for d in definitions if _key(d) in answered}
-        backlog = [d for d in definitions if _key(d) not in first_keys and _key(d) not in reused]
+        backlog = _slow_last([d for d in definitions if _key(d) not in first_keys and _key(d) not in reused], run)
         sites = _use_sites(sorted(changed), definitions, root, run)
         run.stats.update(changed_files=len(changed), removed_files=len(removed), reused_definitions=len(reused),
                          changed_set=len(first), backlog=len(backlog), call_sites=len(sites))
@@ -561,10 +580,27 @@ def _plan_reuse(definitions: List[_Symbol], previous: Optional[Dict[str, Any]], 
     first = [d for d in definitions if d.file in changed or _spelled(d) in spelled]
     first_keys = {_key(d) for d in first}
     reused = {_key(d) for d in definitions if _key(d) not in first_keys and _key(d) in answered}
-    backlog = [d for d in definitions if _key(d) not in first_keys and _key(d) not in reused]
+    backlog = _slow_last([d for d in definitions if _key(d) not in first_keys and _key(d) not in reused], run)
     run.stats.update(changed_files=len(changed), removed_files=len(removed), reused_definitions=len(reused),
                      changed_set=len(first), backlog=len(backlog))
     return first + backlog, _Reuse(current, changed, reused, references)
+
+
+def _slow_before(definitions: List[_Symbol], previous: Dict[str, Any], answered: Set[str]) -> Set[str]:
+    """The definitions that timed out in an earlier run.
+
+    Exports stored before 2026-12-30 do not name them. Those runs asked in order, so what is unanswered before the
+    last answered definition had its turn.
+    """
+    keys = [_key(d) for d in definitions]
+    if "slow" in previous:
+        return set(keys).intersection(previous["slow"] or []) - answered
+    last = max((i for i, key in enumerate(keys) if key in answered), default=0)
+    return set(keys[:last]) - answered
+
+
+def _slow_last(definitions: List[_Symbol], run: _Run) -> List[_Symbol]:
+    return sorted(definitions, key=lambda d: _key(d) in run.slow)
 
 
 _NEW_BEFORE = re.compile(r"\bnew\s+\\?$")
@@ -874,6 +910,8 @@ def _query_references(client: Any, target: _Symbol, scopes: Dict[str, List[_Symb
     try:
         locations = client.references(opened.uri(target.file), target.line - 1, target.character, timeout=timeout)
     except LspTimeoutError:
+        with run.lock:
+            run.slow.add(_key(target))
         return "timeout"
     except LspConnectionError:
         with run.lock:

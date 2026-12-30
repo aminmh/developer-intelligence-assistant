@@ -1,5 +1,6 @@
 **Linked repositories**
 
+- Finding references in a PHP project after indexing is about twice as fast on a computer with 16 GB of memory or more. Run `bash install.sh` once to apply it. Items that took too long no longer hold up the next run: they are asked last.
 - While Knowledge Base completes an index in the background, the revision now shows **Ready to use** and says that search and chat already work, and what is still incomplete.
 - Resetting a password with `just menu` now signs that account out of the app at once, on every device.
 - `just menu` has **Connect a coding agent (MCP)**, which adds Developer Assistant to Claude Code, Codex or Cursor.

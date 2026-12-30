@@ -159,6 +159,8 @@ class LspRegistry:
         if not self.index_enabled(lang):
             return {**unavailable, "reason": f"LSP indexing is not enabled for {lang}."}
         argv = self.server_argv(lang)
+        if argv and (self._lang_config(lang).get("lsp") or {}).get("interpreter"):
+            argv[1:1] = [str(resolve_env(arg)) for arg in self.index_config(lang).get("interpreter_args") or []]
         if not argv:
             return {**unavailable, "reason": f"No language server is configured for {lang}."}
         try:
