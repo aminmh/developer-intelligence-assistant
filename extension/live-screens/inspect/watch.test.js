@@ -22,6 +22,7 @@ test('failed requests are reported, and the page gets its own answer', async () 
   for (const url of ['/down', '/stop']) await assert.rejects(env.fetch(url));
   await settle();
   assert.deepEqual(types(), ['since', 'ok', 'request', 'request', 'request']);
+  assert.deepEqual([seen[1].status, Number.isInteger(seen[1].at), Number.isInteger(seen[1].ms)], [200, true, true]);
   assert.deepEqual(seen.slice(2).map((item) => [item.method, item.url, item.status]), [['POST', 'http://h/missing', 404], ['GET', 'http://h/boom', 500], ['GET', 'http://h/down', 0]]);
   assert.deepEqual(seen[3].server, { exception: 'App\\Boom', message: 'null', file: '/app/B.php', line: 7 });
   assert.ok(!/private|secret|Anna/.test(JSON.stringify(seen)));

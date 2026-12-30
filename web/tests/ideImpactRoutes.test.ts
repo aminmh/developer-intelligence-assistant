@@ -51,6 +51,9 @@ test('what the back end did names only back ends the user can read', async () =>
       assert.equal((await call(route, { params: { projectId: 'web' }, query: { ...query, ...bad } })).statusCode, 400, JSON.stringify(bad));
     }
     assert.deepEqual(calls, [`GET http://python-api/frontend/projects/web/request-evidence?${new URLSearchParams({ method: 'GET', url: '/api/orders/{id}', status: '500', at: '1766500000000', ms: '40', exception: 'ErrorException' })}`]);
+    calls.length = 0;
+    await call(route, { params: { projectId: 'web' }, query: { ...query, issues: 'false' } });
+    assert.equal(new URL(calls[0].slice(4)).searchParams.get('issues'), 'false');
   });
 });
 

@@ -1,5 +1,5 @@
-"""What the back end did for one request that failed on a page: the stored request with its queries, and the Sentry issues
-of the code that answers it. It reads what Runtime and the Sentry import already keep, and collects nothing itself.
+"""What the back end did for one request of a page: the stored request with its queries and, for one that failed, the Sentry
+issues of the code that answers it. It reads what Runtime and the Sentry import already keep, and collects nothing itself.
 Spec: @.archcore/frontend-assist/back-end-evidence-for-page-problems.spec.md
 """
 
@@ -90,16 +90,17 @@ def handler_issues(issues: list[dict[str, Any]], symbols: list[str], exception: 
 
 
 def evidence_of(project_id: str, handler: dict[str, Any], *, status: int, at: int, ms: int, exception: str = "",
-                runtime: Any = None, issue_store: Any = None) -> dict[str, Any]:
-    """The evidence in one back end. ``handler`` has ``route`` ("METHOD path") and ``symbols``. ``missing`` says what gave nothing, and why."""
+                runtime: Any = None, issue_store: Any = None, issues: bool = True) -> dict[str, Any]:
+    """The evidence in one back end, without Sentry when ``issues`` is false. ``handler`` has ``route`` ("METHOD path") and ``symbols``. ``missing`` says what gave nothing, and why."""
     from modules.registry import why_off
 
     runtime_off = why_off("runtime") if runtime is None else None
-    issues_off = why_off("check-ins") if issue_store is None else None
+    issues_off = why_off("check-ins") if issues and issue_store is None else None
     if runtime is None and not runtime_off:
         from telemetry.runtime import ClickHouseRuntime
         runtime = ClickHouseRuntime()
     result: dict[str, Any] = {"project_id": project_id, "handler": handler["handler"], "route": handler["route"],
+                              "file": handler.get("file"), "line": handler.get("line"),
                               "request": None, "candidates": [], "fits": 0, "issues": [], "missing": []}
     method, _, path = handler["route"].partition(" ")
     if runtime_off:
@@ -122,6 +123,8 @@ def evidence_of(project_id: str, handler: dict[str, Any], *, status: int, at: in
                 result["retry"] = True                                      # the collector writes in batches
         except (URLError, OSError, ValueError, KeyError):
             result["missing"].append("Runtime telemetry could not be read.")
+    if not issues:
+        return result
     if issues_off:
         result["missing"].append(f"The Sentry issues are not known. {issues_off}")
         return result
@@ -129,9 +132,9 @@ def evidence_of(project_id: str, handler: dict[str, Any], *, status: int, at: in
         if issue_store is None:
             from telemetry.sentry.store import SentryIssueStore
             issue_store = SentryIssueStore()
-        issues = issue_store.issues(project_id, limit=1000)
-        result["issues"] = handler_issues(issues, handler.get("symbols") or [], exception)
-        if not issues:
+        stored_issues = issue_store.issues(project_id, limit=1000)
+        result["issues"] = handler_issues(stored_issues, handler.get("symbols") or [], exception)
+        if not stored_issues:
             result["missing"].append("Sentry is not connected, or has no issues.")
         elif not result["issues"]:
             result["missing"].append("Sentry has no issue for this code.")
@@ -142,7 +145,7 @@ def evidence_of(project_id: str, handler: dict[str, Any], *, status: int, at: in
 
 def request_evidence(project_id: str, *, method: str, url: str, status: int, at: int, ms: int = 0, exception: str = "",
                      store: Any = None, registry: Any = None, source_resolver: Any = None, cache_dir: Path | None = None,
-                     runtime: Any = None, issue_store: Any = None, only: str | None = None) -> dict[str, Any]:
+                     runtime: Any = None, issue_store: Any = None, only: str | None = None, issues: bool = True) -> dict[str, Any]:
     """The evidence in each back end that answers ``method url``, an address of the front end's UI map. ``only`` names the
     one back end to look in. The web server drops the back ends the caller cannot read."""
     from projects.backend_routes import RoutesUnavailable
@@ -165,7 +168,7 @@ def request_evidence(project_id: str, *, method: str, url: str, status: int, at:
             rows.append({"project_id": other, "missing": ["Which route answers it is not certain, so its stored requests are not shown."]})
             continue
         rows.append(evidence_of(other, {**found[0], "method": method}, status=status, at=at, ms=ms, exception=exception,
-                                runtime=runtime, issue_store=issue_store))
+                                runtime=runtime, issue_store=issue_store, issues=issues))
     return {"project_id": project_id, "back_ends": rows}
 
 

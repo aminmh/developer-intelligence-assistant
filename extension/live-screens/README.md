@@ -33,7 +33,18 @@ out. Nothing of this visit is stored or sent.
 are for the whole screen, not for the component, and count completed views only. They need the Runtime module, and views that were
 recorded: see "Live screens" below.
 
-**Requests** names the back-end code that answers each request: the controller method, its file and line. The back end is the
+**Requests** lists what the page really sent since it loaded, the newest first, with status, time and how often. Requests that
+the component's code can also make, but the page did not send, are folded below it: a shared service often picks one of several
+endpoints while the app runs. For requests from before the inspector opened, the browser knows the address but not the method.
+The browser cannot say which component sent a request, so one made through imports can come from another component. A request
+that is not listed may still be used: apps reuse answers they already have.
+
+**Recorded by OpenTelemetry**, under a request, means that Runtime has it for the linked back end. The controller method, duration
+and queries then come from the running back end. It is found by route, status and time, also when the API is on another host.
+When several fit, only their number is given. The first eight are looked up by themselves, the others on a press. This needs
+Runtime set up for the back-end project, and that project linked to the front end under API contracts.
+
+Each request also names the back-end code that answers it: the controller method, its file and line. The back end is the
 project that provides or owns the API contract this front end uses, or one linked under API contracts. The token must be
 allowed to read it. "Possibly" means more than one route fits. The first look at a back end can take a minute.
 
@@ -76,7 +87,8 @@ content scripts. Rules: the spec `component-inspector` in `.archcore/frontend-as
 - `inspect/screens.js` names the page's screen and reads Live's figures for the panel.
 - `inspect/visit.js` measures the visit that is going on.
 - `inspect/contract.js` compares the shape of an answer with the fields the code reads and the API contract.
-- `inspect/watch.js` records failed requests and errors in the page; `inspect/problems.js` ties them to the UI map and cleans them.
+- `inspect/watch.js` records requests and errors in the page; `inspect/problems.js` ties them to the UI map and cleans them.
+- `inspect/called.js` tells the requests the page sent from the others a component's code can make.
 - `inspect/answer.js` reads the AI's stream and splits its Markdown into plain blocks.
 - `inspect/panel.js` is the highlight and the panel. `inspect/service.js` holds the token and the map.
 

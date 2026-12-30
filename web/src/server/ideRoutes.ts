@@ -384,13 +384,13 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
       ...(wanted && !allowed ? { source_refused: 'Source code needs a personal IDE token. A teammate token gets the name, file and line only.' } : {}) });
   }));
 
-  // What the back end did for one failed request: its queries, time and Sentry issues, in the back ends the user can read.
+  // What the back end did for one request: its queries, time and, unless `issues=false`, Sentry issues, in the back ends the user can read.
   app.get('/api/ide/projects/:projectId/request-evidence', needs('frontend'), guard('What the back end did is unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
     const request = failedRequest({ ...req.query, ...Object.fromEntries(['status', 'at', 'ms'].map((key) => [key, Number(req.query[key] || 0)])) });
     if (!request) return res.status(400).json({ detail: 'Name the request by its method, its address in the UI map and its time.' });
-    const query = new URLSearchParams({ method: request.method, url: request.url, status: String(request.status), at: String(request.at), ms: String(request.ms), exception: written(req.query.exception, 300) });
+    const query = new URLSearchParams({ method: request.method, url: request.url, status: String(request.status), at: String(request.at), ms: String(request.ms), exception: written(req.query.exception, 300), ...(req.query.issues === 'false' ? { issues: 'false' } : {}) });
     const { response, data } = await python(`/frontend/projects/${encodeURIComponent(projectId)}/request-evidence?${query}`, {}, 90_000);
     if (!response.ok) return res.status(response.status).json(data);
     const all = Array.isArray(data.back_ends) ? data.back_ends : [];

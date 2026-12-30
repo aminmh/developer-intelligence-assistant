@@ -61,6 +61,13 @@
     return { calls: best.calls, sure: best.sure };
   }
 
+  /** The different requests of the UI map an address belongs to. `sure`: there is only one. */
+  function callsNamed(map, method, url) {
+    const { calls, sure } = callsOf(map, method || null, String(url || ''));
+    const named = [...new Map(calls.map((call) => [`${call.method} ${call.url}`, { method: call.method, url: call.url }])).values()];
+    return { calls: named, sure: sure && named.length === 1 };
+  }
+
   /** The first frame in the project's own code, and the first one that is in a component. */
   function placeOf(map, frames) {
     const own = (Array.isArray(frames) ? frames : []).slice(0, 40).map((frame) => ({ file: text(frame?.file, 1000), fn: text(frame?.fn, 200) }))
@@ -182,7 +189,7 @@
       ...(Array.isArray(problem.handlers) && problem.handlers.length === 1 && problem.handlers[0].file ? { handler: { project: text(problem.handlers[0].back_end, 128), handler: text(problem.handlers[0].handler, 300), file: text(problem.handlers[0].file, 400), line: Number(problem.handlers[0].line) || null } } : {}) };
   }
 
-  const api = { cleanText, cleanUrl, callsOf, placeOf, describe, describeAnswer, addressOf, requestKey, markOf, sameProblem, worked, isGone, requestOf, wire };
+  const api = { cleanText, cleanUrl, callsOf, callsNamed, placeOf, describe, describeAnswer, addressOf, requestKey, markOf, sameProblem, worked, isGone, requestOf, wire };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; root.IndexrMatch = root.IndexrMatch || require('./match.js'); root.IndexrContract = root.IndexrContract || require('./contract.js'); }
   else root.IndexrProblems = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

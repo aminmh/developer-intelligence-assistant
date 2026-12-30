@@ -195,11 +195,11 @@
       rest: rest.slice(0, 10).map(IndexrContract.say), contract: known.contract };
   }
 
-  /** What the back end did for a failed request. Asked for when the developer wants to see it, and never kept here. */
-  async function evidenceOf({ project, current }, problem) {
+  /** What the back end did for a request, with the Sentry issues of its code when they are wanted. Never kept here. */
+  async function evidenceOf({ project, current }, problem, issues) {
     const request = root.IndexrProblems.requestOf(problem);
     if (!request) throw new Error('This request is not certain in the UI map, so it cannot be looked up in the back end.');
-    const answer = await read(current, `${encodeURIComponent(project)}/request-evidence?${new URLSearchParams({ ...request, exception: String(problem.server?.exception || '').slice(0, 300) })}`);
+    const answer = await read(current, `${encodeURIComponent(project)}/request-evidence?${new URLSearchParams({ ...request, exception: String(problem.server?.exception || '').slice(0, 300), ...(issues ? {} : { issues: 'false' }) })}`);
     return { evidence: { back_ends: Array.isArray(answer?.back_ends) ? answer.back_ends.slice(0, 5) : [], hidden: Number(answer?.hidden) || 0 } };
   }
 
@@ -270,7 +270,7 @@
     try { answers = (await config()).sites[new URL((await chrome.tabs.get(tabId)).url).origin]?.answers === true; } catch (error) { /* the panel says it again */ }
     await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', files: ['inspect/watch.js', 'inspect/detect.js'], injectImmediately: early });
     if (answers) await chrome.scripting.executeScript({ target: { tabId }, injectImmediately: early, func: () => { document.dispatchEvent(new CustomEvent('indexr-watch', { detail: 'check' })); } });
-    await chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED', files: ['inspect/bundle.js', 'inspect/answer.js', 'inspect/match.js', 'inspect/problems.js', 'inspect/screens.js', 'inspect/visit.js', 'inspect/panel.js'] });
+    await chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED', files: ['inspect/bundle.js', 'inspect/answer.js', 'inspect/match.js', 'inspect/problems.js', 'inspect/called.js', 'inspect/screens.js', 'inspect/visit.js', 'inspect/panel.js'] });
   }
 
   /** Brings the inspector back in a tab that reloaded, on the same origin only. The old page may still answer for a moment,
@@ -332,9 +332,10 @@
     if (message.type === 'inspect:select') return selectFor(loaded, message);
     if (message.type === 'inspect:handlers') return handlersOf(loaded, message.id);
     if (message.type === 'inspect:problem') return { problem: root.IndexrProblems.describe(map, message.report, origin) };
+    if (message.type === 'inspect:seen') return { found: (Array.isArray(message.seen) ? message.seen : []).slice(0, 300).map((entry) => root.IndexrProblems.callsNamed(map, entry?.method, entry?.url)) };
     if (message.type === 'inspect:worked') return { key: root.IndexrProblems.requestKey(map, message.report || {}, origin) };
     if (message.type === 'inspect:check') return checkAnswer(loaded, message.report);
-    if (message.type === 'inspect:evidence') return evidenceOf(loaded, message.problem);
+    if (message.type === 'inspect:evidence') return evidenceOf(loaded, message.problem, message.issues !== false);
     if (message.type === 'inspect:behind') return { found: root.IndexrMatch.behind(await answerOf(loaded), String(message.method || ''), String(message.url || '')) };
     return { project_id: project, revision: String(map.revision?.commit_sha || map.revision_id || '').replace(/^rev_/, '').slice(0, 8), components: map.components.length,
       apps: (map.apps || []).map((app) => ({ root: app.root, framework: app.meta_framework || app.framework, name: app.name, workspace: app.workspace })),
