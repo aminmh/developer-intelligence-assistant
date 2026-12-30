@@ -102,6 +102,7 @@
       h('button', { type: 'button', class: 'icon', title: 'Close (Esc)', 'aria-label': 'Close', onclick: () => close() }, '✕')),
     body);
   shadow.append(box, panel);
+  host.style.visibility = 'hidden';                                        // until resume() knows whether the page was reloaded for it
   document.documentElement.append(host);
   /** The top layer, so the panel also shows above a page's modal dialog. */
   const raise = () => { try { host.popover = 'manual'; if (host.matches(':popover-open')) host.hidePopover(); host.showPopover(); } catch (error) { /* z-index only */ } };
@@ -262,14 +263,38 @@
     return place;
   }
 
+  /** The visit that is going on, measured here: the only figures that can show what the last edit did. */
+  const basePath = () => (document.querySelector('base[href]') ? new URL(document.baseURI).pathname : '');
+  /** The browser reports the panel with its shadow around it (18 px down, 50 px wide), so its rectangle is larger than the
+   * panel's own. The panel grows upwards, so only its sides say something. */
+  const SHADOW = 80;
+  const inPanel = (rect) => { const own = panel.getBoundingClientRect(); return rect.left >= own.left - SHADOW && rect.right <= own.right + SHADOW; };
+  const visit = globalThis.IndexrVisit.watch(window, { inPanel, own: (event) => ours(event) || (selecting && !event.type.startsWith('key')), changed: () => drawVisit(),
+    path: (url = location) => globalThis.IndexrScreens.viewPath(url.pathname, url.hash, basePath()) });
+  const visitNow = h('div');                                                // redrawn while the button below it stays: a press on it must not be lost
+  const visitPlace = h('div', { 'aria-live': 'off' }, visitNow, h('div', { class: 'row gap' },
+    h('button', { type: 'button', title: 'Loads the page again and brings the inspector back', onclick: () => reload() }, 'Reload and measure again')));
+  let drawn = '';
+  function drawVisit() {
+    const now = visit.read();
+    const vitals = globalThis.IndexrScreens.vitals(now);
+    const state = JSON.stringify([now.since, vitals, selecting]);
+    if (state === drawn) return;
+    drawn = state;
+    const missing = [now.lcp === null && (now.since === 'load' ? 'The browser reported no LCP.' : 'LCP is measured on a full page load only.'), now.inp === null && `INP needs a press or a key on the page${selecting ? ': turn off Selecting first' : ''}.`].filter(Boolean);
+    visitNow.replaceChildren(h('div', { class: 'dim' }, now.since === 'opened' ? 'This visit, since the inspector opened' : 'This visit so far'), figures(vitals),
+      ...(missing.length ? [h('div', { class: 'dim' }, missing.join(' '))] : []));
+  }
+
   /** Live's figures for the screens the component is on, filled in after the details show. `picked`: it is on this page. */
+  const figures = (vitals) => h('div', { class: 'figures' }, vitals.map((vital) => h('span', { title: vital.grade ? null : 'Not measured' }, h('span', { class: 'dim' }, `${vital.name} `),
+    h('b', { class: vital.grade }, vital.text), vital.grade && vital.grade !== 'good' && h('span', { class: vital.grade }, ` ${GRADES[vital.grade]}`))));
   const GRADES = { good: 'good', fair: 'needs improvement', poor: 'poor' };
   function screenMetrics(item, picked) {
     if (!item.impact.screens.length && !picked) return null;
     const place = h('div', null, h('h3', null, 'Screens it appears on'), h('p', { class: 'dim' }, 'Reading the screen metrics…'));
     const say = (...lines) => place.replaceChildren(place.firstChild, ...lines.flat().filter(Boolean));
-    const where = { path: location.pathname, hash: location.hash, base: document.querySelector('base[href]') ? new URL(document.baseURI).pathname : '' };
-    ask({ type: 'inspect:screens', id: item.id, place: where, picked }).then((reply) => {
+    ask({ type: 'inspect:screens', id: item.id, place: { path: location.pathname, hash: location.hash, base: basePath() }, picked }).then((reply) => {
       if (!place.isConnected) return;
       const dim = (...text) => h('p', { class: 'dim' }, ...text);
       const period = reply.hours ? ` in the last ${plural(reply.hours, 'hour')}` : '';
@@ -279,8 +304,7 @@
       if (reply.state === 'unavailable') return say(dim(`The screen metrics could not be read: ${reply.reason}`));
       if (reply.state === 'empty') return say(dim(`No screen views${period || ' yet'}. To record them, register this address in the UI map's Live tab, then press "Track this site" in the extension.`));
       const row = (screen) => h('li', null, h('div', null, h('span', { class: 'mono' }, screen.path), screen.here && h('span', { class: 'dim' }, ' · this page')),
-        screen.views ? [h('div', { class: 'figures' }, screen.vitals.map((vital) => h('span', { title: vital.grade ? null : 'Not measured' }, h('span', { class: 'dim' }, `${vital.name} `),
-          h('b', { class: vital.grade }, vital.text), vital.grade && vital.grade !== 'good' && h('span', { class: vital.grade }, ` ${GRADES[vital.grade]}`)))),
+        screen.views ? [figures(screen.vitals),
         h('div', { class: 'dim' }, plural(screen.views, 'view'), screen.last && ` · last one ${ago(screen.last)}`, screen.poor > 0 && ` · ${screen.poor}% poor`)]
           : h('div', { class: 'dim' }, `No views${period}.`));
       const list = h('ul');
@@ -550,7 +574,7 @@
   let opened = performance.timeOrigin;
   let address = location.href;
   const onPagePress = (event) => { if (!ours(event)) pressed = Date.now(); };
-  function onAddress() { if (location.href !== address) { address = location.href; opened = Date.now(); } }
+  function onAddress() { visit.moved(); if (location.href !== address) { address = location.href; opened = Date.now(); } }
   const pathNow = () => location.pathname + (/^#!?\//.test(location.hash) ? location.hash : '');
 
   /** Takes problems off the list. A fixed one is named once, and the coding agent is no longer told to fix it. */
@@ -700,11 +724,16 @@
       ' Check the server before the code: it may not be running, the browser may not trust its certificate, or it may not allow requests from this page (CORS).'));
   }
 
+  /** Loads the page again; the panel comes back with what it shows now. */
+  function reload() {
+    watching = true;
+    ask({ type: 'inspect:reload', state: snapshot() }).then((reply) => { if (reply.error) show(h('p', { class: 'warn' }, reply.error)); });
+  }
   function showProblems() {
     show(h('h2', null, 'Problems on this page'), project?.error ? h('p', { class: 'warn' }, project.error)
       : listed(() => [cleared.length > 0 && h('p', { class: 'good' }, `Fixed and cleared: ${cleared.join('; ')}.`), silent(), problems.length ? problems.map((item) => card(item)) : h('p', { class: 'dim' }, cleared.length ? 'No problems left.' : 'No failed requests or errors so far. Turn off Selecting and repeat what goes wrong.'),
         project.answers && checkNote && h('p', { class: 'dim' }, checkNote), project.answers && others.size > 0 && rest()]),
-    h('div', { class: 'row gap' }, h('button', { type: 'button', onclick: () => { watching = true; ask({ type: 'inspect:reload', state: snapshot() }).then((reply) => { if (reply.error) show(h('p', { class: 'warn' }, reply.error)); }); } }, 'Reload and watch from the start'),
+    h('div', { class: 'row gap' }, h('button', { type: 'button', onclick: reload }, 'Reload and watch from the start'),
       !project?.error && h('button', { type: 'button', 'aria-pressed': String(project?.answers === true), title: 'Compares the fields of each JSON answer with the ones your code reads and the API contract', onclick: toggleAnswers }, 'Check answers'),
       problems.length > 0 && h('button', { type: 'button', onclick: () => { cleared = []; clear(problems); showProblems(); } }, 'Clear all')),
     forgets && h('p', { class: 'warn' }, 'Firefox closes the inspector when this page reloads; its list comes back when you start it again. To keep it open, press the extension\'s icon, save the connection again, and allow this site.'),
@@ -752,7 +781,9 @@
   async function resume() {
     const { state, stays } = await ask({ type: 'inspect:resume' });
     forgets = stays === false;
-    if (!state) return null;
+    const appear = () => { host.style.visibility = ''; };
+    if (!state) { appear(); return null; }
+    visit.settled(appear);
     watching = true;
     const failing = (state.problems || []).filter((item) => item.kind === 'request').map((item) => item.key);
     problems = (state.problems || []).map((item) => ({ ...item, before: true, along: failing }));
@@ -765,7 +796,7 @@
     const pressed = about(element) || null;
     show(h('h2', null, item.name), h('p', { class: 'mono' }, `${item.file}:${item.line}`, item.selector ? ` · <${item.selector}>` : ''),
       item.other_apps.length > 0 && h('p', { class: 'dim' }, `Also in ${item.other_apps.join(', ')}.`), notes, handOff(item, pressed), problemsOf(item), askBox(item, pressed), around(item.id, index),
-      h('h3', null, 'If you change it'), reach(item), item.requests.length > 0 && operations(item), screenMetrics(item, index !== undefined),
+      h('h3', null, 'If you change it'), reach(item), item.requests.length > 0 && operations(item), section('This page now', visitPlace), screenMetrics(item, index !== undefined),
       item.routes.length > 0 && item.routes.length < item.impact.screens.length && section('Its own routes', h('div', { class: 'row' }, item.routes.map((path) => h('span', { class: 'chip' }, path)))),
       section('Uses', chips(item.uses), 'No project components.'),
       section('Used by', chips(item.used_by), 'No other component.'),
@@ -845,6 +876,7 @@
     selecting = on;
     toggle.setAttribute('aria-pressed', String(on));
     if (!on) onScroll();
+    drawVisit();
   }
   async function load(message) {
     project = await ask({ ...message, hints: await pageHints() });
@@ -862,6 +894,7 @@
     clearTimeout(saving);
     clearInterval(clock);
     clearInterval(checking);
+    visit.stop();
     window.navigation?.removeEventListener?.('currententrychange', onAddress);
     window.removeEventListener('pointerdown', onPagePress, true);
     window.removeEventListener('keydown', onPagePress, true);
@@ -880,6 +913,7 @@
   window.addEventListener('keydown', onKey, true);
   globalThis.__indexrInspect = { close };
   show(h('p', { class: 'dim' }, 'Reading the UI map…'));
+  drawVisit();
   document.addEventListener('indexr-problem', onReport);
   const resumed = resume();
   const connected = resumed.then(() => load({ type: 'inspect:open' }));     // a problem is placed in the UI map, so it waits for it

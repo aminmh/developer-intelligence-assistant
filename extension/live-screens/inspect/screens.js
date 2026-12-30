@@ -1,5 +1,6 @@
 /* Live's figures for the screens a component is on: which screen the page's address is, and each screen's Web Vitals as the
- * panel shows them. They belong to a whole screen, never to one component. Runs in the background worker. */
+ * panel shows them. They belong to a whole screen, never to one component. Runs in the background worker, and beside the
+ * panel for the figures of the visit that is going on. */
 (function (root) {
   'use strict';
 
@@ -56,6 +57,8 @@
     return { name, text: value === null ? '–' : write(value), grade: value === null ? null : value <= good ? 'good' : value <= poor ? 'fair' : 'poor' };
   }
 
+  const vitals = ({ lcp, inp, cls }) => [vital('LCP', lcp, 2500, 4000, time), vital('INP', inp, 200, 500, time), vital('CLS', cls, 0.1, 0.25, (value) => String(Math.round(value * 1000) / 1000))];
+
   /** What the panel lists: the page's own screen first, also without views, then the others that have some, as Live orders
    * them. `quiet` counts the rest, `counted` the views the figures come from when older ones were left out. */
   function summary(answer, screens, here) {
@@ -66,14 +69,14 @@
     const wanted = new Set(here ? [here, ...screens] : screens);
     const row = (path, screen) => ({ path, here: path === here, views: number(screen?.views) || 0,
       last: Date.parse(`${String(screen?.last_view || '').replace(' ', 'T').slice(0, 23)}Z`) || null, poor: Math.round((number(screen?.poor_share) || 0) * 100),
-      vitals: screen ? [vital('LCP', screen.lcp_p75_ms, 2500, 4000, time), vital('INP', screen.inp_p75_ms, 200, 500, time), vital('CLS', screen.cls_p75, 0.1, 0.25, (value) => String(Math.round(value * 1000) / 1000))] : [] });
+      vitals: screen ? vitals({ lcp: screen.lcp_p75_ms, inp: screen.inp_p75_ms, cls: screen.cls_p75 }) : [] });
     const rows = known.filter((screen) => screen.route !== here && wanted.has(screen.route)).map((screen) => row(screen.route, screen));
     if (here) rows.unshift(row(here, known.find((screen) => screen.route === here)));
     return { state: 'ready', hours, rows, quiet: wanted.size - rows.length,
       counted: answer.truncated === true ? known.reduce((sum, screen) => sum + (number(screen.views) || 0), 0) : null };
   }
 
-  const api = { viewPath, screenAt, summary };
+  const api = { viewPath, screenAt, vitals, summary };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.IndexrScreens = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

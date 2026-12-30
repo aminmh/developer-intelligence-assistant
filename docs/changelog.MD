@@ -1,7 +1,7 @@
 **Linked repositories**
 
 - The browser extension fills in the Developer Assistant address by itself and offers your indexed projects in a list, so no project ID has to be typed. Download the extension again under Settings → Browser extension to get this; your connection is kept.
-- The browser extension's inspector shows how the screens of a component perform: views, LCP, INP and CLS from the UI map's Live tab, with the page you are on first. The figures are for the whole screen and for completed views. Download the extension again (version 0.4.0) to get this.
+- The browser extension's inspector shows how the screens of a component perform: views, LCP, INP and CLS from the UI map's Live tab, with the page you are on first. The figures are for the whole screen and for completed views. It also measures the visit you are in, so after an edit you can press **Reload and measure again** and see the difference. Download the extension again (version 0.5.0) to get this.
 - When a project ID has never been indexed, for example because it is misspelled in the Live Screens extension, the message now names the ID and asks you to check it. Before, it said that the project had no indexed revision yet.
 - Finding references in a PHP project after indexing now takes minutes instead of many runs of 15 minutes. A project of 1,800 PHP files took 2 minutes, and 7 seconds after a change to one file. A new program, phrost, does this without network access; phpactor takes over when it fails. Run `bash install.sh` once to get it, then index the project again. Set `LSP_INDEX_PHP_PHROST=false` in `api/.env` to use phpactor only.
 - phpactor itself is about twice as fast on a computer with 16 GB of memory or more, and items that took too long no longer hold up its next run.

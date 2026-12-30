@@ -271,7 +271,7 @@
     try { answers = (await config()).sites[new URL((await chrome.tabs.get(tabId)).url).origin]?.answers === true; } catch (error) { /* the panel says it again */ }
     await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', files: ['inspect/watch.js', 'inspect/detect.js'], injectImmediately: early });
     if (answers) await chrome.scripting.executeScript({ target: { tabId }, injectImmediately: early, func: () => { document.dispatchEvent(new CustomEvent('indexr-watch', { detail: 'check' })); } });
-    await chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED', files: ['inspect/bundle.js', 'inspect/answer.js', 'inspect/match.js', 'inspect/problems.js', 'inspect/panel.js'] });
+    await chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED', files: ['inspect/bundle.js', 'inspect/answer.js', 'inspect/match.js', 'inspect/problems.js', 'inspect/screens.js', 'inspect/visit.js', 'inspect/panel.js'] });
   }
 
   /** Brings the inspector back in a tab that reloaded, on the same origin only. The old page may still answer for a moment,
