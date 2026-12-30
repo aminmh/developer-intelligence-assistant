@@ -1301,6 +1301,11 @@
       "source": "knowledge-base/revisions-become-usable-before-language-servers-and-embeddings.adr.md",
       "target": "installation/local-mode-fits-an-8-gb-machine-with-hosted-models.adr.md",
       "type": "depends_on"
+    },
+    {
+      "source": "agent-tools/phrost-finds-php-references-and-phpactor-is-the-backup.adr.md",
+      "target": "agent-tools/lsp-indexing-reuses-unchanged-files-and-runs-servers-in-parallel.adr.md",
+      "type": "extends"
     }
   ]
 }

@@ -1,6 +1,8 @@
 **Linked repositories**
 
-- Finding references in a PHP project after indexing is about twice as fast on a computer with 16 GB of memory or more. Run `bash install.sh` once to apply it. Items that took too long no longer hold up the next run: they are asked last.
+- Finding references in a PHP project after indexing now takes minutes instead of many runs of 15 minutes. A project of 1,800 PHP files took 2 minutes, and 7 seconds after a change to one file. A new program, phrost, does this without network access; phpactor takes over when it fails. Run `bash install.sh` once to get it, then index the project again. Set `LSP_INDEX_PHP_PHROST=false` in `api/.env` to use phpactor only.
+- phpactor itself is about twice as fast on a computer with 16 GB of memory or more, and items that took too long no longer hold up its next run.
+- On Linux, an update no longer fails with "permission denied" on a folder under `app/snapshots` after an index run was cut off.
 - While Knowledge Base completes an index in the background, the revision now shows **Ready to use** and says that search and chat already work, and what is still incomplete.
 - Resetting a password with `just menu` now signs that account out of the app at once, on every device.
 - `just menu` has **Connect a coding agent (MCP)**, which adds Developer Assistant to Claude Code, Codex or Cursor.
