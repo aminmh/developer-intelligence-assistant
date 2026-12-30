@@ -57,3 +57,5 @@ def test_local_run_data_stays_out_of_the_image():
     for path in ("app/data/", "app/downloads/", "app/logs/", "app/snapshots/", "app/tmp/", "app/workspaces/",
                  "**/.env", "**/.env.*"):
         assert path in ignored, path
+    # On Linux root owns part of that data. With a wildcard in an exception, Docker reads the ignored folders too.
+    assert [line for line in ignored if line.startswith("!") and "*" in line] == []

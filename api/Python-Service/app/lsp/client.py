@@ -197,12 +197,14 @@ class LspClient:
             self._pending[rid] = queue
             self._write({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
             deadline = time.time() + (timeout or self._timeout)
+            pause = 0.0002
             while time.time() < deadline:
                 if queue:
                     return queue[0]
                 if self._proc is not None and self._proc.poll() is not None:
                     raise LspConnectionError("LSP process exited")
-                time.sleep(0.005)
+                time.sleep(pause)
+                pause = min(0.005, pause * 1.5)
             self._pending.pop(rid, None)
             # Ask the server to stop working on it, so later requests do not queue behind it.
             try:

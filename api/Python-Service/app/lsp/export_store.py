@@ -2,7 +2,8 @@
 
 One JSON file per source archive checksum under ``LSP_EXPORT_DIR`` (default ``/app/data/lsp_exports``),
 like the repo map. Per language it keeps the content hash of every source file, the definitions whose
-references were queried or reused, those that timed out and wait, and the references with the definition each one points at
+references were queried or reused, those that timed out and wait, and the references with the definition each one points at,
+and the server that answered when it was not the language's own one
 (external-analyzer spec clauses 37c-37d; decision in
 @.archcore/agent-tools/lsp-indexing-reuses-unchanged-files-and-runs-servers-in-parallel.adr.md).
 The file goes when the last revision with that archive is removed (revision-removal clause 7).
@@ -39,6 +40,8 @@ def reuse_state(export: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
                                "files": state["files"], "queried": list(state.get("queried") or []),
                                "slow": list(state.get("slow") or []),
                                "references": list(state.get("references") or [])}
+            if state.get("server"):
+                found[language]["server"] = state["server"]
     return found
 
 
@@ -85,7 +88,10 @@ def clean_reuse_state(state: Any, selected: Optional[Set[str]] = None) -> Option
             continue
         clean["origin"] = "lsp"
         kept_references.append(clean)
-    return {"files": files, "queried": kept_queried, "slow": kept_slow, "references": kept_references}
+    kept = {"files": files, "queried": kept_queried, "slow": kept_slow, "references": kept_references}
+    if isinstance(state.get("server"), str) and 0 < len(state["server"]) <= 60:
+        kept["server"] = state["server"]
+    return kept
 
 
 def clean_reuse_states(states: Any, selected: Optional[Set[str]] = None) -> Optional[Dict[str, Dict[str, Any]]]:

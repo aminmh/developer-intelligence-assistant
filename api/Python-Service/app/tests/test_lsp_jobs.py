@@ -213,7 +213,7 @@ def test_languages_in_a_tree_ignore_dependencies(lsp_env, workdir, tmp_path):
 # --- stored exports (speed-up plan T3-T5; spec clauses 37c-37d) ------------------------------------------
 
 SHA = "a" * 64
-REUSE = {"files": {"app/A.php": "f" * 64}, "queried": ["class A"], "slow": ["class B"],
+REUSE = {"files": {"app/A.php": "f" * 64}, "queried": ["class A"], "slow": ["class B"], "server": "phrost 0.1.6",
          "references": [{"scope": "A::f", "kind": "method_call", "to_fqn": "A", "to_member": "g", "file": "app/A.php",
                          "line": 3, "origin": "lsp", "target": "method A::g"}]}
 
@@ -312,7 +312,7 @@ def test_worker_reuse_state_is_sent_and_the_returned_state_is_validated(monkeypa
 
     sent = {}
     returned = {"files": {"app/A.php": "f" * 64, "/etc/passwd": "f" * 64, "app/B.php": "not a hash"},
-                "queried": ["class A", 7], "slow": ["class B", None],
+                "queried": ["class A", 7], "slow": ["class B", None], "server": "phrost 0.1.6",
                 "references": [*REUSE["references"],
                                {**REUSE["references"][0], "file": "elsewhere.php"},
                                {**REUSE["references"][0], "target": None},
@@ -332,6 +332,7 @@ def test_worker_reuse_state_is_sent_and_the_returned_state_is_validated(monkeypa
                                     "rev_" + "0" * 32, None, previous={"php": REUSE})
     assert sent["lsp_previous"] == {"php": REUSE}
     assert out["reuse"] == {"php": {"files": {"app/A.php": "f" * 64}, "queried": ["class A"], "slow": ["class B"],
+                                    "server": "phrost 0.1.6",
                                     "references": REUSE["references"]}}
     index_jobs.run_lsp_job({"source_transfer_consent": True}, b"zip", ["app/A.php"], {"php": 1},
                               "rev_" + "0" * 32, None)

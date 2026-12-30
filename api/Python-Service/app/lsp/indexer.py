@@ -83,6 +83,8 @@ class IndexLimits:
     max_definitions: int = 20000
     max_references: int = 50000
     skip_reference_names: frozenset = frozenset()
+    # Requests in a row without an answer after which the server counts as failed; 0 never gives up on it.
+    max_failures: int = 0
 
     @classmethod
     def from_config(cls, cfg: Dict[str, Any]) -> "IndexLimits":
@@ -103,6 +105,7 @@ class IndexLimits:
             max_definitions=int(num("max_definitions", cls.max_definitions)),
             max_references=int(num("max_references", cls.max_references)),
             skip_reference_names=frozenset(str(n) for n in cfg.get("skip_reference_names") or []),
+            max_failures=int(num("max_failures", cls.max_failures)),
         )
 
 
@@ -143,6 +146,8 @@ class _Run:
     # Told how many definitions are answered and how many there are; False asks the run to stop.
     control: Optional[Callable[[int, int], bool]] = None
     stopped: bool = False
+    failures: int = 0          # requests in a row without an answer
+    failed: bool = False       # the server gave no answer for too long (IndexLimits.max_failures)
     symbols_cut: bool = False  # the run ended before every file's symbols were read
     cut_files: Set[str] = field(default_factory=set)  # changed files whose use sites were not all looked up
     total: int = 0             # definitions of the revision
@@ -163,7 +168,13 @@ class _Run:
         """The run must end: its time is over, or ``control`` asked for it. Checked before every request."""
         if self.control is not None and not self.stopped:
             self.stopped = not self.control(min(self.total, self.reused + len(self.queried)), self.total)
-        return self.stopped or time.monotonic() >= self.deadline
+        return self.stopped or self.failed or time.monotonic() >= self.deadline
+
+    def heard(self, answered: bool) -> None:
+        """Count requests in a row that the server did not answer."""
+        self.failures = 0 if answered else self.failures + 1
+        if 0 < self.limits.max_failures <= self.failures:
+            self.failed = True
 
     def retry_reserve(self) -> float:
         """Seconds before the deadline kept for the waiting retries."""
@@ -334,6 +345,28 @@ def _prepare(adapter: Any, argv: List[str], settings: Dict[str, Any], root: Path
     return None
 
 
+def _wait_until_ready(client: Any, adapter: Any, path: Path, run: _Run) -> None:
+    """Wait while the server refuses to answer because it still reads the project (the adapter's ``busy_message``)."""
+    busy = getattr(adapter, "busy_message", None)
+    if not busy:
+        return
+    client.open_document(path.as_uri(), path.read_text(encoding="utf-8", errors="replace"))
+    give_up = time.monotonic() + run.limits.prepare_timeout
+    try:
+        while not run.out_of_time() and time.monotonic() < give_up:
+            try:
+                client.document_symbols(path.as_uri(), timeout=5.0)
+                return
+            except LspTimeoutError:
+                continue
+            except LspConnectionError as exc:
+                if busy not in str(exc):
+                    return
+            time.sleep(0.1)
+    finally:
+        client.close_document(path.as_uri())
+
+
 def index_workspace(
     root: str,
     adapter: Any,
@@ -408,6 +441,7 @@ def index_workspace(
             result["reason"] = "Language server lacks documentSymbol or references support."
             return result
 
+        _wait_until_ready(client, adapter, files[0], run)
         mark = time.monotonic()
         symbols, scopes = _collect_symbols(client, adapter, files, run)
         definitions = _limit_definitions(symbols, run)
@@ -435,6 +469,9 @@ def index_workspace(
         run.stats["references_s"], mark = round(time.monotonic() - mark, 2), time.monotonic()
         relations = _collect_implementations(client, definitions, run)
         run.stats["implementations_s"] = round(time.monotonic() - mark, 2)
+        if run.failed:
+            result["reason"] = f"The language server did not answer {run.failures} requests in a row."
+            return result
 
         records = []
         for symbol in definitions:
@@ -472,6 +509,7 @@ def index_workspace(
         return result
     finally:
         result["stats"] = run.stats
+        result["stopped"] = run.stopped
         if client is not None:
             try:
                 client.shutdown()
@@ -494,10 +532,13 @@ def _collect_symbols(client: Any, adapter: Any, files: List[Path], run: _Run):
         client.open_document(uri, text)
         try:
             items = client.document_symbols(uri, timeout=max(run.limits.request_timeout, 5.0))
+            run.heard(True)
         except LspTimeoutError:
+            run.heard(False)
             run.stats["request_timeouts"] += 1
             continue
         except LspConnectionError:
+            run.heard(False)
             run.stats["request_errors"] += 1
             continue
         finally:
@@ -654,14 +695,17 @@ def _collect_call_sites(clients: List[Any], sites: List[_Site], definitions: Lis
                                           timeout=run.limits.request_timeout)
         except LspTimeoutError:
             with run.lock:
+                run.heard(False)
                 run.stats["request_timeouts"] += 1
                 run.stats.setdefault("timed_out_sites", []).append(f"{site.file}:{site.line + 1}")
             return None
         except LspConnectionError:
             with run.lock:
+                run.heard(False)
                 run.stats["request_errors"] += 1
             return None
         with run.lock:
+            run.heard(True)
             for location in locations:
                 relpath = _relative(str(location.get("targetUri") or location.get("uri") or ""), run.root)
                 rng = location.get("targetSelectionRange") or location.get("range") or {}
@@ -911,13 +955,16 @@ def _query_references(client: Any, target: _Symbol, scopes: Dict[str, List[_Symb
         locations = client.references(opened.uri(target.file), target.line - 1, target.character, timeout=timeout)
     except LspTimeoutError:
         with run.lock:
+            run.heard(False)
             run.slow.add(_key(target))
         return "timeout"
     except LspConnectionError:
         with run.lock:
+            run.heard(False)
             run.stats["request_errors"] += 1
         return "error"
     with run.lock:
+        run.heard(True)
         for location in locations:
             relpath = _relative(str(location.get("uri") or ""), run.root)
             if relpath is None:

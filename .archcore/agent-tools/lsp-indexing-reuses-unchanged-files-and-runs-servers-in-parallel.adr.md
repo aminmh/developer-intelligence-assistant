@@ -45,4 +45,5 @@ Decided by the user on 2026-12-07 ("Plan all three"; parallelism "per host").
 - A reused reference can be stale only if a change in one file alters what an unchanged file's call resolves to (for example a new overriding method); those edges stay until the target is queried again from the backlog.
 - A call site that the server cannot resolve by go-to-definition (dynamic calls) is lost for that changed file until a later `references` query on its target.
 - Stored exports add storage per distinct archive; revision removal deletes them with the repo map.
+- Since 2026-12-30 phrost answers for PHP first, with one process; the server count, the JIT and the slow-last order matter for PHP when phpactor runs (@.archcore/agent-tools/phrost-finds-php-references-and-phpactor-is-the-backup.adr.md).
 - With N=1 in python_api, local speed comes from reuse, the JIT and the retry pass; parallel speed needs the worker or more container memory.
