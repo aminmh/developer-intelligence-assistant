@@ -221,7 +221,7 @@ that are for the developer.</code></pre>
 
 <h2 id="limits">Limits</h2>
 <ul>
-<li><code>tested</code> comes from reading code: a test reaches the file. Only coverage and mutation reports show whether the test checks anything. Tests of PHP, Python, JavaScript and TypeScript are read; other languages answer <code>unknown</code>. In a repository with several apps, only one app is read; files outside it also answer <code>unknown</code>.</li>
+<li><code>tested</code> comes from reading code: a test reaches the file. Only coverage and mutation reports show whether the test checks anything. Tests of PHP, Python, JavaScript and TypeScript are read; other languages answer <code>unknown</code>. In a repository with several apps, each app that holds the changed files is read and judged by its own tests. Run each app's tests in its own folder and upload a report for each. A file in no app folder, such as a script beside the apps, answers <code>unknown</code>.</li>
 <li>Findings come from test structure, not from running tests. A weakening hidden inside a project's own assertion helper is not seen; the helper counts as one assertion of unknown strength.</li>
 <li>The check does not tell an agent's commit from a person's, and it reads committed revisions only.</li>
 <li>Mocks and findings keep field names and types, never values.</li>
