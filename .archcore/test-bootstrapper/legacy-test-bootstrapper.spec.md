@@ -88,3 +88,4 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 2026-12-24: where to test first and verify the tests moved from the Regression check tab to the Tests tab, at the user's request.
 - 2026-12-25: accepted at the review of the Tests tab. That review found two gaps, fixed with it: changes over 300 files were cut without a note, and the dev server ports sat in the core instead of the front-end plugin.
 - 2026-12-30: the regression check moved onto the Tests tab, at the user's request. Verify the tests now sits next to the test download, under Replay & tests.
+- 2026-12-31: the user found mutation testing missing from the page. Verify the tests now always shows it (@web/src/components/regression/MutationTesting.vue): how to get a report, and the survivors on changed lines. Survivors of a base run are not matched to the change, because their line numbers belong to the base version.

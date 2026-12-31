@@ -5,13 +5,14 @@
  */
 import { onMounted, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
+import MutationTesting, { type Mutation } from './MutationTesting.vue';
 
 type Report = { report_id: string; kind: string; role: string; label: string | null; created_at: string;
   counts?: Record<string, number>; rate?: number | null; score?: number | null };
 type TestRow = { kind: string; name: string; verdict: string; base_runs: number; candidate: string | null; behavior_changed: boolean };
 type CoverageRow = { file: string; changed: number | null; executable: number | null; covered: number | null; missed_lines: number[]; note?: string };
 type Verification = { bundle: string; tests: TestRow[]; counts: Record<string, number>; runs: Record<string, number>;
-  mutation: { tool: string; score: number | null; totals: Record<string, number>; files: Array<{ file: string; killed: number; survived: number }> } | null;
+  mutation: Mutation | null;
   change_coverage: { rate: number | null; executable: number; covered: number; files: CoverageRow[]; not_in_report: number } | null;
   tests_to_run: Array<{ file: string; why: string[] }>; changed_files: number; reports: Report[]; notes: string[] };
 
@@ -118,14 +119,11 @@ watch(() => props.checkId, load);
           </li>
         </ul>
       </template>
-      <template v-if="data.mutation">
-        <h5 class="mt-4 text-xs font-semibold">Mutation testing ({{ data.mutation.tool }}): score {{ percent(data.mutation.score) }}</h5>
-        <ul class="mt-1 space-y-1 text-xs"><li v-for="row in data.mutation.files.slice(0, 10)" :key="row.file"><span class="font-mono">{{ row.file }}</span> — {{ row.survived }} survived, {{ row.killed }} killed</li></ul>
-      </template>
       <template v-if="data.tests_to_run.length">
         <h5 class="mt-4 text-xs font-semibold">Existing tests to run for this change ({{ data.tests_to_run.length }})</h5>
         <ul class="mt-1 space-y-1 text-xs"><li v-for="row in data.tests_to_run.slice(0, 30)" :key="row.file"><span class="font-mono">{{ row.file }}</span> <span class="text-slate-500">— {{ row.why.join('; ') }}</span></li></ul>
       </template>
+      <MutationTesting :mutation="data.mutation" />
     </template>
   </section>
 </template>
