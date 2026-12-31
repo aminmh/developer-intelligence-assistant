@@ -27,7 +27,8 @@ Not covered: what the handler calls (services, queries), and routes registered a
 5. WHEN several routes match, the one with the most equal segments MUST win.
 6. WHEN a value the front end fills in stands where the route has fixed text, when several handlers fit equally well, or when the address names a host, the answer MUST be marked `possible`, with at most three.
 6a. WHEN the only fitting routes are in Laravel route files whose loader could not be followed, the answer MUST be marked `possible` with `reason` `assumed_route_file`. A route whose loader was followed and that fits as well MUST win.
-7. WHEN no route matches, the answer MUST leave the request out.
+6b. WHEN no route matches, the first one or two fixed segments of the routes MUST be tried as a prefix: the ones that give the most of the front end's unmatched requests a route, if that is at least half of them and no other prefix does as well. The answer MUST then be marked `possible` with `reason` `assumed_prefix`.
+7. WHEN still no route matches, the answer MUST leave the request out.
 8. The web server MUST leave out back ends the caller cannot read, and MUST give their number without their names.
 
 ## Constraints & Invariants

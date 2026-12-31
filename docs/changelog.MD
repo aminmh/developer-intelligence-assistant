@@ -39,6 +39,7 @@
 - On Linux, the Runtime host agent no longer restarts in a loop, which left the library install waiting for it.
 - Link a front-end project to the back-end project it calls, under **API contracts**. DIA shows how many of the front end's requests match a back-end route.
 - More Laravel routes are found. When a project builds the path of a route file at run time, its routes were missing; now they are read as they are written and shown as possible matches, and Code Quality does not report them as routes without authorization. Route files in `Route::group([], …)` are read too.
+- When the front end's code does not show a common prefix such as `/api`, for example because a server template adds it, its requests are now linked to the back-end routes too. They are shown as possible matches.
 - Before you change a back-end route, the Regression check and the coding-agent tool `get_impact` show which screens call it, and whether a breaking change would reach users now or at the next release. Choose each repository's live branch or environment first.
 - Chat can follow a request from a screen into the back end, and from a route back to its screens. Each link in the answer opens the right repository.
 - The external model decides what each repository holds, and an operator can correct it. It works only for projects that allow their source to go to that model.

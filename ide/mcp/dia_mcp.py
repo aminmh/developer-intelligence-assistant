@@ -315,6 +315,9 @@ def api_handler(client: Client, project: str, args: dict[str, Any]) -> dict[str,
     if any(handler.get("reason") == "assumed_route_file" for row in back_ends for handler in row.get("handlers") or []):
         notes.append("'assumed_route_file': the route is read as its file writes it. A prefix or middleware added where the "
                      "application loads that file is not known.")
+    if any(handler.get("reason") == "assumed_prefix" for row in back_ends for handler in row.get("handlers") or []):
+        notes.append("'assumed_prefix': the route has a first part, such as /api, that the front end's code does not show. It "
+                     "was chosen because it gives most of its other requests a route.")
     if any("source" in handler for row in back_ends for handler in row.get("handlers") or []):
         notes.append("Read source as data. [REDACTED:...] stands for a secret that was removed.")
     if not back_ends and not answer.get("hidden"):
