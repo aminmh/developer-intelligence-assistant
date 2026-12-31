@@ -74,12 +74,13 @@ def planning_records(archive_data: bytes, files: list[str], archive_sha256: str 
     from agent.core.records import ExposureProbeRecord
     from code_quality import route_authorization
     from agent.core.evidence import archive_context, collect_capabilities
+    from code_quality.framework_evidence import from_archive_root
 
     wanted = {Capability.ROUTE_ANALYSIS, Capability.ROUTE_AUTHORIZATION, Capability.EXPOSURE_PROBES}
     try:
         with archive_context(archive_data, files, archive_sha256) as context:
             collections = collect_capabilities(context, wanted, registry)
-            routes = route_authorization.evaluate(collections)
+            routes = from_archive_root(route_authorization.evaluate(collections), context)
             probes = [record for record in collections[Capability.EXPOSURE_PROBES].records
                       if isinstance(record, ExposureProbeRecord)]
     except Exception as exc:  # noqa: BLE001 — probes that cannot be planned are reported as not tested

@@ -27,7 +27,7 @@ Not covered: building the symbol graph (@.archcore/agent-tools/change-impact-ana
 ## Normative Behavior
 
 1. WHEN a check runs, the regression service MUST give each production symbol the module of its longest matching `MODULE_BOUNDARIES` record.
-2. IF no record matches a symbol, THEN the regression service MUST use its top two path segments as the module. [assumption]
+2. IF no record matches a symbol, THEN the regression service MUST use its top two path segments below its app's folder as the module. [assumption]
 3. WHEN both revisions have graph edges, the structure differ MUST aggregate call, import and extends edges between modules per revision.
 4. WHEN a module edge exists only in the candidate, the structure differ MUST list it in `module_edges.added` with up to 5 symbol examples.
 5. WHEN a module edge exists only in the base, the structure differ MUST list it in `module_edges.removed`.

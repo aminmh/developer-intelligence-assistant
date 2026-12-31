@@ -52,28 +52,28 @@ def model_from_routes(routes: Iterable[Any]) -> dict[str, Any]:
     return {"operations": dict(sorted(operations.items())), "schemas": {}}
 
 
-def revision_routes(revision: Any) -> list[Any]:
-    """Every ``route_analysis`` record of one revision, read from its source archive."""
-    import io
-    import zipfile
+def revision_routes(base: Any, candidate: Any) -> list[tuple[list[Any], list[Any]]]:
+    """The ``route_analysis`` records of both revisions, for each application the change touches: a route that moves
+    from one application to another is gone from the first."""
+    from contextlib import ExitStack
 
     from agent.core.capability import Capability
-    from agent.core.evidence import archive_context, collect_capabilities
+    from agent.core.evidence import collect_capabilities
+    from regression.changed_apps import changed_apps, from_root, open_apps, sha_of
 
-    archive = revision.archive_loader()
-    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-        names = [info.filename for info in bundle.infolist() if not info.is_dir()]
-    with archive_context(archive, names) as context:
-        collection = collect_capabilities(context, {Capability.ROUTE_ANALYSIS})[Capability.ROUTE_ANALYSIS]
-    return list(getattr(collection, "records", []) or [])
+    archives = base.archive_loader(), candidate.archive_loader()
+    apps = changed_apps(*archives)
+    with ExitStack() as stack:
+        sides = [stack.enter_context(open_apps(archive, apps, sha_of(revision))) for archive, revision in zip(archives, (base, candidate))]
+        return [tuple([from_root(route, folder) for route in collect_capabilities(side[folder], {Capability.ROUTE_ANALYSIS})[
+            Capability.ROUTE_ANALYSIS].records] for side in sides) for folder in apps.folders]
 
 
 def _unavailable(reason: str) -> dict[str, Any]:
     return {"state": "unavailable", "inferred_by": INFERRED_BY, "reason": reason, "operations": {}, "changes": []}
 
 
-def infer(base: Any, candidate: Any, *,
-          routes: Callable[[Any], list[Any]] = revision_routes) -> dict[str, Any]:
+def infer(base: Any, candidate: Any, *, routes: Callable[[Any], list[Any]] | None = None) -> dict[str, Any]:
     """The route-level diff between two revisions, or why it could not be made.
 
     ``state`` is ``done`` with ``changes`` (``classify`` items), or ``unavailable`` with a ``reason``.
@@ -81,13 +81,14 @@ def infer(base: Any, candidate: Any, *,
     from projects.contract_breaks import classify
 
     try:
-        base_routes, candidate_routes = routes(base), routes(candidate)
+        apps = [(routes(base), routes(candidate))] if routes else revision_routes(base, candidate)
     except Exception as exc:  # noqa: BLE001 — a gap to report, not a failed check
         logger.warning("inferred_contract_routes_failed error_type=%s", type(exc).__name__)
         return _unavailable("Routes could not be read from the revisions.")
-    if not base_routes and not candidate_routes:
+    if not any(old or new for old, new in apps):
         return _unavailable("Route analysis found no routes; no framework plugin recognizes this project's routes.")
-    old, new = model_from_routes(base_routes), model_from_routes(candidate_routes)
+    models = [(model_from_routes(old), model_from_routes(new)) for old, new in apps]
     return {"state": "done", "inferred_by": INFERRED_BY, "reason": "",
-            "operations": {"base": len(old["operations"]), "candidate": len(new["operations"])},
-            "changes": classify(old, new)}
+            "operations": {"base": sum(len(old["operations"]) for old, _new in models),
+                           "candidate": sum(len(new["operations"]) for _old, new in models)},
+            "changes": [item for old, new in models for item in classify(old, new)]}

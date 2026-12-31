@@ -15,7 +15,7 @@ Covered: the tool `test_readiness`, the comparison of any test across both versi
 
 ## Surface
 
-- @api/Python-Service/app/bootstrap/readiness.py: `before`, `outcome`. @api/Python-Service/app/bootstrap/verify.py: `compare_tests`, `removed_unverified`. @api/Python-Service/app/bootstrap/ranking.py: `names_file`. @api/Python-Service/app/bootstrap/links.py: `SourceLinks`, the walk that follows imports.
+- @api/Python-Service/app/bootstrap/readiness.py: `before`, `outcome`. @api/Python-Service/app/bootstrap/verify.py: `compare_tests`, `removed_unverified`. @api/Python-Service/app/bootstrap/ranking.py: `names_file`. @api/Python-Service/app/bootstrap/links.py: `SourceLinks`, the walk that follows imports. @api/Python-Service/app/bootstrap/app_reports.py: reports of several apps.
 - Capability `SOURCE_LINKS` with `SourceLinkRecord`: what each file loads and what each function, class and method uses. Provided by the `python` (@api/Python-Service/app/agent/plugins/languages/python/links.py) and `typescript` (@api/Python-Service/app/agent/plugins/languages/javascript/links.py) language plugins. PHP needs none: its call graph has cross-file references.
 - Tool `test_readiness` (read only) in @api/Python-Service/app/agent_tools/testing.py: `paths`, `symbols`, `reports` before a change; `check_id` or `base_revision_id` after it. The MCP adapter @ide/mcp/dia_mcp.py adds `report_paths`.
 - `GET /projects/{id}/regression-checks/{check}/verification` also returns `comparison`, `result`, `reasons`, `unverified`, `next_steps`.
@@ -40,7 +40,16 @@ Following imports, before and after a change:
 18. WHEN an import in the code that tests load cannot be followed, the service MUST NOT answer `no_tests_found` for that language.
 19. WHEN a coverage report shows lines inside a function as run, the service MUST answer `tested`; lines that run on import MUST NOT count.
 20. WHEN a symbol is given, the service MUST accept `.`, `::`, `\` and `/` between its parts, and a class name for all its methods.
-21. WHEN a file is outside the app folder the plugins read, the service MUST answer `unknown` before a change and `not_verified` after it.
+21. WHEN a file is in no app folder, the service MUST answer `unknown` before a change and `not_verified` after it.
+
+Several apps in one repository (@.archcore/regression/changed-apps-are-read.adr.md):
+
+22. WHEN planned or changed files are in several apps, the service MUST read each of those apps, up to 8.
+23. WHEN a file or route is judged by imports or routes, the service MUST use only its own app's tests.
+24. WHEN the service names a file, it MUST name it from the repository's root.
+25. WHEN a report's path fits files of two apps, the service MUST leave it out and add a note that names it.
+26. WHEN the repository has apps that were not read, the service MUST name them.
+27. WHEN a test in no app folder lies beside or above the app, the service MUST answer `unknown`, not `no_tests_found`.
 
 After a change:
 
@@ -78,6 +87,7 @@ Hook:
 ## Conformance
 
 - 1-13, 16-21, F1-F4: `python -m pytest tests/test_test_readiness.py`
+- 22-27: `python -m pytest tests/test_changed_apps.py`
 - 14-15, F5: `python3 -m unittest ide/mcp/test_dia_hooks.py`; the adapter's schema and limits: `ide/mcp/test_dia_mcp.py`
 - Tests tab helpers: web/tests/nextSteps.test.ts
 
@@ -85,5 +95,6 @@ Hook:
 
 - 2026-12-31: the user asked for the question before a change and the same check for code that is already changed, for agents and on the Tests tab. The agent is told to ask; the hook that enforces it once is optional. Replay stays a user action.
 - 2026-12-31: a trial on a local stack found Python and JavaScript code reported as `no_tests_found` when a test reached it through another file. The user chose to follow imports, not only to answer `unknown`. Clauses 16-21 come from that.
+- 2026-12-31: DIA read one app of a repository. The user chose to follow the change: every app with changed files is read. Clauses 22-27 come from that.
 - Not followed: names a framework imports without an import statement, such as Nuxt's automatic imports, and code reached only through a browser page.
 - A test that asserts a changed behavior shows as failed before and passing now. That is either a fix or a test rewritten to fit the change, so the developer decides.

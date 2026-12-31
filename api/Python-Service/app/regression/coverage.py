@@ -8,7 +8,7 @@ files; never names a language or framework.
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Callable
 
 from regression.model import (CHANGED_EXPECTED, NOT_COVERED, SUSPECTED_REGRESSION, TIER_REPLAY, TIER_STATIC,
                               TIER_TELEMETRY, UNCHANGED)
@@ -64,8 +64,10 @@ def _test_reaches(route: dict[str, Any], tests: list[Any]) -> bool:
 
 
 def apply_coverage(report: dict[str, Any], *, tests: list[Any] | None = None,
-                   replayed: set[str] | None = None) -> None:
+                   replayed: set[str] | None = None, tests_of: Callable[[dict[str, Any]], list[Any]] | None = None) -> None:
     """Clause 6: route verdicts from their changed symbols, and the uncovered list.
+
+    ``tests_of`` gives the tests that count for a route: with several applications, its own one's.
 
     ``replayed`` holds "METHOD template" keys of routes a replay compared. ``tests`` is None when the
     static evidence is not read again (a replay merge): each route then keeps its static coverage.
@@ -91,7 +93,7 @@ def apply_coverage(report: dict[str, Any], *, tests: list[Any] | None = None,
             route["verdict"] = _worst([by_fqn[fqn].get("verdict") for fqn in ends])
         if recompute or "static_coverage" not in route:
             static = (["runtime"] if route.get("source") == "runtime" else []) + (
-                ["test"] if _test_reaches(route, tests) or ends & tested else [])
+                ["test"] if _test_reaches(route, tests_of(route) if tests_of else tests) or ends & tested else [])
             route["static_coverage"] = static
         dynamic = list(route["static_coverage"])
         if f"{_method(route.get('method'))} {route.get('path', '')}" in replayed:

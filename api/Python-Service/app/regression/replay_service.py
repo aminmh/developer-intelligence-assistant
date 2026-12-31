@@ -7,7 +7,10 @@ is never stored.
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections import Counter
+from contextlib import contextmanager
+from dataclasses import replace
+from typing import Any, Callable, Iterator
 
 from regression.probes import (PROBE_DOCS_TOPIC, TEST_DOCS_TOPIC, ProbeError, build_from_routes, hint_excerpts,
                                import_requests, validate_probes)
@@ -64,39 +67,57 @@ def state(store: RegressionStore, project_id: str, check_id: str) -> dict[str, A
             "runs": store.runs(project_id, check_id)}
 
 
-def _candidate_hints(project_id: str, revision_id: str) -> list[dict[str, Any]]:
-    """Excerpts of the files ``PROBE_HINTS`` names on the candidate revision."""
-    import io
-    import zipfile
-
-    from agent.core.capability import Capability
-    from agent.core.evidence import archive_context, collect_capabilities
+@contextmanager
+def _check_apps(project_id: str, check: dict[str, Any], revision_id: str) -> Iterator[tuple[Any, Any, dict[str, Any]]]:
+    """(revision, applications, their contexts) on one side of a check: each application the change touches, the one
+    with most changed routes first."""
+    from agent.core.revision import folder_of
+    from regression.changed_apps import changed_apps, open_apps, sha_of
     from regression.service import _load_revision
 
-    revision = _load_revision(project_id, revision_id)
-    archive = revision.archive_loader()
-    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-        names = [info.filename for info in bundle.infolist() if not info.is_dir()]
-    with archive_context(archive, names) as context:
-        hints = collect_capabilities(context, {Capability.PROBE_HINTS})[Capability.PROBE_HINTS].records
-        return hint_excerpts(hints, context.read_text)
+    sides = {side: _load_revision(project_id, side) for side in (check["base_revision_id"], check["candidate_revision_id"])}
+    apps = changed_apps(*(revision.archive_loader() for revision in sides.values()))
+    routes = Counter(folder_of(str(route.get("handler_path") or "?").removeprefix(apps.wrapper), apps.folders)
+                     for route in check["report"].get("routes") or [])
+    apps = replace(apps, folders=tuple(sorted(apps.folders, key=lambda folder: -routes[folder])))
+    revision = sides[revision_id]
+    with open_apps(revision.archive_loader(), apps, sha_of(revision)) as contexts:
+        yield revision, apps, contexts
 
 
-def _framework_docs(project_id: str, revision_id: str, topic: str) -> dict[str, Any] | None:
+def _candidate_hints(project_id: str, revision_id: str, check: dict[str, Any]) -> list[dict[str, Any]]:
+    """Excerpts of the files ``PROBE_HINTS`` names on the candidate revision, files named from the repository's root."""
+    from agent.core.capability import Capability
+    from agent.core.evidence import collect_capabilities
+    from regression.changed_apps import from_root
+
+    with _check_apps(project_id, check, revision_id) as (_revision, _apps, contexts):
+        hints = [(folder, from_root(hint, folder)) for folder, context in contexts.items()
+                 for hint in collect_capabilities(context, {Capability.PROBE_HINTS})[Capability.PROBE_HINTS].records]
+        context_of = {hint.file: (contexts[folder], hint.file[len(folder):]) for folder, hint in hints if hint.file}
+
+        def read(file: str) -> str | None:
+            context, name = context_of.get(file, (None, ""))
+            return context.read_text(name) if context else None
+
+        return hint_excerpts([hint for _folder, hint in hints], read)
+
+
+def _framework_docs(project_id: str, revision_id: str, topic: str, check: dict[str, Any]) -> dict[str, Any] | None:
     """Guides of the revision's installed framework version for ``topic``, as untrusted prompt context."""
     from knowledge.cache import KnowledgeCache
     from knowledge.settings import remote_docs_allowed
     from regression.probes import framework_context
-    from regression.service import _load_revision
 
-    archive = _load_revision(project_id, revision_id).archive_loader()
-    return framework_context(archive, topic, remote_allowed=remote_docs_allowed(project_id), cache=KnowledgeCache())
+    with _check_apps(project_id, check, revision_id) as (revision, _apps, contexts):
+        return framework_context(revision.archive_loader(), topic, remote_allowed=remote_docs_allowed(project_id),
+                                 cache=KnowledgeCache(), contexts=list(contexts.values()))
 
 
 def generate(store: RegressionStore, project_id: str, check_id: str, *,
-             hints: Callable[[str, str], list[dict[str, Any]]] = _candidate_hints,
+             hints: Callable[[str, str, dict[str, Any]], list[dict[str, Any]]] = _candidate_hints,
              model_call: Callable[..., Any] | None = None,
-             docs: Callable[[str, str, str], dict[str, Any] | None] = _framework_docs) -> dict[str, Any]:
+             docs: Callable[[str, str, str, dict[str, Any]], dict[str, Any] | None] = _framework_docs) -> dict[str, Any]:
     """Clause 10: probes for the routes of a finished static report; the developer reviews before saving."""
     from regression.equivalence import _provider
 
@@ -104,14 +125,14 @@ def generate(store: RegressionStore, project_id: str, check_id: str, *,
     if check["state"] != "done":
         raise ProbeError("Run the static check first; probes are built from its routes.")
     try:
-        excerpts = hints(project_id, check["candidate_revision_id"])
+        excerpts = hints(project_id, check["candidate_revision_id"], check)
     except Exception:  # noqa: BLE001 — probes can still be built from route templates
         excerpts = []
     routes = check["report"].get("routes", [])
     documentation = None
     if routes:
         try:
-            documentation = docs(project_id, check["candidate_revision_id"], PROBE_DOCS_TOPIC)
+            documentation = docs(project_id, check["candidate_revision_id"], PROBE_DOCS_TOPIC, check)
         except Exception:  # noqa: BLE001 — probes are still built without the guides
             documentation = None
     cites = [item["cite"] for item in (documentation or {}).get("untrusted_documentation", [])]
@@ -169,36 +190,42 @@ def run(store: RegressionStore, user_id: str, project_id: str, check_id: str, bo
     return replay.start(store, project_id, check_id, kind, target, **options)
 
 
-def _base_material(project_id: str, revision_id: str, symbol_ids: list[str]) -> tuple[Any, ...]:
-    """Test templates, changed-symbol source and locked package versions of the base revision.
+def _base_material(project_id: str, revision_id: str, symbol_ids: list[str], check: dict[str, Any]) -> tuple[Any, ...]:
+    """Test templates, changed-symbol source, locked package versions and pages of the base revision, and notes.
 
-    The tests describe the base version, so its versions decide whether a template is in its verified range.
+    The tests describe the base version, so its versions decide whether a template is in its verified range. One
+    bundle uses one template: that of the first application that has one.
     """
-    import io
-    import zipfile
-
     from agent.core.capability import Capability
-    from agent.core.evidence import archive_context, collect_capabilities
+    from agent.core.evidence import collect_capabilities
+    from regression.changed_apps import from_root, label
     from regression.equivalence import symbol_bodies
-    from regression.service import _load_revision
 
-    revision = _load_revision(project_id, revision_id)
-    archive = revision.archive_loader()
-    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-        names = [info.filename for info in bundle.infolist() if not info.is_dir()]
-    with archive_context(archive, names) as context:
-        collected = collect_capabilities(context, {Capability.CHARACTERIZATION_TESTS, Capability.INSTALLED_PACKAGES,
-                                                   Capability.PAGE_ROUTES})
-    templates = collected[Capability.CHARACTERIZATION_TESTS].records
-    installed = {record.name: record.version for record in collected[Capability.INSTALLED_PACKAGES].records}
-    pages = list(collected[Capability.PAGE_ROUTES].records)
-    return list(templates), symbol_bodies(archive, revision.definitions, symbol_ids), installed, pages
+    templates: list[Any] = []
+    installed: dict[str, str] = {}
+    pages: list[Any] = []
+    notes: list[str] = []
+    with _check_apps(project_id, check, revision_id) as (revision, apps, contexts):
+        for folder, context in contexts.items():
+            collected = collect_capabilities(context, {Capability.CHARACTERIZATION_TESTS, Capability.INSTALLED_PACKAGES,
+                                                       Capability.PAGE_ROUTES})
+            pages += [from_root(page, folder) for page in collected[Capability.PAGE_ROUTES].records]
+            if templates or not (found := collected[Capability.CHARACTERIZATION_TESTS].records):
+                continue
+            templates = list(found)
+            installed = {record.name: record.version for record in collected[Capability.INSTALLED_PACKAGES].records}
+            if folder:
+                notes.append(f"The test files belong to the app in {label(folder)}: put them there, and run them there.")
+            if others := [label(other) for other in apps.folders if other != folder]:
+                notes.append(f"The change also touches {', '.join(others)}. The tests are written for {label(folder)}'s test "
+                             "runner, so tests of the other code have to be moved and adapted.")
+    return templates, symbol_bodies(revision.archive_loader(), revision.definitions, symbol_ids), installed, pages, notes
 
 
 def test_bundle(store: RegressionStore, project_id: str, check_id: str, *,
-                material: Callable[[str, str, list[str]], tuple[Any, ...]] = _base_material,
+                material: Callable[[str, str, list[str], dict[str, Any]], tuple[Any, ...]] = _base_material,
                 recordings: Recordings | None = None, model_call: Callable[..., Any] | None = None,
-                docs: Callable[[str, str, str], dict[str, Any] | None] = _framework_docs) -> dict[str, Any]:
+                docs: Callable[[str, str, str, dict[str, Any]], dict[str, Any] | None] = _framework_docs) -> dict[str, Any]:
     """Clauses 19-21: characterization tests and the request file for a finished check."""
     from regression.characterize import build_bundle
     from regression.equivalence import _provider
@@ -212,9 +239,10 @@ def test_bundle(store: RegressionStore, project_id: str, check_id: str, *,
     installed: dict[str, str] = {}
     pages: list[Any] = []
     try:
-        templates, bodies, *rest = material(project_id, check["base_revision_id"], ids)
+        templates, bodies, *rest = material(project_id, check["base_revision_id"], ids, check)
         installed = rest[0] if rest else {}
         pages = rest[1] if len(rest) > 1 else []
+        notes += rest[2] if len(rest) > 2 else []
     except Exception:  # noqa: BLE001 — the request file still works without templates
         templates, bodies = [], {}
         notes.append("The base revision's source could not be read, so only the request file is included.")
@@ -222,7 +250,7 @@ def test_bundle(store: RegressionStore, project_id: str, check_id: str, *,
                           lambda run_id, probe_id: recordings.load(project_id, check_id, run_id, probe_id, 1),
                           store.get_settings(project_id, check_id), templates, symbol_bodies=bodies,
                           model_call=model_call, provider=_provider(project_id), notes=notes, installed=installed,
-                          documentation=lambda: docs(project_id, check["base_revision_id"], TEST_DOCS_TOPIC), pages=pages)
+                          documentation=lambda: docs(project_id, check["base_revision_id"], TEST_DOCS_TOPIC, check), pages=pages)
     return {**bundle, "notes": [*notes, *(row["reason"] for row in bundle["partial"])], "check_id": check_id}
 
 

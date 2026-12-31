@@ -10,7 +10,7 @@ import tempfile
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 from agent.core.capability import Capability
 
@@ -27,9 +27,9 @@ def _is_framework_evidence_file(relative: str) -> bool:
 
 
 @contextmanager
-def archive_context(archive_data: bytes, files: list[str], archive_sha256: str | None = None) -> Iterator[Any]:
-    """A ``RevisionContext`` over the inventoried files plus manifests and configuration (never secrets)."""
-    from agent.core.revision import RevisionContext, is_secret_path
+def _extracted(archive_data: bytes, files: list[str]) -> Iterator[tuple[Path, list[str]]]:
+    """The inventoried files plus manifests and configuration (never secrets) in a folder, and every file's name."""
+    from agent.core.revision import is_secret_path
     from infra.source_archive import MAX_FILE_BYTES, safe_archive_path
 
     selected = set(files)
@@ -47,12 +47,47 @@ def archive_context(archive_data: bytes, files: list[str], archive_sha256: str |
                 target = Path(root, relative)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(archive.read(member))
+        yield Path(root).resolve(), names
+
+
+def _of_archive(context: Any, root: Path, names: list[str], app: str) -> Any:
+    nested = tuple(app + folder for folder in context.nested)
+    context.archive_files = frozenset(name[len(app):] for name in names if name.startswith(app)
+                                      and not (nested and name.startswith(nested)))
+    context.root_prefix = app
+    context.archive_root, context.archive_names = root, frozenset(names)
+    return context
+
+
+@contextmanager
+def archive_context(archive_data: bytes, files: list[str], archive_sha256: str | None = None) -> Iterator[Any]:
+    """A ``RevisionContext`` over the main application of an archive."""
+    from agent.core.revision import RevisionContext
+
+    with _extracted(archive_data, files) as (root, names):
         context = RevisionContext.from_directory(root, archive_sha256=archive_sha256)
-        prefix = context.root.relative_to(Path(root).resolve()).as_posix() if context.root != Path(root).resolve() else ""
-        strip = prefix + "/" if prefix and prefix != "." else ""
-        context.archive_files = frozenset(name[len(strip):] for name in names if name.startswith(strip))
-        context.root_prefix = strip
-        yield context
+        folder = context.root.relative_to(root).as_posix()
+        yield _of_archive(context, root, names, "" if folder == "." else folder + "/")
+
+
+@contextmanager
+def archive_contexts(archive_data: bytes, files: list[str], archive_sha256: str | None = None, *,
+                     apps: Iterable[str], every: Iterable[str]) -> Iterator[dict[str, Any]]:
+    """A ``RevisionContext`` per application folder in ``apps`` ("" or "api/"). ``every`` are all applications of the
+    repository: one below another is not part of it. A folder this archive does not have gives an empty context."""
+    from agent.core.revision import RevisionContext
+
+    with _extracted(archive_data, files) as (root, names):
+        contexts: dict[str, Any] = {}
+        shared: dict[str, Any] = {}
+        for app in apps:
+            Path(root, app).mkdir(parents=True, exist_ok=True)
+            context = RevisionContext.from_directory(
+                Path(root, app), archive_sha256=archive_sha256, exact=True,
+                nested=tuple(other[len(app):] for other in every if other != app and other.startswith(app)))
+            context._archive_facts = shared
+            contexts[app] = _of_archive(context, root, names, app)
+        yield contexts
 
 
 def collect_capabilities(context: Any, capabilities: set[Capability], registry: Any = None) -> dict[Capability, Any]:

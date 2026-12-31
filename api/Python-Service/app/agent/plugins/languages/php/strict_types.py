@@ -77,7 +77,7 @@ def finding(summary: dict[str, Any] | None) -> dict[str, Any] | None:
 
 def check(context: Any, files: list[str]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """``(finding, summary)`` for an open revision context; ``(None, None)`` without PHP facts."""
-    facts = context.facts("php")
+    facts = context.archive_facts("php")      # ``files`` are named from the archive's root
     summary = summarize(facts, files) if facts is not None else None
     return finding(summary), summary
 

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from bootstrap.links import SourceLinks, build, through
-from bootstrap.verify import BOTH_FAIL, BOTH_PASS, BROKE, FIXED, FLAKY, COVERAGE, _match
+from bootstrap.verify import BOTH_FAIL, BOTH_PASS, BROKE, FIXED, FLAKY, COVERAGE
 
 TESTED, NO_TESTS, UNKNOWN = "tested", "no_tests_found", "unknown"
 BEHAVIOR_CHANGED, NO_DIFFERENCE, NOT_VERIFIED = "behavior_changed", "no_difference_found", "not_verified"
@@ -90,7 +90,7 @@ def judge(unit: str, file: str | None, found: dict[str, set[str]], gap: str | No
     return {**row, "state": NO_TESTS, "tests": []}
 
 
-def _test_reader_gap(file: str, tests: Any, unread: list[Any], *, by_import: bool) -> str | None:
+def _test_reader_gap(file: str, tests: Any, unread: list[Any], *, by_import: bool, app: str = "") -> str | None:
     """Why this file's tests cannot be read, or not all of them. ``unread`` are the test files of ``test_assertions``
     that did not parse; ``by_import`` is whether a test's references count for this unit."""
     reader = _TEST_READERS.get(_suffix(file))
@@ -102,10 +102,10 @@ def _test_reader_gap(file: str, tests: Any, unread: list[Any], *, by_import: boo
     if reader not in tests.providers:
         return "DIA did not recognize how this project tests this language."
     if gap := next((gap for gap in unread if _reader_of(gap) == reader), None):
-        return f"{gap.file}: {gap.reason}. It may test this code." if gap.file else gap.reason
+        return f"{app}{gap.file}: {gap.reason}. It may test this code." if gap.file else gap.reason
     cut = next((test.file for test in tests.records if test.references_cut and _TEST_READERS.get(_suffix(test.file)) == reader),
                None) if by_import else None
-    return f"{cut} refers to more code than DIA keeps, so it may test this code." if cut else None
+    return f"{app}{cut} refers to more code than DIA keeps, so it may test this code." if cut else None
 
 
 def _reader_of(gap: Any) -> str | None:
@@ -170,9 +170,50 @@ def _part_of(name: list[str], file: str, own: set[str]) -> str:
     return next((part for size in (2, 1) if (part := ".".join(name[-size:])) in own), "")
 
 
-def _defined(symbol: str, definitions: dict[str, dict], links: SourceLinks, app: str = "") -> _Named | None:
-    """The definition a symbol names, however its parts are joined. A class need not be a definition itself.
-    ``app`` is the folder ``links`` names files from."""
+@dataclass
+class _App:
+    """One application of the repository, as its plugins read it: files are named from ``folder``."""
+
+    folder: str
+    files: set[str]
+    tests: Any                          # collection of ``test_conventions``
+    unread: list[Any]                   # test files that did not parse
+    routes: Any                         # collection of ``route_analysis``
+    linked: Any                         # collection of ``source_links``
+    links: SourceLinks
+    handled: dict[str, list[str]]       # the routes of each file
+    blank: set[str]                     # empty files of the question
+
+
+def _view(folder: str, context: Any, asked: list[str]) -> _App:
+    from agent.core.capability import Capability
+    from agent.core.evidence import collect_capabilities
+    from agent.core.records import TestFileGapRecord
+    from bootstrap.ranking import handler_file
+    from regression.predictions import _under
+
+    collected = collect_capabilities(context, {Capability.TEST_CONVENTIONS, Capability.TEST_ASSERTIONS,
+                                               Capability.ROUTE_ANALYSIS, Capability.SOURCE_LINKS})
+    files, tests, routes = set(context.files), collected[Capability.TEST_CONVENTIONS], collected[Capability.ROUTE_ANALYSIS]
+    handled: dict[str, list[str]] = {}
+    for route in routes.records:
+        handled.setdefault(handler_file(route, files)[0], []).append(route.path)
+    return _App(folder, files, tests,
+                [record for record in collected[Capability.TEST_ASSERTIONS].records if isinstance(record, TestFileGapRecord)],
+                routes, collected[Capability.SOURCE_LINKS],
+                build(collected[Capability.SOURCE_LINKS].records, tests.records, routes.records, files), handled,
+                {file for file in files if _suffix(file) in _TEST_READERS and any(_under(folder + file, path) for path in asked)
+                 and (text := context.read_text(file)) is not None and not text.strip()})
+
+
+def _defined(symbol: str, definitions: dict[str, dict], views: dict[str, _App]) -> _Named | None:
+    """The definition a symbol names, however its parts are joined. A class need not be a definition itself."""
+    from agent.core.revision import folder_of
+
+    def parts(file: str) -> set[str]:
+        folder = folder_of(file, views)
+        return views[folder].links.parts(file[len(folder):]) if folder is not None else set()
+
     wanted = _segments(symbol)
     if not wanted:
         return None
@@ -181,104 +222,126 @@ def _defined(symbol: str, definitions: dict[str, dict], links: SourceLinks, app:
     hit = next(((name, row) for name, row in named if name[-size:] == wanted), None)
     if hit is not None:
         name, row = hit
-        part = _part_of(name, row["file"], links.parts(row["file"].removeprefix(app)))
-        return _Named(row["file"], [row["name"]], part, [(row["line"], row["end_line"])])
+        return _Named(row["file"], [row["name"]], _part_of(name, row["file"], parts(row["file"])), [(row["line"], row["end_line"])])
     members = [(name, row) for name, row in named if name[-size - 1:-1] == wanted]
     if members:                         # a class: all of its methods
         name, first = members[0]
         rows = [row for other, row in members if other[:-1] == name[:-1] and row["file"] == first["file"]]
-        part = _part_of(name[:-1], first["file"], links.parts(first["file"].removeprefix(app)))
+        part = _part_of(name[:-1], first["file"], parts(first["file"]))
         if part or len(rows) == len(members):
             return _Named(first["file"], [row["name"] for row in rows], part, [(row["line"], row["end_line"]) for row in rows])
-    for file in sorted(links.files):    # a name the call graph does not hold, such as a constant
-        module = (app + file).rsplit(".", 1)[0].split("/")
-        part = next((part for part in sorted(links.parts(file)) if [*module, *part.split(".")][-size:] == wanted), None)
-        if part is not None:
-            return _Named(app + file, [], part, [])
+    for folder, view in views.items():  # a name the call graph does not hold, such as a constant
+        for file in sorted(view.links.files):
+            module = (folder + file).rsplit(".", 1)[0].split("/")
+            part = next((part for part in sorted(view.links.parts(file)) if [*module, *part.split(".")][-size:] == wanted), None)
+            if part is not None:
+                return _Named(folder + file, [], part, [])
+    return None
+
+
+_TEST_FOLDERS = {"test", "tests", "spec", "specs", "__tests__", "e2e"}
+
+
+def _tests_beside(file: str, app: str, homeless: list[str]) -> str | None:
+    """Why a test may be missed that lies in no application, next to or above the application's folder: a repository
+    with ``src/`` and ``tests/`` may keep the manifest in ``src/``."""
+    reader = _TEST_READERS.get(_suffix(file))
+    for test in homeless:
+        folders = test.split("/")[:-1]
+        at = next((index for index, folder in enumerate(folders) if folder in _TEST_FOLDERS), len(folders))
+        if _TEST_READERS.get(_suffix(test)) == reader and app.startswith("".join(f"{folder}/" for folder in folders[:at])):
+            return f"{test} is in no app folder, so DIA did not read it. It may test this code."
     return None
 
 
 def before(project_id: str, revision_id: str, *, paths: list[str], symbols: list[str], reports: list[dict[str, Any]],
            loader: Callable[[str, str], Any], impact: Callable[..., Any] | None = None) -> dict[str, Any]:
-    """Whether tests cover the code an agent is about to change, on the commit as it is now."""
-    import io
-    import zipfile
+    """Whether tests cover the code an agent is about to change, on the commit as it is now.
 
-    from agent.core.capability import Capability
-    from agent.core.evidence import archive_context, collect_capabilities
-    from agent.core.records import TestFileGapRecord
-    from bootstrap.ranking import _tested, handler_file
+    Every application that holds a planned file or symbol is read. A file is judged by its own application's tests: a
+    front end's test that fakes ``/orders`` says nothing about the back end's ``/orders``.
+    """
+    from agent.core.revision import folder_of
+    from bootstrap.ranking import _tested
+    from inspection.impact import is_test_path
+    from regression.changed_apps import MAX_APPS, apps_of, label, names_of, open_apps, repository_apps, sha_of
     from regression.predictions import _under, predict
 
     revision = loader(project_id, revision_id)
     archive = revision.archive_loader()
-    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-        names = [info.filename for info in bundle.infolist() if not info.is_dir()]
-    with archive_context(archive, names) as context:
-        collected = collect_capabilities(context, {Capability.TEST_CONVENTIONS, Capability.TEST_ASSERTIONS,
-                                                   Capability.ROUTE_ANALYSIS, Capability.SOURCE_LINKS})
-        files, app = set(context.files), context.root_prefix
-        # Plugins read one app of the repository and name its files from its own folder; everything else here,
-        # the question, the call graph and the answer, names files from the repository's root.
-        asked = [_clean(path) for path in paths]
-        blank = {app + file for file in files if _suffix(file) in _TEST_READERS and any(_under(app + file, path) for path in asked)
-                 and (text := context.read_text(file)) is not None and not text.strip()}
-    tests, routes = collected[Capability.TEST_CONVENTIONS], collected[Capability.ROUTE_ANALYSIS]
-    unread = [record for record in collected[Capability.TEST_ASSERTIONS].records if isinstance(record, TestFileGapRecord)]
-    links = build(collected[Capability.SOURCE_LINKS].records, tests.records, routes.records, files)
-    handled: dict[str, list[str]] = {}
-    for route in routes.records:
-        handled.setdefault(handler_file(route, files)[0], []).append(route.path)
+    stored = names_of(archive)
+    wrapper, every = repository_apps(stored)
+    # The question and the answer name files from the repository's root, the symbol graph as they are archived.
+    everything = {name.removeprefix(wrapper) for name in stored}
+    asked = [path if path in everything else path.removeprefix(wrapper) for path in map(_clean, paths)]
+    definitions = {key: {**row, "file": row["file"].removeprefix(wrapper)} for key, row in revision.definitions.items()}
+    matches = {path: [path] if path in everything else sorted(file for file in everything if _under(file, path) and _source(file))
+               for path in dict.fromkeys(asked)}
+    wanted = [named.file if (named := _defined(symbol, definitions, {})) else None for symbol in dict.fromkeys(symbols)]
+    holding = [file for files in matches.values() for file in files if is_code(file)] + [file for file in wanted if file]
+    if None in wanted:                  # not a function or method: look for it in every application
+        holding += [folder + "?" for folder in every]
+    apps = apps_of(holding, stored)
+    with open_apps(archive, apps, sha_of(revision)) as contexts:
+        views = {folder: _view(folder, context, asked) for folder, context in contexts.items()}
 
-    everything = set(names) | {app + file for file in files}
     planned: list[tuple[str, str | None, _Named | None]] = []      # unit, file, and what a symbol stands for
     new_files, left_out = [], []
-    for path in dict.fromkeys(asked):
-        matched = [path] if path in everything else sorted(file for file in everything if _under(file, path) and _source(file))
+    for path, matched in matches.items():
         if not matched:
             new_files.append(path)
         for file in matched:
-            if is_code(file) and file not in blank:
+            blank = (folder := folder_of(file, views)) is not None and file[len(folder):] in views[folder].blank
+            if is_code(file) and not blank:
                 planned.append((file, file, None))
             elif len(matched) == 1:
                 left_out.append(file)
     for symbol in dict.fromkeys(symbols):
-        named = _defined(symbol, revision.definitions, links, app)
+        named = _defined(symbol, definitions, views)
         planned.append((symbol, named.file if named else None, named))
 
+    homeless = sorted(file for file in everything if _suffix(file) in _TEST_READERS and folder_of(file, every) is None
+                      and _source(file) and is_test_path(file))
     rows = []
     for unit, file, named in planned[:MAX_UNITS]:
         if file is None:
             rows.append(judge(unit, None, {}, "This symbol is not in the indexed commit."))
             continue
-        inside = file.startswith(app)
-        local = file.removeprefix(app) if inside else ""
         # One walk per unit: a walk keeps one path per test, so a shared walk would credit a test to one unit only.
-        seeds = {"symbols": named.names} if named else {"paths": [file]}
-        found, gap = _reaching({"impact": impact}, lambda run, seeds=seeds: predict(
+        seeds = {"symbols": named.names} if named else {"paths": [wrapper + file]}
+        reached, gap = _reaching({"impact": impact}, lambda run, seeds=seeds: predict(
             project_id, revision_id, **seeds, impact=run, load=lambda *_: revision)) if named is None or named.names \
             else ({}, "It is not in the call graph.")
+        found = {test.removeprefix(wrapper): why for test, why in reached.items()}
+        app = folder_of(file, every)
+        if app not in views:
+            rows.append(judge(unit, file, found, f"DIA reads the tests of at most {MAX_APPS} apps at a time. Ask about this file alone."
+                              if app is not None else "This file is in no app folder: no folder above it has a manifest such as "
+                              "composer.json, package.json, pyproject.toml or go.mod. DIA reads tests by app."))
+            continue
+        view, local = views[app], file[len(app):]
         if named is None:                     # imports and routes speak for a whole file, not for one symbol
-            for test in _tested("", local, tests.records):
+            for test in _tested("", local, view.tests.records):
                 found.setdefault(app + test, set()).add("imports this file")
-            for path in handled.get(local, []) if inside else ():
-                for test in _tested(path, "", tests.records):
+            for path in view.handled.get(local, []):
+                for test in _tested(path, "", view.tests.records):
                     found.setdefault(app + test, set()).add(f"calls {path}")
-            gap = gap or _routes_gap(routes)
-        followed = links.reach(local, named.part if named else None)
+            gap = gap or _routes_gap(view.routes)
+        followed = view.links.reach(local, named.part if named else None)
         for test, between in followed.tests.items():
             if app + test not in found:
                 found[app + test] = {through([app + step for step in between])}
         distance = {app + test: len(between) for test, between in followed.tests.items()}
         found = dict(sorted(found.items(), key=lambda item: (distance.get(item[0], 0), item[0])))
-        gap = _test_reader_gap(file, tests, unread, by_import=named is None) or gap \
-            or _links_gap(local, collected[Capability.SOURCE_LINKS], links)
-        if not inside:
-            gap = f"DIA reads the tests of one app of a repository, here {app.rstrip('/')}. This file is outside it."
+        gap = _test_reader_gap(file, view.tests, view.unread, by_import=named is None, app=app) or gap \
+            or _links_gap(local, view.linked, view.links) or _tests_beside(file, app, homeless)
         rows.append(judge(unit, file, found, gap, [app + test for test in followed.loading]))
     for unit, file, _named in planned[MAX_UNITS:]:
         rows.append(judge(unit, file, {}, f"Not checked: ask about at most {MAX_UNITS} files or symbols at a time."))
-    evidence = _evidence(rows, reports, {unit: named.spans for unit, _file, named in planned if named}, links, app)
+    evidence = _evidence(rows, reports, {unit: named.spans for unit, _file, named in planned if named}, views, everything, every)
+    if apps.unread and planned:
+        evidence["notes"].append(f"Only the tests of the apps that hold this code were read. {_names([label(app) for app in apps.unread])} "
+                                 "may have tests that use it too.")
     return {**_answer(rows, evidence, new_files), "units": rows, **evidence, "new_files": new_files, "left_out": left_out,
             "test_data": TEST_DATA}
 
@@ -303,15 +366,18 @@ def _ran(covered: set[int], spans: list[tuple[int, int]] | None, called: tuple[t
 
 
 def _evidence(rows: list[dict[str, Any]], reports: list[dict[str, Any]], spans: dict[str, list[tuple[int, int]]],
-              links: SourceLinks, app: str = "") -> dict[str, Any]:
+              views: dict[str, _App], everything: set[str], apps: tuple[str, ...]) -> dict[str, Any]:
     """What reports from the agent's own run say about the planned files. Adds ``coverage`` and ``survivors`` to each
     row; code the coverage report shows as run is tested, whatever reading the code found."""
+    from agent.core.revision import folder_of
+    from bootstrap.app_reports import reported_paths, root_paths, unclear_note
+
     files = {row["file"] for row in rows if row["file"]}
-    from_app = {file.removeprefix(app): file for file in files}
+    named: dict[str, str] = {}
 
     def match(path: str) -> str | None:
-        """The planned file a report names, from the repository's root or from the app's folder."""
-        return _match(path, files) or from_app.get(_match(path, set(from_app)) or "")
+        """The planned file a report names, from the repository's root or from its application's folder."""
+        return file if (file := named.get(path)) in files else None
 
     lines: dict[str, dict[str, set[int]]] = {}
     survivors: list[dict[str, Any]] = []
@@ -321,6 +387,10 @@ def _evidence(rows: list[dict[str, Any]], reports: list[dict[str, Any]], spans: 
     mutated: set[str] = set()
     per_mutant = False
     for report in reports:
+        if report["kind"] != "junit":
+            named = root_paths(reported_paths(report), everything, apps)
+            if note := unclear_note(reported_paths(report), everything, apps):
+                notes.append(note)
         if report["kind"] == "junit":
             failing += [test["name"] for test in report["tests"] if test["status"] in ("failed", "error")]
         elif report["kind"] == "mutation":
@@ -340,7 +410,9 @@ def _evidence(rows: list[dict[str, Any]], reports: list[dict[str, Any]], spans: 
         entry = lines.get(row["file"] or "")
         if entry:
             missed = sorted(entry["missed"] - entry["covered"])
-            if row["state"] != TESTED and _ran(entry["covered"], spans.get(row["unit"]), links.lines_called(row["file"].removeprefix(app))):
+            app = folder_of(row["file"], views)
+            called = views[app].links.lines_called(row["file"][len(app):]) if app is not None else None
+            if row["state"] != TESTED and _ran(entry["covered"], spans.get(row["unit"]), called):
                 row.pop("may_test", None)
                 row.update(state=TESTED, reason="Your coverage report shows that tests run this code.")
             row["coverage"] = {"covered": len(entry["covered"]), "missed": len(missed), "missed_lines": missed[:MAX_LINES]}

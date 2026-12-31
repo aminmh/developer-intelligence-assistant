@@ -526,7 +526,7 @@ def test_an_app_in_a_folder_is_named_from_the_root_and_the_rest_is_unknown():
     found = _follow(repo, ["api/app/prices.py", "api/app/mail.py", "tools/build.py", "api/app/nowhere.py"], ["Cart.checkout"], definitions=names)
     assert _states(found) == {"api/app/prices.py": "tested", "api/app/mail.py": "no_tests_found", "tools/build.py": "unknown", "Cart.checkout": "tested"}
     assert found["units"][0]["tests"] == [{"file": "api/tests/test_cart.py", "why": ["reaches this code through api/app/cart.py"]}]
-    assert "here api. This file is outside it" in found["units"][2]["reason"] and found["new_files"] == ["api/app/nowhere.py"]
+    assert found["units"][2]["reason"].startswith("This file is in no app folder") and found["new_files"] == ["api/app/nowhere.py"]
     ran = _follow(repo, ["api/app/mail.py"], definitions=names, reports=_cobertura("app/mail.py", [2]))
     assert _states(ran) == {"api/app/mail.py": "tested"}                      # a report names files from the app's folder
 
@@ -556,7 +556,7 @@ def test_a_change_outside_the_app_dia_reads_is_never_no_difference(tmp_path):
     after = {**base, "tools/build.py": "def build():\n    return 2\n", "notes.md": "b"}
     found, step = _compare(tmp_path, base, candidate=after, uploads=GOOD)
     assert found["result"] == "not_verified" and [row["file"] for row in found["unverified"]] == ["tools/build.py"]
-    assert any("here api. " in note and note.endswith("outside it: tools/build.py.") for note in found["notes"])
+    assert any(note.endswith("outside the apps DIA reads: tools/build.py.") for note in found["notes"])
     steps = {step["kind"]: step for step in found["next_steps"]}
     assert "new_code" not in steps and steps["mutation"]["state"] == "todo" and "tools/build.py" in steps["mutation"]["detail"]
 

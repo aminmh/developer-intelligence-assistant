@@ -221,25 +221,24 @@ def _load_revision(project_id: str, revision_id: str) -> Any:
         raise RegressionUnavailable(str(exc)) from exc
 
 
-def _revision_evidence(project_id: str, revision: Any) -> tuple[dict[Any, Any], dict[str, str], str]:
-    """Capability collections for roles, coverage and the checklist, plain project files, and the
-    application root's folder inside the archive, on one revision."""
-    import io
-    import zipfile
-
+def _revision_evidence(_project_id: str, candidate: Any, base: Any) -> tuple[dict[Any, Any], dict[str, str], str, tuple[str, ...]]:
+    """Capability collections for roles, coverage and the checklist, and plain project files, of every application the
+    change touches, files named from the repository's root; the folder the archive holds the repository in; and the
+    folders of those applications."""
     from agent.core.capability import Capability
-    from agent.core.evidence import archive_context, collect_capabilities
+    from agent.core.evidence import collect_capabilities
+    from regression.changed_apps import changed_apps, merge, open_apps, sha_of
     from regression.coverage import NEUTRAL_FILES
 
-    archive = revision.archive_loader()
-    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-        names = [info.filename for info in bundle.infolist() if not info.is_dir()]
-    with archive_context(archive, names) as context:
-        collections = collect_capabilities(context, {Capability.TEST_CONVENTIONS, Capability.RUN_HINTS,
-                                                     Capability.CODE_ROLES, Capability.MODULE_BOUNDARIES})
-        files = {name: text for name in NEUTRAL_FILES if (text := context.read_text(name)) is not None}
-        prefix = getattr(context, "root_prefix", "")
-    return collections, files, prefix
+    archive = candidate.archive_loader()
+    apps = changed_apps(base.archive_loader(), archive)
+    with open_apps(archive, apps, sha_of(candidate)) as contexts:
+        collections = {folder: collect_capabilities(context, {Capability.TEST_CONVENTIONS, Capability.RUN_HINTS,
+                                                              Capability.CODE_ROLES, Capability.MODULE_BOUNDARIES})
+                       for folder, context in contexts.items()}
+        files = {folder + name: text for folder, context in contexts.items()
+                 for name in NEUTRAL_FILES if (text := context.read_text(name)) is not None}
+    return merge(collections), files, apps.wrapper, apps.folders
 
 
 MAX_UPGRADE_LOOKUPS = 6
@@ -274,31 +273,51 @@ def _package_upgrades(project_id: str, base: Any, candidate: Any, *, remote_allo
     versions. No cache: a vendor entry is keyed by installed version and target, and the base revision's
     copy, which cannot hold these notes, would share the key.
     """
+    from contextlib import ExitStack
+
     from knowledge.service import KnowledgeRequestError, doc_sources, installed_packages, lookup
     from knowledge.settings import remote_docs_allowed
+    from regression.changed_apps import changed_apps, from_root, label, open_apps
     from regression.coverage import package_changes
 
     base_archive, candidate_archive = base.archive_loader(), candidate.archive_loader()
-    before, _ = installed_packages(base_archive, registry)
-    after, _ = installed_packages(candidate_archive, registry)
-    rows = package_changes(before, after)
+    apps = changed_apps(base_archive, candidate_archive)
+    rows: list[dict[str, Any]] = []
+    installed: dict[int, Any] = {}      # the base version's record of each row
+    sources: list[Any] = []
+    with ExitStack() as stack:
+        old = stack.enter_context(open_apps(base_archive, apps, files=[]))
+        new = stack.enter_context(open_apps(candidate_archive, apps, files=[]))
+        for folder in apps.folders:
+            before, _ = installed_packages(base_archive, registry, context=old[folder])
+            after, _ = installed_packages(candidate_archive, registry, context=new[folder])
+            records = {(r.ecosystem, r.name): r for r in before}
+            for row in package_changes(before, after):
+                same = next((other for other in rows if all(other[key] == value for key, value in row.items())), None)
+                if same is not None:    # several applications make the same upgrade
+                    same["apps"].append(label(folder))
+                    continue
+                if record := records.get((row["ecosystem"], row["name"])):
+                    installed[len(rows)] = from_root(record, folder)
+                rows.append({**row, "apps": [label(folder)]})
+            sources += [source for source in doc_sources(candidate_archive, registry, context=new[folder]) if source not in sources]
+    installed = {id(rows[index]): record for index, record in installed.items()}
+    if len(apps.folders) == 1:          # the answer has one application, so its name says nothing
+        for row in rows:
+            del row["apps"]
     remote = remote_docs_allowed(project_id) if remote_allowed is None else remote_allowed
-    installed = {(r.ecosystem, r.name): r for r in before}
     upgrades = sorted((row for row in rows if row["change"] in _UPGRADE_ORDER),
                       key=lambda row: (row["dev"], _UPGRADE_ORDER[row["change"]], row["name"]))
-    guides: list[Any] | None = None
     for index, row in enumerate(upgrades):
         if index >= MAX_UPGRADE_LOOKUPS:
             row["notes"] = {"coverage": "unavailable", "versions_found": [], "providers": [], "excerpts": [],
                             "reasons": [f"Not looked up: notes are read for the first {MAX_UPGRADE_LOOKUPS} upgrades only."]}
             continue
-        if remote and guides is None:
-            guides = doc_sources(candidate_archive, registry)
-        record = installed[(row["ecosystem"], row["name"])]
+        record = installed[id(row)]
         try:
             found = lookup(candidate_archive, row["name"], target_version=row["to"], registry=registry,
                            packages=lambda _archive, record=record: ([record], []), remote_allowed=remote,
-                           fetcher=fetcher, sources=lambda _archive: guides or [])
+                           fetcher=fetcher, sources=lambda _archive: sources)
         except KnowledgeRequestError as exc:
             found = {"coverage": "unavailable", "reasons": [str(exc)]}
         row["notes"] = _trim_notes(found)
@@ -312,10 +331,11 @@ def _review(project_id: str, report: dict[str, Any], base: Any, candidate: Any) 
                   base_archive=base.archive_loader, candidate_archive=candidate.archive_loader)
 
 
-def _unpack_evidence(result: tuple) -> tuple[dict[Any, Any], dict[str, str], str]:
-    """Evidence callables return ``(collections, files)`` or ``(collections, files, root_prefix)``."""
+def _unpack_evidence(result: tuple) -> tuple[dict[Any, Any], dict[str, str], str, tuple[str, ...]]:
+    """Evidence callables return ``(collections, files)``, then the folder the symbol graph names files below and the
+    folders of the applications, when they are not the root."""
     collections, files, *rest = result
-    return collections, files, rest[0] if rest else ""
+    return collections, files, rest[0] if rest else "", tuple(rest[1]) if len(rest) > 1 else ()
 
 
 def _records(collections: dict[Any, Any], capability: str) -> list[Any]:
@@ -326,7 +346,7 @@ def _records(collections: dict[Any, Any], capability: str) -> list[Any]:
 
 def _structure_evidence(project_id: str, report: dict[str, Any], base_row: dict[str, Any], candidate_row: dict[str, Any],
                         collections: dict[Any, Any], prefix: str, rules: list[dict[str, Any]],
-                        structure: Callable[..., dict[str, Any]] | None) -> None:
+                        structure: Callable[..., dict[str, Any]] | None, apps: tuple[str, ...] = ()) -> None:
     """Module dependency diff, boundary findings and new runtime packages
     (@.archcore/regression/dependency-and-boundary-diff.spec.md)."""
     from regression.structure_diff import structure as default_structure
@@ -337,7 +357,8 @@ def _structure_evidence(project_id: str, report: dict[str, Any], base_row: dict[
     try:
         result = (structure or default_structure)(
             project_id, base_row, candidate_row, modules=_records(collections, "module_boundaries"),
-            roles=_records(collections, "code_roles"), prefix=prefix, rules=rules)
+            roles=_records(collections, "code_roles"), prefix=prefix, rules=rules,
+            **({"apps": apps} if any(apps) else {}))
     except Exception as exc:  # noqa: BLE001 — the rest of the report stands; the gap is stated
         logger.warning("regression_structure_failed error_type=%s", type(exc).__name__)
         result = {"state": "unavailable", "reason": "The module dependency diff could not run."}
@@ -374,20 +395,45 @@ def _drafted_rules(project_id: str, report: dict[str, Any], base: Any, candidate
                 "rules": [], "discarded": [], "introduced": []}
 
 
-def finish_static(report: dict[str, Any], collections: dict[Any, Any], files: dict[str, str]) -> None:
+def _checklist(files: dict[str, str], hints: list[Any]) -> list[dict[str, Any]]:
+    """The steps to start each application, once each. ``files`` and the hints' files are named from the root."""
+    from regression.coverage import baseline_checklist
+
+    folders = list(dict.fromkeys(name[:name.rfind("/") + 1] for name in files))
+    items: list[dict[str, Any]] = []
+    for position, folder in enumerate(folders or [""]):
+        own = [hint for hint in hints if (hint.file.startswith(folder) and not any(
+            len(other) > len(folder) and hint.file.startswith(other) for other in folders)) or
+            (position == 0 and not hint.file.startswith(tuple(folders)))]
+        for item in baseline_checklist({name[len(folder):]: text for name, text in files.items() if name[:name.rfind("/") + 1] == folder}, own):
+            if item["source"] == "project files" and item["file"]:
+                item["file"] = folder + item["file"]
+            if item not in items:
+                items.append(item)
+    return items
+
+
+def finish_static(report: dict[str, Any], collections: dict[Any, Any], files: dict[str, str], prefix: str = "",
+                  apps: tuple[str, ...] = ()) -> None:
     """Coverage, partial evidence, tier and checklist once symbols carry verdicts (clauses 6-9)."""
     from agent.core.capability import Capability
-    from regression.coverage import apply_coverage, baseline_checklist, partial_from, tier_for
+    from agent.core.revision import folder_of
+    from regression.coverage import apply_coverage, partial_from, tier_for
 
     tests = getattr(collections.get(Capability.TEST_CONVENTIONS), "records", []) or []
     hints = getattr(collections.get(Capability.RUN_HINTS), "records", []) or []
-    apply_coverage(report, tests=tests)
+
+    def tests_of(route: dict[str, Any]) -> list[Any]:
+        app = folder_of(str(route.get("handler_path") or "").removeprefix(prefix), apps) if route.get("handler_path") else None
+        return tests if app is None else [test for test in tests if folder_of(test.file, apps) == app]
+
+    apply_coverage(report, tests=tests, tests_of=tests_of if len(apps) > 1 else None)
     report["partial"] = partial_from(collections)
     from agent.core.registry import framework_versions
 
     report["framework_versions"] = framework_versions(collections.values())
     report["tier"] = tier_for(report)
-    report["baseline_checklist"] = baseline_checklist(files, hints)
+    report["baseline_checklist"] = _checklist(files, hints)
 
 
 def frontend_facts(project_id: str, base_row: dict[str, Any], candidate_row: dict[str, Any], *,
@@ -427,7 +473,7 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
                impact: Callable[[str, str, dict[str, Any]], dict[str, Any]] = _run_impact,
                contracts: Any = None, revisions: Callable[[str, str], Any] = _load_revision,
                reviewer: Callable[..., dict[str, Any]] = _review,
-               evidence: Callable[[str, Any], tuple[dict[Any, Any], dict[str, str]]] = _revision_evidence,
+               evidence: Callable[[str, Any, Any], tuple[Any, ...]] = _revision_evidence,
                upgrades: Callable[[str, Any, Any], list[dict[str, Any]]] = _package_upgrades,
                rule_scan: Callable[[str, Any, Any, str | None], dict[str, Any]] | None = None,
                structure: Callable[..., dict[str, Any]] | None = None,
@@ -457,10 +503,10 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
 
             report["inferred_contract"] = infer(base, candidate, **({"routes": routes} if routes else {}))
         try:
-            collections, files, prefix = _unpack_evidence(evidence(project_id, candidate))
+            collections, files, prefix, apps = _unpack_evidence(evidence(project_id, candidate, base))
         except Exception as exc:  # noqa: BLE001 — coverage still runs; the gap is stated
             logger.warning("regression_evidence_failed error_type=%s", type(exc).__name__)
-            collections, files, prefix = {}, {}, ""
+            collections, files, prefix, apps = {}, {}, "", ()
             report["notes"].append("Tests and run hints could not be read from the candidate revision.")
         # Roles before review: test and migration code must not spend the review budget (triage clauses 1-3).
         assign_roles(report, _records(collections, "code_roles"), prefix)
@@ -484,7 +530,7 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
         except Exception as exc:  # noqa: BLE001 — the rest of the report stands; the gap is stated
             logger.warning("regression_frontend_facts_failed error_type=%s", type(exc).__name__)
             report["frontend"] = {"available": False, "reason": "The front-end facts could not be computed."}
-        finish_static(report, collections, files)
+        finish_static(report, collections, files, prefix, apps)
         # Weakened tests in the pair (@.archcore/agent-test-checks/agent-written-test-checks.spec.md clauses 1-16).
         if off := why_off("test-checks"):
             report["test_changes"] = {"state": "unavailable", "findings": [], "counts": {}, "gaps": [], "reason": off}
@@ -494,7 +540,7 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
             apply_test_changes(report, base, candidate, checker=test_changes,
                                tests=_records(collections, "test_conventions") if collections else None)
         _structure_evidence(project_id, report, base_row, candidate_row, collections, prefix,
-                            store.boundary_rules(project_id)["rules"], structure)
+                            store.boundary_rules(project_id)["rules"], structure, apps)
         report["provenance"] = build_provenance(project_id, report, base_row, candidate_row, collections)
     except (RegressionRequestError, RegressionUnavailable) as exc:
         return store.save(project_id, check_id, state="failed", error=str(exc))

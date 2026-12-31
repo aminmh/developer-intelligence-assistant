@@ -26,6 +26,7 @@ from bootstrap.ranking import Evidence, errors_by_file, handler_file, rank
 from bootstrap.service import BootstrapError, priorities, upload_report, verification
 from bootstrap.verify import change_coverage, changed_lines, verify_tests
 from bootstrap.verify import tests_to_run as select_tests
+from regression.changed_apps import AppTests
 from regression.store import RegressionStore
 
 APP = {
@@ -262,7 +263,7 @@ def test_tests_to_run_combine_the_impact_walk_route_reach_and_imports():
     tests = [TestRecord("pytest", "tests/test_api.py", "x", ("t",), ("/api/orders/5",)),
              TestRecord("jest", "web/cart.test.ts", "y", ("t",), ("web/cart.ts",)),
              TestRecord("pytest", "tests/test_unrelated.py", "z", ("t",), ("/health",))]
-    found = {row["file"]: row["why"] for row in select_tests(report, tests, {"web/cart.ts"})}
+    found = {row["file"]: row["why"] for row in select_tests(report, [AppTests("", tests)], {"web/cart.ts"})}
     assert found == {"tests/test_orders.py": ["the impact walk reaches it from a changed symbol"],
                      "tests/test_api.py": ["reaches GET /api/orders/{id}"], "web/cart.test.ts": ["imports web/cart.ts"]}
 
