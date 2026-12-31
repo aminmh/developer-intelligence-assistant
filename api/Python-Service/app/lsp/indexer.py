@@ -83,7 +83,7 @@ class IndexLimits:
     prepare_timeout: float = 300.0
     max_files: int = 5000
     max_definitions: int = 20000
-    max_references: int = 50000
+    max_references: int = 100000
     skip_reference_names: frozenset = frozenset()
     # Requests in a row without an answer after which the server counts as failed; 0 never gives up on it.
     max_failures: int = 0

@@ -170,7 +170,8 @@ and the next revision of the project builds on it:
 Slow lookups are asked with a 3-second timeout first and retried with 15 seconds at the end of the run;
 `retry_share` (default 25%) is the part of the run kept for those retries. The API container runs one
 PHP language server; the analyzer worker runs three (`LSP_INDEX_PHP_SERVERS`). Raise it only with the
-container's memory: each server uses about 400 MiB. A stored run is deleted with the last revision that
+container's memory: each server uses about 400 MiB. A project keeps up to 100,000 references
+(`LSP_INDEX_PHP_MAX_REFERENCES`); a larger one is indexed in part and says so. A stored run is deleted with the last revision that
 shares its source archive.
 
 ### Intent & entity extraction

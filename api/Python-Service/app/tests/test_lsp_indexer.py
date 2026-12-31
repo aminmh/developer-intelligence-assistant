@@ -274,6 +274,18 @@ def test_the_import_of_a_function_is_no_call(tmp_path):
     assert [(r["scope"], r["kind"], r["line"]) for r in result["references"]] == [("file:main.php", "function_call", 3)]
 
 
+def test_the_reference_limit_is_a_setting(monkeypatch):
+    from lsp.registry import LspRegistry, resolve_env
+
+    config = Path(__file__).resolve().parents[1] / "config" / "lsps.yml"
+    for value, expected in ((None, 100_000), ("250000", 250_000)):
+        monkeypatch.delenv("LSP_INDEX_PHP_MAX_REFERENCES", raising=False)
+        if value:
+            monkeypatch.setenv("LSP_INDEX_PHP_MAX_REFERENCES", value)
+        index = LspRegistry(str(config)).index_config("php")
+        assert IndexLimits.from_config({key: resolve_env(item) for key, item in index.items()}).max_references == expected
+
+
 def test_vendor_is_never_read(tmp_path):
     _write_project(tmp_path)
     files, truncated = source_files(tmp_path, [".php"], 100)
