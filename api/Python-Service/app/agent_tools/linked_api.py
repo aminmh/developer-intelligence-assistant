@@ -42,7 +42,7 @@ def _handler(args: dict[str, Any], context: ToolContext) -> dict[str, Any]:
         found = match_handlers(str(args["method"]), str(args["path"]), routes["routes"], with_span=True)
         by_ai = {(route["file"], route["line"]) for route in routes["routes"] if route["found_by"] == FOUND_BY_AI}
         rows.append({"project": project_id, "handlers": [
-            {**{key: item[key] for key in ("route", "handler", "file", "line", "declared", "possible") if item.get(key)},
+            {**{key: item[key] for key in ("route", "handler", "file", "line", "declared", "possible", "reason") if item.get(key)},
              **_cite(context, project_id, item["file"], item["line"]),
              **({"found_by": "AI, not a parser"} if (item["file"], item["line"]) in by_ai else {}),
              **handler_source(root, item["file"], item["span"])} for item in found],

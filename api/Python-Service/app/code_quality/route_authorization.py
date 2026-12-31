@@ -8,7 +8,9 @@ A route is **protected** by a non-public guard on its handler (or the handler's 
 ``Class::*``) or on the route itself (``/path`` or ``METHOD /path``), or by the deciding access rule with requirements;
 **public** when every guard explicitly allows anonymous access, or the deciding rule is
 public and nothing protects it; otherwise **unprotected**, which becomes a Security finding
-at the handler. Access rules are evaluated layer by layer, first non-conditional match per
+at the handler. A route with no guard whose file is loaded in a way nobody could follow
+(``RouteRecord.load`` is ``assumed``) is **unknown** instead: middleware may be added there. It is
+counted, and never reported as unprotected or as protected. Access rules are evaluated layer by layer, first non-conditional match per
 layer, against the route path with placeholders filled in. A finding means "no declared
 rule", not "exploitable": checks done inside services, listeners or bundles are not seen.
 """
@@ -22,7 +24,7 @@ from agent.core.capability import Capability
 from agent.core.records import AccessRuleRecord, GuardRecord, RouteRecord
 
 NAME = "route-authorization"
-VERSION = "route-authorization-2"
+VERSION = "route-authorization-3"
 RULE_ID = "route-without-authorization"
 MAX_FINDINGS = 150
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -81,7 +83,8 @@ def decide(route: RouteRecord, method: str, guards: list[GuardRecord], rules: li
         elif rule.requirements:
             mechanisms.append("access-rule")
             requirements = list(rule.requirements)
-    status = "protected" if mechanisms else ("public" if public_reason else "unprotected")
+    status = "protected" if mechanisms else ("public" if public_reason else
+                                             "unknown" if route.load == "assumed" else "unprotected")
     return {"method": method, "path": route.path, "handler": route.handler, "framework": route.framework,
             "file": route.file, "line": route.line, "status": status, "mechanisms": mechanisms,
             "requirements": requirements, "public_reason": public_reason}
@@ -122,7 +125,8 @@ def run(collections: dict[Capability, Any]) -> tuple[list[dict[str, Any]], dict[
                 "protected": sum(r["status"] == "protected" for r in selected),
                 "public": sum(r["status"] == "public" for r in selected),
                 "unprotected": sum(r["status"] == "unprotected" for r in selected),
-                "access_rule_only": sum(r["mechanisms"] == ["access-rule"] for r in selected)}
+                "access_rule_only": sum(r["mechanisms"] == ["access-rule"] for r in selected),
+                **({"unknown": unknown} if (unknown := sum(r["status"] == "unknown" for r in selected)) else {})}
 
     groups: dict[str, list[dict[str, Any]]] = {}
     for row in rows:

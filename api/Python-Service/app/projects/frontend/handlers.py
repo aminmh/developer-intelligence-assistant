@@ -18,7 +18,7 @@ from typing import Any
 from projects.api_paths import is_parameter, partners, path_matches, path_segments, route_fit
 
 logger = logging.getLogger(__name__)
-ROUTES_VERSION = 3                                     # raise when the stored route shape or the handler lookup changes
+ROUTES_VERSION = 4                                     # raise when the stored route shape or the handler lookup changes
 MAX_POSSIBLE = 3
 MAX_SOURCE_LINES = 200
 _OPTIONAL = re.compile(r"/\{[^{}/]+\?\}$")
@@ -117,7 +117,8 @@ def handled_routes(root: str | Path, application: tuple[str, str] | None = None)
         handler = _handler(route, found.get("facts"))
         declared = f"{prefix}{route['file']}" + (f":{route['line']}" if route.get("line") else "") if route.get("file") else None
         routes.append({"method": route["method"], "path": route["path"], **handler,
-                       "file": f"{prefix}{handler['file']}" if handler["file"] else None, "declared": declared})
+                       "file": f"{prefix}{handler['file']}" if handler["file"] else None, "declared": declared,
+                       **({"load": "assumed"} if route.get("load") == "assumed" else {})})
     return {"framework": result["framework"], "routes": routes, "notes": result["notes"]}
 
 
@@ -196,7 +197,8 @@ def request_method(call: dict[str, Any]) -> str:
 def match_handlers(method: str, url: str, routes: list[dict[str, Any]], *, with_symbols: bool = False, with_span: bool = False,
                    limit: int | None = MAX_POSSIBLE) -> list[dict[str, Any]]:
     """The routes that answer one request. One certain route is given alone; otherwise up to ``limit``, marked ``possible``.
-    A method of "", "*" or "ANY" is not known, so routes of every method fit."""
+    A method of "", "*" or "ANY" is not known, so routes of every method fit. A route of an assumed file is only ``possible``,
+    with ``reason`` ``assumed_route_file``, and gives way to a traced one that fits as well."""
     external = re.match(r"^[a-z][a-z0-9+.-]*://[^/]*", url, re.IGNORECASE)
     address = re.split(r"[?#]", url[external.end():] if external else url, maxsplit=1)[0] or "/"
     wanted = (method or "").upper()
@@ -214,13 +216,17 @@ def match_handlers(method: str, url: str, routes: list[dict[str, Any]], *, with_
     if not chosen:
         return []
     best = max(fit for fit, _route in chosen)
+    assumed = all(route.get("load") == "assumed" for fit, route in chosen if fit == best)
     found: list[dict[str, Any]] = []
     for fit, route in chosen:
+        if route.get("load") == "assumed" and not assumed:
+            continue
         if fit == best and all((route["handler"], route["file"], route["line"]) != (item["handler"], item["file"], item["line"]) for item in found):
             found.append({key: route[key] for key in ("handler", "file", "line", "declared")} | {"route": f"{route['method']} {route['path']}"}
                          | ({"symbols": route["symbols"]} if with_symbols else {})
-                         | ({"span": route.get("span")} if with_span else {}))
-    sure = bool(certain) and len(found) == 1 and bool(wanted) and not external
+                         | ({"span": route.get("span")} if with_span else {})
+                         | ({"reason": "assumed_route_file"} if assumed else {}))
+    sure = bool(certain) and len(found) == 1 and bool(wanted) and not external and not assumed
     return [item if sure else {**item, "possible": True} for item in found[:limit]]
 
 

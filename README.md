@@ -239,7 +239,7 @@ Explore Angular, React, and Vue projects alongside their back-end APIs:
   - **Impact:** the regression check's **Routes** tab and the coding-agent tool `get_impact` show which components and screens call a changed route. If the live front end calls the route, a breaking change reaches users now; if only the newest code does, it reaches them at the next release. Name each repository's live branch or environment for this, otherwise the live version is reported as unknown.
   - **Chat:** an answer can follow a request from a screen to the controller, or from a route to its screens, with citations from both repositories. It reads only projects you can open and whose source may go to the external model.
   - **Stack:** the external model decides what each repository holds, and parsers then read its routes and requests. Stacks without a parser are read by the model, and those results are marked. An operator can correct a wrong answer.
-  - **Limits:** "could not check" never means "not used", and requests whose address is built at run time can only be counted.
+  - **Limits:** "could not check" never means "not used", and requests whose address is built at run time can only be counted. When a Laravel project builds the path of a route file at run time, the routes under `routes/` that nothing else loads are read as written and marked as possible matches, because a prefix or middleware added where the file is loaded is not known.
 - **API change alerts in VS Code and JetBrains IDEs:** see the next section.
 
 To get started, upload or sync and index a front-end project in **Knowledge Base**, add and attach its

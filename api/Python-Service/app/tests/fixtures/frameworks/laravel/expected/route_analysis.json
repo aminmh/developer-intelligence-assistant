@@ -4,6 +4,7 @@
   "framework": "laravel",
   "handler": "App\\Http\\Controllers\\AccountController::show",
   "line": 14,
+  "load": "traced",
   "methods": [
    "GET"
   ],
@@ -20,6 +21,7 @@
   "framework": "laravel",
   "handler": "App\\Http\\Controllers\\InvoiceController::index",
   "line": 23,
+  "load": "traced",
   "methods": [
    "GET"
   ],
@@ -36,6 +38,7 @@
   "framework": "laravel",
   "handler": "App\\Http\\Controllers\\InvoiceController::show",
   "line": 23,
+  "load": "traced",
   "methods": [
    "GET"
   ],
@@ -52,6 +55,7 @@
   "framework": "laravel",
   "handler": "App\\Http\\Controllers\\OrderController::destroy",
   "line": 20,
+  "load": "traced",
   "methods": [
    "DELETE"
   ],
@@ -67,6 +71,7 @@
   "framework": "laravel",
   "handler": "App\\Http\\Controllers\\OrderController::index",
   "line": 18,
+  "load": "traced",
   "methods": [
    "GET"
   ],
@@ -82,6 +87,7 @@
   "framework": "laravel",
   "handler": "App\\Http\\Controllers\\OrderController::store",
   "line": 19,
+  "load": "traced",
   "methods": [
    "POST"
   ],
@@ -97,6 +103,7 @@
   "framework": "laravel",
   "handler": null,
   "line": 8,
+  "load": "traced",
   "methods": [
    "GET"
   ],
