@@ -131,7 +131,7 @@ Excluded: new parsers or language servers for Python, Java, C#, Ruby, Go and Rus
 - Given koel's front end, When its requests are matched, Then 33 have an address (0 before) and each has a possible handler; `DELETE lastfm/disconnect` gives `DELETE /api/lastfm/disconnect` with `assumed_prefix`.
 - Given BookStack, monica and firefly-iii, whose loaders can all be followed, When routes are read, Then nothing changes and no route is assumed.
 - Given koel, When it is indexed through the real pipeline with Neo4j and Qdrant in a container of 1,536 MiB, Then it is ready (34 s), its references are complete (56 s), and the impact of `EmbedController::getPayload` names `routes/api.base.php`. Checked on 2026-12-31.
-- Given Flask at 49943b5, When it is indexed, Then Python carries `few_cross_file_calls`.
+- Given Flask at 49943b5, When it was indexed before calls between Python files were followed, Then Python carried `few_cross_file_calls`; now it carries no warning.
 
 Check map (`python -m pytest app/tests/<file>` in the API image unless noted):
 
@@ -150,6 +150,6 @@ Check map (`python -m pytest app/tests/<file>` in the API image unless noted):
 ## Clarifications
 
 - 2026-12-31: the limits of `few_cross_file_calls` were checked on nine projects. With the parsers alone they flag Flask (0%); spring-petclinic is just above (11%), and every other one is at 20% or more. C# and Ruby pass although DIA has under half of Graphify's calls there.
-- 2026-12-31: most calls that DIA lacks on koel's front end (618 of 975) lie outside functions, mainly in test files, and are not in its graph: clause 10 covers language-server and PHP parser calls only.
+- 2026-12-31: most calls that DIA lacks on koel's front end (618 of 975) lie outside functions, mainly in test files, and are not in its graph: clause 10 covers the language server, the PHP parser and the Python parser only.
 - Open: a loader in a class outside `app/Providers/` and `bootstrap/` is not read, so its route files are still missing without a warning.
-- Open: whether `file` symbols should also exist for JavaScript, TypeScript and Python.
+- Open: whether `file` symbols should also exist for JavaScript and TypeScript.

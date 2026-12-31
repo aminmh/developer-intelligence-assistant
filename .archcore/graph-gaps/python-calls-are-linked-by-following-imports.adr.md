@@ -34,7 +34,7 @@ basedpyright confirms 341 of the 351 calls that following imports found on Flask
 - No Python language server runs at index time.
 - SCIP on an analyzer worker stays as it is and still wins over the parser.
 
-Proposed by Claude from these measurements. The user has not decided yet.
+Decided by the user on 2026-12-31, from these measurements. Built the same day; the finished parser takes 15.5 s and 136 MiB for DIA's API, because it reads each file twice instead of keeping every syntax tree.
 
 ## Alternatives
 

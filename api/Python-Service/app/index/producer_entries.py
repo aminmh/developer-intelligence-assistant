@@ -50,9 +50,16 @@ def php_cli(workdir: str, *, strict: bool = False) -> dict[str, Any]:
 
 
 def python_ast(workdir: str, *, strict: bool = False) -> dict[str, Any]:
+    """Python chunks, with the calls between them and the base classes for the symbol graph."""
+    from index.indexing_service import definitions_from_chunks
     from projects.lang_index import produce_chunks
 
-    return produce_chunks(workdir, "python")
+    output = produce_chunks(workdir, "python")
+    parents = output.pop("parents", None) or {}
+    definitions = [{**record, "relations": [{"kind": "extends", "target": parent} for parent in parents[record["fqn"]]]}
+                   if record["kind"] == "class" and record["fqn"] in parents else record
+                   for record in definitions_from_chunks(output["chunks"])]
+    return {**output, "symbol_index": {"definitions": definitions, "references": output.pop("references", None) or []}}
 
 
 def js_ts_index(workdir: str, *, strict: bool = False) -> dict[str, Any]:
