@@ -79,6 +79,8 @@ def index_directory(root: str, languages: Optional[List[str]] = None, registry: 
             entry["limits_reached"] = list(out["limits_reached"])[:10]
         entry["definitions"] = len(out.get("definitions") or [])
         entry["references"] = len(out.get("references") or [])
+        if out.get("max_references"):
+            entry["max_references"] = out["max_references"]
         result["languages"][language] = entry
         result["definitions"] += out.get("definitions") or []
         result["references"] += out.get("references") or []

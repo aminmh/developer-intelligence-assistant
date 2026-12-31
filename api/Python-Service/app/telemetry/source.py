@@ -92,6 +92,7 @@ def index_source(workspace: str, snapshot: Snapshot, force_reindex: bool = False
     revision with no producer-readable source is published with semantic indexing marked unavailable.
     """
     from index.indexing_service import IndexingService
+    from index.graph_gaps import store_measured
     from index.llamaindex_layer import CodePropertyGraph
     from inspection.service import InspectionService
     from lsp.jobs import former_references
@@ -134,6 +135,7 @@ def index_source(workspace: str, snapshot: Snapshot, force_reindex: bool = False
     report("Writing the graph", 30)
     IndexingService._store_repo_map(snapshot.source_archive_sha256, chunks)
     IndexingService._store_language_facts(snapshot.source_archive_sha256, workspace)
+    store_measured(snapshot.source_archive_sha256, exported.get("graph_gaps"), workspace)
     graph = CodePropertyGraph()
     if force_reindex:
         # A rebuild replaces the revision's graph nodes as well as its vectors, so nothing stale survives.

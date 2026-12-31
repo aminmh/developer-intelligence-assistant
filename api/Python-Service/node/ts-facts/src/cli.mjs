@@ -115,7 +115,7 @@ export function produce(rootArgument) {
     unresolved_imports: { count: extractor.unresolvedImportCount, examples: extractor.unresolvedImports },
     // Relative and alias imports: they name a file of the project, so one that found none is a gap in the graph.
     local_imports: { total: extractor.localImportCount, unresolved: extractor.unresolvedLocalImportCount,
-      examples: extractor.unresolvedLocalImports },
+      languages: extractor.localImportsByLanguage, examples: extractor.unresolvedLocalImports },
     config: { file: config.configFile, files: nearest.configFiles(), notes: nearest.notes().slice(0, 100) },
     error: null,
   };

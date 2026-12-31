@@ -410,7 +410,7 @@ def index_workspace(
     root_path = Path(root).resolve()
     result: Dict[str, Any] = {"name": "lsp", "origin": ORIGIN, "language": language_id, "status": "unavailable",
                               "definitions": [], "references": [], "truncated": False, "stats": {},
-                              "limits_reached": []}
+                              "limits_reached": [], "max_references": limits.max_references}
     if spent and limits.run_timeout < MIN_RUN_SECONDS:
         # Preparing the server would use all of it.
         result.update(status="partial", truncated=True, limits_reached=["run_timeout"])

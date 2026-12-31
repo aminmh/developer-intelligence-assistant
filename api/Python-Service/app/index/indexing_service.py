@@ -284,8 +284,11 @@ class IndexingService:
                     chunk.update(snapshot.metadata())
                     chunk["symbol_id"] = from_chunk(chunk)
             if chunks and identity:
+                from index.graph_gaps import store_measured
+
                 self._store_repo_map(identity.get("source_archive_sha256"), chunks)
                 self._store_language_facts(identity.get("source_archive_sha256"), str(workdir))
+                store_measured(identity.get("source_archive_sha256"), index.get("graph_gaps"), str(workdir))
             if not chunks:
                 logger.warning("No chunks produced: %s (%s)", collection_name, parse_error)
                 self.write_status(

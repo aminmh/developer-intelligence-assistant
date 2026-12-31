@@ -91,4 +91,5 @@ def ts_facts(workdir: str, *, strict: bool = False) -> dict[str, Any]:
             "coverage": output.get("coverage") or "partial",
             "unsupported_constructs": output.get("unsupported_constructs") or [],
             "malformed_files": output.get("malformed_files") or [],
-            "unresolved_imports": output.get("unresolved_imports") or {}}
+            "unresolved_imports": output.get("unresolved_imports") or {},
+            "local_imports": (output.get("local_imports") or {}).get("languages") or {}}

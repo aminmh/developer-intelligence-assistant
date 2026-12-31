@@ -30,11 +30,19 @@ class ProducerPassResult:
     references: list[dict[str, Any]] = field(default_factory=list)
     languages: dict[str, dict[str, Any]] = field(default_factory=dict)
     producers: list[dict[str, Any]] = field(default_factory=list)
+    imports: dict[str, dict[str, int]] = field(default_factory=dict)      # language -> imports of project files, and those not found
     error: str | None = None
 
     def index(self) -> dict[str, Any]:
         """The symbol export plus per-language status, in the shape the indexers pass along."""
-        return {"definitions": self.definitions, "references": self.references, "languages": self.languages}
+        from index.graph_gaps import measure
+
+        try:
+            gaps = measure(self)
+        except Exception:  # noqa: BLE001 — a report about the graph never costs the index
+            logger.warning("Graph gaps were not counted", exc_info=True)
+            gaps = None
+        return {"definitions": self.definitions, "references": self.references, "languages": self.languages, "graph_gaps": gaps}
 
 
 def chunk_producers(registry: Any | None = None) -> list[ProducerSpec]:
@@ -180,6 +188,7 @@ def run_producers(workdir: str, *, strict: bool = False, registry: Any | None = 
         definitions = list(exported.get("definitions") or []) or definitions_from_chunks(kept)
         result.definitions.extend(definitions)
         result.references.extend(exported.get("references") or [])
+        result.imports.update(output.get("local_imports") or {})
         languages = sorted({spec.language for spec in group} & set(present))
         files_by_language: dict[str, set[str]] = {}
         for chunk in kept:

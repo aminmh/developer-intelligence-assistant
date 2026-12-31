@@ -88,6 +88,7 @@ export class Extractor {
     this.resolutions = resolutions; // virtual file name -> module -> resolved virtual file name or null
     this.optionsFor = optionsFor;   // virtual file name -> compiler options of its imports
     this.localImportCount = 0;
+    this.localImportsByLanguage = {};
     this.unresolvedLocalImports = [];
     this.unresolvedLocalImportCount = 0;
   }
@@ -528,6 +529,11 @@ export class Extractor {
       const place = this.resolutions.get(file.sourceFile.fileName)?.get(module);
       if (place || namesProjectFile(module, this.optionsFor(file.sourceFile.fileName))) {
         this.localImportCount += 1;
+        const extension = relative.slice(relative.lastIndexOf(".")).toLowerCase();
+        const language = extension === ".vue" ? "vue" : extension.startsWith(".ts") ? "typescript" : "javascript";
+        const counted = (this.localImportsByLanguage[language] ??= { total: 0, unresolved: 0 });
+        counted.total += 1;
+        if (!place) counted.unresolved += 1;
         if (!place) this.note(this.unresolvedLocalImports, "unresolvedLocalImportCount",
           { file: relative, line: this.line(file.sourceFile, statement.getStart(file.sourceFile)), module: module.slice(0, 160) });
       }

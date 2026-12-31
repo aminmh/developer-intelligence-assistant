@@ -129,6 +129,7 @@ test("an import of a project file that is missing is counted apart from packages
   const found = produce(root).local_imports;
   assert.deepEqual([found.total, found.unresolved], [5, 3]);          // './setup' has no exports and Row.vue no script: both are found
   assert.deepEqual(found.examples.map((item) => item.module), ["./gone", "#/gone", "@/gone"]);
+  assert.deepEqual(found.languages, { typescript: { total: 5, unresolved: 3 } });
   fs.rmSync(root, { recursive: true });
 });
 
