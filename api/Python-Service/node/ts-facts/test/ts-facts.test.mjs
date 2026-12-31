@@ -131,3 +131,18 @@ test("an import of a project file that is missing is counted apart from packages
   assert.deepEqual(found.examples.map((item) => item.module), ["./gone", "#/gone", "@/gone"]);
   fs.rmSync(root, { recursive: true });
 });
+
+test("a config that only lists references gives way to the first with aliases (rule 12)", () => {
+  const root = project({
+    "tsconfig.json": JSON.stringify({ files: [], references: [{ path: "./tsconfig.node.json" }, { path: "./tsconfig.app.json" }, { path: "../outside" }] }),
+    "tsconfig.node.json": "{}",
+    "tsconfig.app.json": "{ /* aliases */ \"compilerOptions\": { \"paths\": { \"@/*\": [\"./src/*\"] } } }",
+    "src/tool.ts": "export function tool() {}\n",
+    "src/pages/home.ts": "import { tool } from '@/tool'\nexport function home() { tool() }\n",
+  });
+  const found = produce(root);
+  assert.deepEqual(found.chunks.find((item) => item.symbol_name === "home" || item.fq_symbol_name.endsWith("\\home")).calls,
+    [`${moduleName("src/tool.ts")}\\tool`]);
+  assert.deepEqual(found.config.files, ["tsconfig.app.json"]);
+  fs.rmSync(root, { recursive: true });
+});

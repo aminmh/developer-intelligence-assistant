@@ -80,11 +80,27 @@ function nearestConfig(root, folder, notes) {
   }
 }
 
-/** Allowlisted compilerOptions of the config nearest to `folder`, following `extends` inside root only. */
+/** Compiler options of the config nearest to `folder`. A config without aliases that only lists others in `references`
+ * (the usual layout of Vite and Angular) gives way to the first of those that has aliases. */
 export function projectOptions(root, folder = root) {
   const notes = [];
   const start = nearestConfig(root, folder, notes);
   if (!start) return { options: {}, notes, configFile: null };
+  const own = configOptions(root, start, notes);
+  if (own.options.paths || own.options.baseUrl) return own;
+  for (const reference of [].concat(readConfig(start).references || []).slice(0, 32)) {
+    if (typeof reference?.path !== "string") continue;
+    let target = path.resolve(path.dirname(start), reference.path);
+    if (!target.endsWith(".json")) target = path.join(target, "tsconfig.json");
+    if (!inside(root, target) || !fs.existsSync(target) || !readConfig(target)) continue;
+    const other = configOptions(root, target, notes);
+    if (other.options.paths || other.options.baseUrl) return other;
+  }
+  return own;
+}
+
+/** Allowlisted compilerOptions of one config, following `extends` inside root only. */
+function configOptions(root, start, notes) {
   const chain = [];
   const seen = new Set();
   let current = start;
