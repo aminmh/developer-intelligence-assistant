@@ -96,6 +96,14 @@ def test_coverage_reasons_name_only_what_is_missing():
     assert graph_gaps.coverage_reasons(None, ["php"]) == []
 
 
+def test_runtime_leads_are_named_leads_and_are_bounded():
+    lead = {"caller": "A::a", "caller_file": "/cache/a.php", "callee": "B::b", "callee_file": "/cache/b.php", "calls": 9}
+    report = graph_gaps.with_leads(None, [lead] * 150, lambda path: path.removeprefix("/cache/"))
+    assert len(report["runtime_leads"]) == 100 and report["runtime_leads"][0]["caller_file"] == "a.php"
+    assert "leads, not errors" in report["runtime_leads_note"] and report["languages"] is None
+    assert "runtime_leads_note" not in graph_gaps.with_leads(None, [])
+
+
 def test_every_gap_has_a_sentence():
     assert graph_gaps.explain("graph_gap:csharp:few_cross_file_calls").startswith("Few calls between C# files")
     assert graph_gaps.explain("references_pending") is None and graph_gaps.explain("graph_gap:php:new_code") is None

@@ -233,6 +233,17 @@ def warnings_of(report: dict[str, Any] | None) -> list[dict[str, Any]]:
             for language, entry in sorted(((report or {}).get("languages") or {}).items()) for code in entry.get("warnings") or []]
 
 
+LEADS_NOTE = ("Calls seen running that the code graph does not have. They are leads, not errors: a framework calls handlers, "
+              "listeners and middleware itself, and a method between two recorded ones may not be recorded.")
+
+
+def with_leads(report: dict[str, Any] | None, leads: list[dict[str, Any]], relative: Any = lambda path: path) -> dict[str, Any]:
+    """The report as the API gives it, with calls seen at runtime that have no static edge."""
+    rows = [{**lead, "caller_file": relative(lead.get("caller_file")), "callee_file": relative(lead.get("callee_file"))} for lead in leads[:MAX_LEADS]]
+    return {"languages": (report or {}).get("languages"), "warnings": warnings_of(report),
+            "runtime_leads": rows, **({"runtime_leads_note": LEADS_NOTE} if rows else {})}
+
+
 def coverage_reasons(report: dict[str, Any] | None, languages: Iterable[str | None]) -> list[str]:
     """``graph_gap:<language>:<code>`` for each warning of ``languages`` that means something is missing."""
     wanted = set(languages)

@@ -277,3 +277,28 @@ def test_a_file_that_calls_a_method_is_its_caller_and_no_definition(monkeypatch)
         assert graph.call_edges(collection) == [] and graph.dependency_edges(collection) == []
     finally:
         graph._get_store().structured_query("MATCH (n:Symbol {collection: $c}) DETACH DELETE n", param_map={"c": collection})
+
+
+def test_runtime_leads_are_calls_without_a_static_edge(monkeypatch):
+    from types import SimpleNamespace
+
+    from inspection.graph import InspectionGraph
+    from inspection.queries import SymbolGraphQuery
+
+    monkeypatch.setattr("telemetry.registry.default_registry", lambda: SimpleNamespace(is_ready_collection=lambda _name: True))
+    graph, collection = InspectionGraph(), f"sym_leads_{uuid4().hex}"
+    store = graph._get_store()
+    make = "UNWIND $rows AS row CREATE (n:Symbol {id: $c + row.fqn, collection: $c, kind: 'method', name: row.name, fqn: row.fqn, file: 'a.php', line: 1, revision_id: 'r'})"
+    link = "MATCH (a:Symbol {id: $c + $a}), (b:Symbol {id: $c + $b}) CREATE (a)-[r:%s]->(b) SET r += $props"
+    try:
+        store.structured_query(make, param_map={"c": collection, "rows": [{"fqn": fqn, "name": fqn.split("::")[1]} for fqn in
+                                                                          ("A::a", "B::b", "C::c", "Base::run", "Child::run", "D::d")]})
+        for kind, a, b, props in [("RUNTIME_CALLS", "A::a", "B::b", {"revision_id": "r", "calls": 5}), ("RUNTIME_CALLS", "A::a", "C::c", {"revision_id": "r", "calls": 9}),
+                                  ("RUNTIME_CALLS", "C::c", "D::d", {"revision_id": "old", "calls": 99}), ("RUNTIME_CALLS", "B::b", "D::d", {"revision_id": "r", "calls": 7}),
+                                  ("REFERENCES", "A::a", "B::b", {"kind": "method_call"}),
+                                  # the code calls the parent's method, and the child's ran
+                                  ("REFERENCES", "D::d", "Base::run", {"kind": "method_call"}), ("RUNTIME_CALLS", "D::d", "Child::run", {"revision_id": "r", "calls": 3})]:
+            store.structured_query(link % kind, param_map={"c": collection, "a": a, "b": b, "props": props})
+        assert [(row["caller"], row["callee"], row["calls"]) for row in SymbolGraphQuery(graph).runtime_leads(collection)] == [("A::a", "C::c", 9), ("B::b", "D::d", 7)]
+    finally:
+        store.structured_query("MATCH (n:Symbol {collection: $c}) DETACH DELETE n", param_map={"c": collection})

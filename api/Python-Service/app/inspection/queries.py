@@ -173,6 +173,22 @@ MATCH (r:RuntimeRoute {collection: $collection})
 RETURN count(r) AS routes
 """
 
+# Calls seen running on this revision between two of its functions that no static edge connects: a lead to a missing
+# edge, not an error (graph-gaps spec, clauses 17-18). A call through a class that inherits the method has an edge to
+# the class with `to_member`, or to the inherited method itself.
+_RUNTIME_LEADS = """
+MATCH (caller:Symbol {collection: $collection})-[r:RUNTIME_CALLS]->(callee:Symbol {collection: $collection})
+WHERE r.revision_id IS NOT NULL AND r.revision_id = caller.revision_id AND caller <> callee
+  AND NOT EXISTS { MATCH (caller)-[:REFERENCES]->(callee) }
+  AND NOT EXISTS {
+        MATCH (caller)-[e:REFERENCES]->(other:Symbol {collection: $collection})
+        WHERE other.name = callee.name OR e.to_member = callee.name }
+RETURN caller.fqn AS caller, caller.file AS caller_file, caller.line AS caller_line,
+       callee.fqn AS callee, callee.file AS callee_file, callee.line AS callee_line, r.calls AS calls
+ORDER BY coalesce(r.calls, 0) DESC, caller, callee
+LIMIT $limit
+"""
+
 _LIST_PROJECTS = """
 MATCH (s:Symbol)
 WHERE s.collection STARTS WITH 'sym_' AND s.kind <> 'file'
@@ -525,6 +541,10 @@ class SymbolGraphQuery:
                            "sources": list(row.get("sources") or []) if isinstance(row.get("sources"), list) else []}
             out.append(item)
         return out, stale
+
+    def runtime_leads(self, collection: str, limit: int = 100) -> list[dict[str, Any]]:
+        """Calls seen running that the static graph does not have, the most frequent first."""
+        return [dict(row) for row in self._run(_RUNTIME_LEADS, {"collection": collection, "limit": limit})]
 
     def runtime_coverage(self, collection: str) -> dict[str, Any]:
         """Share of indexed methods seen running in the aggregation window, and routes observed."""
