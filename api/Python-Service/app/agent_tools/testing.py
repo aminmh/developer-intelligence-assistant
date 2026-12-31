@@ -6,6 +6,8 @@ One handler module serves DIA's chat and the IDE routes, so their answers match
 - ``test_targets``: what to test in a revision, ranked with reasons; with a check, the changed lines no test ran,
   the surviving mutants and the existing tests to run. Replaces the bootstrapper's ``test_priorities``.
 - ``test_changes``: the weakened-test findings of a check.
+- ``test_readiness``: whether tests cover code before it changes, and what is left to check after a change
+  (@.archcore/test-bootstrapper/test-readiness.spec.md).
 - ``test_verification``: the verdicts on uploaded reports (moved here from ``agent_tools/regression.py``).
 - ``upload_test_report``: stores a report from the agent's own run; side-effecting, so the user approves each call.
 
@@ -23,6 +25,8 @@ WORKFLOWS = frozenset({"chat", "code_refactor"})
 MAX_TARGETS = 25
 MAX_ITEMS = 80
 MAX_SURVIVORS = 40
+MAX_PLANNED = 50
+MAX_READINESS_REPORTS = 5
 MAX_REPORT_CHARS = 10 * 1024 * 1024
 CHAT_UPLOADER = "dia-chat"
 
@@ -43,6 +47,12 @@ def _verify(store: Any, project_id: str, check_id: str) -> dict[str, Any]:
     from bootstrap.service import verification
 
     return verification(store, project_id, check_id)
+
+
+def _ready(project_id: str, revision_id: str, **what: Any) -> dict[str, Any]:
+    from bootstrap.service import readiness
+
+    return readiness(project_id, revision_id, **what)
 
 
 def _who(context: ToolContext, check_id: str | None = None, revision_id: str | None = None) -> dict[str, Any]:
@@ -230,6 +240,64 @@ def test_verification(args: dict[str, Any], context: ToolContext, *, store: Any 
                        "counts surviving mutants on the change's lines."}
 
 
+# --- test_readiness (test-readiness spec) ---------------------------------------------------------------
+
+def test_readiness(args: dict[str, Any], context: ToolContext, *, store: Any = None, verify: Any = _verify,
+                   ready: Any = _ready) -> dict[str, Any]:
+    """Before a change (``paths``, ``symbols``) or after it (``check_id``, ``base_revision_id``)."""
+    planned = {key: list(args.get(key) or []) for key in ("paths", "symbols")}
+    after = bool(args.get("check_id") or args.get("base_revision_id"))
+    if after == any(planned.values()):
+        raise ToolCallRejected("invalid_arguments", "Before a change give paths or symbols; after it give check_id or "
+                                                    "base_revision_id.")
+    if after and args.get("reports"):
+        raise ToolCallRejected("invalid_arguments", "After a change, store reports with upload_test_report.")
+    return _after_change(args, context, store, verify) if after else _before_change(planned, args, context, ready)
+
+
+def _before_change(planned: dict[str, list[str]], args: dict[str, Any], context: ToolContext, ready: Any) -> dict[str, Any]:
+    from bootstrap.service import BootstrapError
+    from regression.service import RegressionUnavailable
+
+    look = "Look for tests yourself; if you find none, ask the developer whether to write tests first."
+    refused = _not_indexed(context)
+    if refused:
+        return {**refused, "when": "before", "answer": "unknown", "next": look}
+    try:
+        found = ready(context.project_id, context.revision_id, **planned, reports=args.get("reports") or [])
+    except BootstrapError as exc:
+        raise ToolCallRejected("invalid_arguments", str(exc)) from exc
+    except RegressionUnavailable as exc:
+        return {"state": "unavailable", **_who(context), "when": "before", "answer": "unknown", "detail": str(exc), "next": look}
+    return {"state": "done", **_who(context), "when": "before", **found,
+            "meaning": "tested means a test reaches the code, not that it checks what the code does: only coverage and "
+                       "mutation reports show that. unknown is not 'no tests'. Ask the developer; do not decide for them."}
+
+
+def _after_change(args: dict[str, Any], context: ToolContext, store: Any, verify: Any) -> dict[str, Any]:
+    verified = {}
+
+    def keep(*call: Any) -> dict[str, Any]:
+        verified.update(verify(*call))
+        return verified
+
+    head = test_verification({key: args[key] for key in ("check_id", "base_revision_id") if args.get(key)}, context,
+                             store=store, verify=keep)
+    who = {key: head[key] for key in ("state", "project_id", "revision_id", "commit_sha", "check_id")}
+    if head["state"] != "done":
+        return {**who, "when": "after", "result": "not_verified", "detail": head.get("detail")}
+    comparison = verified["comparison"]
+    return {**who, "when": "after", "result": verified["result"], "reasons": verified["reasons"],
+            "next_steps": verified["next_steps"], "unverified": verified["unverified"],
+            "comparison": {"counts": comparison["counts"],
+                           "tests": [row for row in comparison["tests"] if row["outcome"] != "pass_pass"][:MAX_ITEMS]},
+            "notes": verified.get("notes", []),
+            "meaning": "behavior_changed: something differs between the versions; ask the developer whether it was intended. "
+                       "no_difference_found: the tests found no difference on the changed lines; it does not prove there is "
+                       "no regression. not_verified: the reasons say what is missing. Do the agent steps; bring the "
+                       "developer steps to the developer."}
+
+
 # --- upload_test_report (clause 26) ---------------------------------------------------------------------
 
 def _upload(store: Any, project_id: str, check_id: str, body: dict[str, Any], user_id: str) -> dict[str, Any]:
@@ -295,6 +363,31 @@ TESTING_TOOLS = [
                       "additionalProperties": False},
         effect=EFFECT_READ_ONLY, source=SOURCE_BUILTIN, workflows=WORKFLOWS, handler=test_changes,
         timeout_seconds=30,
+    ),
+    ToolDefinition(
+        name="test_readiness",
+        description=(
+            "Ask this before you change code, and again after. Before: give the paths or symbols you plan to change; "
+            "it answers tested, no_tests_found or unknown for each, with the tests, and what to do next, such as "
+            "asking the developer whether to write tests first. Pass coverage or mutation reports of those tests to "
+            "see lines no test runs and mistakes no test notices; they are read, not stored. After: give check_id (or "
+            "base_revision_id for this revision's check) for the result (behavior_changed, no_difference_found, "
+            "not_verified), what nobody checked and the next steps, each with who does it. DIA never runs tests."),
+        input_schema={"type": "object", "properties": {
+            "paths": {"type": "array", "maxItems": MAX_PLANNED, "items": {"type": "string", "minLength": 1, "maxLength": 500},
+                      "description": "Files or folders you plan to change."},
+            "symbols": {"type": "array", "maxItems": MAX_PLANNED, "items": {"type": "string", "minLength": 1, "maxLength": 300},
+                        "description": "Functions, methods or classes you plan to change."},
+            "reports": {"type": "array", "maxItems": MAX_READINESS_REPORTS, "items": {
+                "type": "object", "properties": {
+                    "kind": {"type": "string", "enum": ["junit", "cobertura", "clover", "lcov", "mutation"]},
+                    "content": {"type": "string", "minLength": 1, "maxLength": MAX_REPORT_CHARS}},
+                "required": ["content"], "additionalProperties": False},
+                "description": "Before a change only: reports of the existing tests, 10 MB in all."},
+            "check_id": _ID, "base_revision_id": _ID},
+            "additionalProperties": False},
+        effect=EFFECT_READ_ONLY, source=SOURCE_BUILTIN, workflows=WORKFLOWS, handler=test_readiness,
+        timeout_seconds=120,
     ),
     ToolDefinition(
         name="test_verification",

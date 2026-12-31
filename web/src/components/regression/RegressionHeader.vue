@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * The verdict header (triage clause 13): one headline answering "is this change safe?", then counts and
+ * The verdict header (triage clause 13): one headline on what the code comparison found (the result of the tests is in NextSteps.vue), then counts and
  * how much the check could not verify. Detail lives in the tabs below.
  */
 import { computed } from 'vue';
@@ -11,6 +11,7 @@ const props = withDefaults(defineProps<{ summary: Summary; tier: string; partial
   frameworkVersions?: FrameworkVersion[] }>(), { frameworkVersions: () => [] });
 const unverifiedFrameworks = computed(() => props.frameworkVersions.filter((row) => !row.verified));
 const n = (value: number) => value.toLocaleString('en-US');
+const count = (value: number, word: string) => `${n(value)} ${word}${value === 1 ? '' : 's'}`;
 
 const headline = computed(() => {
   const s = props.summary;
@@ -18,8 +19,8 @@ const headline = computed(() => {
     text: `${n(s.attention_total)} item${s.attention_total === 1 ? '' : 's'} need${s.attention_total === 1 ? 's' : ''} attention before merging` };
   const unverified = s.uncovered.routes + s.uncovered.symbols;
   if (unverified) return { tone: 'border-amber-500/40 bg-amber-500/10 text-amber-100',
-    text: `No regression found, but ${n(s.uncovered.routes)} routes and ${n(s.uncovered.symbols)} symbols have no test, runtime or replay evidence` };
-  return { tone: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100', text: 'No regression found, and every changed route has evidence' };
+    text: `The code comparison found no suspected regression, but ${count(s.uncovered.routes, 'route')} and ${count(s.uncovered.symbols, 'symbol')} have no test, runtime or replay evidence` };
+  return { tone: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100', text: 'The code comparison found no suspected regression, and every changed route has evidence' };
 });
 const leftOut = computed(() => {
   const roles = props.summary.roles;

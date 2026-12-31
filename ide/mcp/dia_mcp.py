@@ -9,8 +9,8 @@ Three kinds of tools:
     uses, how its code agrees with them, what changed in them, which front ends call an operation, which back-end
     code answers it, and typed client code;
   - change verification: impact before a change, an independent verdict after it, and test results;
-  - test tools (.archcore/agent-test-checks/agent-written-test-checks.spec.md clause 30): what to test, weakened
-    tests in a check, verdicts on uploaded reports, and uploading a report. Their input schemas are the built-in
+  - test tools (.archcore/agent-test-checks/agent-written-test-checks.spec.md clause 30): what to test, whether
+    tests cover code before and after it changes, weakened tests in a check, verdicts on uploaded reports, and uploading a report. Their input schemas are the built-in
     tools' (api/Python-Service/app/agent_tools/testing.py) plus 'project' and 'commit'.
 
 The agent runs this file locally over stdio (Python 3.9+, standard library only). Every tool calls
@@ -34,7 +34,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
-SERVER = {"name": "developer-assistant", "version": "0.5.0"}
+SERVER = {"name": "developer-assistant", "version": "0.6.0"}
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MAX_FINDINGS = 20
 MAX_EXISTING = 20
@@ -145,6 +145,7 @@ def summarize(verification: dict[str, Any]) -> dict[str, Any]:
     scope = verification.get("scope") or {}
     return {
         "verification_id": verification.get("verification_id"),
+        "check_id": verification.get("check_id"),   # for test_readiness and upload_test_report
         "verdict": verification.get("verdict"),
         "state": verification.get("state"),
         "reasons": verification.get("reasons") or [],
@@ -1001,7 +1002,8 @@ KNOWLEDGE_TOOLS: list[dict[str, Any]] = [
 
 # --- test tools (agent-written-test-checks spec clauses 22-30) ---------------------------------------------
 # The schemas below repeat the built-in tools' properties exactly (test_dia_mcp.py compares them), plus the
-# adapter's own 'project' and 'commit'; upload_test_report also takes 'report_path' to read the file here.
+# adapter's own 'project' and 'commit'; upload_test_report also takes 'report_path' and test_readiness
+# 'report_paths', to read the files here.
 
 _ID = {"type": "string", "minLength": 1, "maxLength": 200}
 COMMIT = {"type": "string", "description": "The commit the answer is for; default: this folder's HEAD."}
@@ -1015,6 +1017,29 @@ TEST_TOOLS: list[dict[str, Any]] = [
          "project": PROJECT, "commit": COMMIT, "check_id": _ID, "base_revision_id": _ID,
          "limit": {"type": "integer", "minimum": 1, "maximum": 25, "default": 15,
                    "description": "Rows to return per list."}}}},
+    {"name": "test_readiness",
+     "description": ("Call this before you change or refactor code, and again after. Before: give the paths or symbols you "
+                     "plan to change; it answers tested, no_tests_found or unknown for each, with the tests and the next "
+                     "steps. When it finds no tests, ask the developer whether to write tests first; do not decide for "
+                     "them. When it finds tests, run them with coverage and mutation testing and call it again with "
+                     "report_paths to see lines no test runs and mistakes no test notices; the reports are read, not "
+                     "stored. After: give check_id (validate_changes returns it) for the result (behavior_changed, "
+                     "no_difference_found, not_verified) and the next steps, each with who does it."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+         "project": PROJECT, "commit": COMMIT,
+         "paths": {"type": "array", "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 500},
+                   "description": "Files or folders you plan to change."},
+         "symbols": {"type": "array", "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 300},
+                     "description": "Functions, methods or classes you plan to change."},
+         "reports": {"type": "array", "maxItems": 5, "items": {
+             "type": "object", "properties": {
+                 "kind": {"type": "string", "enum": ["junit", "cobertura", "clover", "lcov", "mutation"]},
+                 "content": {"type": "string", "minLength": 1, "maxLength": MAX_TEST_REPORT_BYTES}},
+             "required": ["content"], "additionalProperties": False},
+             "description": "Before a change only: reports of the existing tests, 10 MB in all."},
+         "check_id": _ID, "base_revision_id": _ID,
+         "report_paths": {"type": "array", "maxItems": 5, "items": {"type": "string", "minLength": 1},
+                          "description": "Paths of report files to read instead of 'reports'."}}}},
     {"name": "test_changes",
      "description": ("Weakened tests in a regression check: removed, skipped or focused tests, fewer or looser "
                      "assertions, rewritten expected values, new mocks of changed code, rewritten snapshots, coverage "
@@ -1041,7 +1066,19 @@ TEST_TOOLS: list[dict[str, Any]] = [
          "content": {"type": "string", "minLength": 1, "maxLength": MAX_TEST_REPORT_BYTES},
          "report_path": {"type": "string", "description": "Path to the report file."}}}},
 ]
-ADAPTER_FIELDS = {"project", "commit", "report_path"}
+ADAPTER_FIELDS = {"project", "commit", "report_path", "report_paths"}
+
+
+def _read_report(path: str, limit: int = MAX_TEST_REPORT_BYTES) -> str:
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(limit + 1)
+    except OSError as exc:
+        raise ToolError(f"Cannot read {path}: {exc.strerror}") from exc
+    if len(data) > limit:
+        raise ToolError("The report exceeds the 10 MB limit." if limit == MAX_TEST_REPORT_BYTES
+                        else "The reports exceed the 10 MB limit together.")
+    return data.decode("utf-8", errors="replace")
 
 
 def _test_tool(name: str, args: dict[str, Any], client: Client, project: str,
@@ -1049,17 +1086,16 @@ def _test_tool(name: str, args: dict[str, Any], client: Client, project: str,
     arguments = {key: value for key, value in args.items() if key not in ADAPTER_FIELDS and value is not None}
     if name == "upload_test_report":
         if args.get("report_path"):
-            try:
-                with open(args["report_path"], "rb") as handle:
-                    data = handle.read(MAX_TEST_REPORT_BYTES + 1)
-            except OSError as exc:
-                raise ToolError(f"Cannot read {args['report_path']}: {exc.strerror}") from exc
-            if len(data) > MAX_TEST_REPORT_BYTES:
-                raise ToolError("The report exceeds the 10 MB limit.")
-            arguments["content"] = data.decode("utf-8", errors="replace")
+            arguments["content"] = _read_report(args["report_path"])
             arguments.setdefault("label", os.path.basename(args["report_path"])[:120])
         if not isinstance(arguments.get("content"), str) or not arguments["content"].strip():
             raise ToolError("Pass report_path or content.")
+    if name == "test_readiness" and args.get("report_paths"):
+        reports, room = list(arguments.get("reports") or []), MAX_TEST_REPORT_BYTES
+        for path in args["report_paths"]:
+            reports.append({"content": _read_report(path, room)})
+            room -= len(reports[-1]["content"].encode("utf-8"))
+        arguments["reports"] = reports
     commit = args.get("commit") or head()
     body: dict[str, Any] = {"arguments": arguments}
     if isinstance(commit, str) and commit.startswith("rev_"):
@@ -1323,6 +1359,9 @@ def handle(message: dict[str, Any], client_factory: Callable[[], Client], **tool
                                         "done. For the back-end code behind an endpoint, call get_api_handler. Before "
                                         "changing or removing an endpoint, call get_api_consumers. Call validate_changes before telling the user a "
                                         "change is finished: only DIA's verdict counts as independent verification. Before "
+                                        "changing or refactoring code, call test_readiness with the paths you plan to change; when it "
+                                        "finds no tests, ask the developer whether to write tests first. After the change, call it with the "
+                                        "check_id validate_changes returned and do its next steps. Before "
                                         "writing tests, call test_targets; after changing tests, call test_changes: "
                                         "removing, skipping or loosening a test to make it pass needs a person's "
                                         "acceptance. When the user asks to catch up on a project, call "

@@ -18,7 +18,7 @@ type ChecklistItem = { kind: string; name: string; detail: string; file: string;
 type OtherRequest = { method: string; path: string; equal: boolean | null; differences: Difference[] };
 
 const props = defineProps<{ projectId: string; checkId: string; checkUrl: string; checklist: ChecklistItem[] }>();
-const emit = defineEmits<{ reportChanged: [] }>();
+const emit = defineEmits<{ reportChanged: []; evidenceChanged: [] }>();
 const others = useRegressionRows<OtherRequest>(toRef(props, 'checkUrl'), 'other_requests', { pageSize: 20 });
 const downloading = ref(false);
 const error = ref('');
@@ -71,12 +71,13 @@ function changed() { emit('reportChanged'); void others.load(); }
         file replay can import. Run them on the base version first (they must pass), then on the changed version, and upload the reports under Verify the tests.
         Tests for changed code without a route are written by the model and must be reviewed.
       </p>
+      <p class="mt-1 text-xs text-amber-200">The files contain the recorded requests and responses. Do not commit them if the recording holds real users' data.</p>
       <p v-if="error" class="mt-2 text-xs text-rose-300" role="alert">{{ error }}</p>
       <button type="button" class="mt-3 min-h-10 rounded-lg border border-slate-700 px-4 text-sm disabled:opacity-50" :disabled="downloading" @click="downloadTests">
         {{ downloading ? 'Writing tests…' : 'Download tests (ZIP)' }}
       </button>
     </section>
 
-    <VerificationPanel v-if="modules.on('test-checks')" :project-id="props.projectId" :check-id="props.checkId" />
+    <VerificationPanel v-if="modules.on('test-checks')" :project-id="props.projectId" :check-id="props.checkId" @changed="emit('evidenceChanged')" />
   </div>
 </template>

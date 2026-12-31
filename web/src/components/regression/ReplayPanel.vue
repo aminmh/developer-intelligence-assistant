@@ -122,6 +122,10 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
       Start the old version and record a baseline, then start the new version and replay the same requests.
       Targets are your saved Performance targets (public or Bearer token). The app only sends HTTP; it never starts your project.
     </p>
+    <p class="mt-1 text-xs text-amber-200">
+      Fill both databases from your project's own fixtures, not with real users' data. The app keeps the recorded responses for 30 days.
+      An imported HAR keeps addresses and bodies as they are; only credentials and similar headers are dropped.
+    </p>
     <p v-if="error" class="mt-2 text-sm text-rose-300" role="alert">{{ error }}</p>
     <p v-if="notice" class="mt-2 text-sm text-emerald-200" role="status">{{ notice }}</p>
 

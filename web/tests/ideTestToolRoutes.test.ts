@@ -10,15 +10,15 @@ const call = (api: ReturnType<typeof ideApi>, tool: string, body: unknown = {}, 
 test('readers call the read tools; project access is re-checked on every call', async () => {
   await withPython(() => ({ state: 'done', project_id: 'shop' }), async (calls) => {
     const api = ideApi(['shop']);
-    for (const tool of ['test_targets', 'test_changes', 'test_verification']) {
+    for (const tool of ['test_targets', 'test_readiness', 'test_changes', 'test_verification']) {
       const res = await call(api, tool, { commit_sha: COMMIT, arguments: { base_revision_id: 'rev_a' } });
       assert.equal(res.statusCode, 200, tool);
     }
-    assert.deepEqual(calls, ['test_targets', 'test_changes', 'test_verification']
+    assert.deepEqual(calls, ['test_targets', 'test_readiness', 'test_changes', 'test_verification']
       .map((tool) => `POST http://python-api/projects/shop/test-tools/${tool}`));
     assert.equal((await call(api, 'test_targets', {}, 'other')).statusCode, 403);
     assert.equal((await call(api, 'api_keys')).statusCode, 404);
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 4);
   });
 });
 

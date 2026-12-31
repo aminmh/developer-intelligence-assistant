@@ -7,6 +7,7 @@
 import { computed, ref, watch } from 'vue';
 import type { ProjectRevision } from '../../code-quality/projectRevisions';
 import CheckPicker from './CheckPicker.vue';
+import NextSteps from './NextSteps.vue';
 import RegressionAttention from './RegressionAttention.vue';
 import RegressionChangedCode from './RegressionChangedCode.vue';
 import RegressionDependencies from './RegressionDependencies.vue';
@@ -35,6 +36,7 @@ const emit = defineEmits<{ askAgent: [prompt: string] }>();
 const { base, bases, busy, current, error, loaded, open, pairChecks, root, running, start } = useRevisionChecks<Check>(props);
 const tab = ref<Tab>('tests');
 const reportVersion = ref(0);
+const evidenceVersion = ref(0);   // an uploaded report or a finished replay changes the result and the next steps
 const focus = ref<Record<Tab, { query: string; nonce: number; section?: string } | null>>({ tests: null, routes: null, symbols: null, packages: null, rules: null, replay: null });
 const done = computed(() => (current.value?.state === 'done' && current.value.report && current.value.summary ? current.value : null));
 const checkUrl = computed(() => (done.value ? `${root()}/${encodeURIComponent(done.value.check_id)}` : ''));
@@ -56,7 +58,11 @@ const tabs = computed(() => {
 const activeTab = computed<Tab>(() => (tabs.value.some((item) => item.id === tab.value) ? tab.value : 'routes'));
 
 // A finished replay can turn a rewritten expected value into a behavior change, so the test changes are read again.
-async function reportChanged(checkId: string) { await open(checkId); reportVersion.value += 1; }
+async function reportChanged(checkId: string) { await open(checkId); reportVersion.value += 1; evidenceVersion.value += 1; }
+function openTab(target: Tab) {
+  tab.value = target;
+  document.getElementById(`regression-tab-${target}`)?.focus();
+}
 function openItem(item: AttentionItem) {
   const target = attentionTarget(item);
   tab.value = target.tab;
@@ -88,6 +94,7 @@ watch(() => [props.projectId, props.candidateRevisionId], () => { tab.value = 't
     <template v-if="done && done.report && done.summary">
       <p class="mt-4 font-mono text-xs text-slate-500">base {{ shortRevision(done.base_revision_id) }} → candidate {{ shortRevision(done.candidate_revision_id) }} · {{ new Date(done.created_at).toLocaleString() }}</p>
       <RegressionHeader :summary="done.summary" :tier="done.report.tier" :partial="done.report.partial" :notes="done.report.notes" :framework-versions="done.report.framework_versions ?? []" />
+      <NextSteps v-if="modules.on('test-checks')" :check-url="checkUrl" :version="evidenceVersion" @open="openTab" />
       <RegressionAttention :items="done.summary.attention" :total="done.summary.attention_total" @open="openItem" />
       <ModulePartOff module="test-checks" part="Tests in this change" />
 
@@ -110,7 +117,7 @@ watch(() => [props.projectId, props.candidateRevisionId], () => { tab.value = 't
                                   :contract-changes="done.report.contract_changes" :focus="focus.packages" @ask-agent="(prompt: string) => emit('askAgent', prompt)" />
           <RegressionStaticRules v-else-if="activeTab === 'rules'" :key="`rules-${checkUrl}`" :check-url="checkUrl" :rules="done.report.static_rule_changes" :focus="focus.rules" />
           <RegressionReplayTests v-else :key="`replay-${checkUrl}`" :project-id="projectId" :check-id="done.check_id" :check-url="checkUrl"
-                                 :checklist="done.report.baseline_checklist" @report-changed="reportChanged(done.check_id)" />
+                                 :checklist="done.report.baseline_checklist" @report-changed="reportChanged(done.check_id)" @evidence-changed="evidenceVersion += 1" />
         </KeepAlive>
       </div>
 

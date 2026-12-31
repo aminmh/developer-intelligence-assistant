@@ -84,6 +84,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 
 ## Clarifications
 
+- 2026-12-31: verification also returns a comparison of every test across both versions, a result and next steps (@.archcore/test-bootstrapper/test-readiness.spec.md). The match between a test and a file (clauses 1 and 21) now follows PHP class names and Python names imported from a module; before, it missed both.
 - 2026-12-19: the user asked for the whole feature for PHP, JavaScript and Python. Choices: JavaScript covers Express, NestJS, Next.js API routes and front ends; Sentry feeds ranking only; change frequency comes from Git history.
 - 2026-12-24: where to test first and verify the tests moved from the Regression check tab to the Tests tab, at the user's request.
 - 2026-12-25: accepted at the review of the Tests tab. That review found two gaps, fixed with it: changes over 300 files were cut without a note, and the dev server ports sat in the core instead of the front-end plugin.

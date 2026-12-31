@@ -94,7 +94,7 @@ export const MAX_JUNIT_BYTES = 5 * 1024 * 1024;
 export const MAX_TOOL_REPORT_BYTES = 20 * 1024 * 1024;
 const TOOL_REPORT_KINDS = new Set(['eslint', 'tsc', 'axe', 'npm-audit', 'npm-outdated', 'bundle', 'coverage']);
 /** The test tools for coding agents (.archcore/agent-test-checks/agent-written-test-checks.spec.md, clauses 22-29). */
-export const TEST_TOOLS = new Set(['test_targets', 'test_changes', 'test_verification', 'upload_test_report']);
+export const TEST_TOOLS = new Set(['test_targets', 'test_readiness', 'test_changes', 'test_verification', 'upload_test_report']);
 export const MAX_TEST_REPORT_BYTES = 10 * 1024 * 1024;
 
 /** A git remote URL → GitHub `owner/name`, the form project Git sources are stored in; null otherwise. */

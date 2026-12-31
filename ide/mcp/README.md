@@ -93,9 +93,12 @@ They take the same arguments as the tools in Developer Assistant's chat, plus `p
 | Tool | What it does |
 |---|---|
 | `test_targets` | What to test in this commit, ranked with reasons: routes, pages and files by risk, with routes an existing test reaches cut down. With a check, it adds changed lines no uploaded coverage run reached, surviving mutants (file, line, mutator) and the existing tests to run. |
+| `test_readiness` | Ask before you change code, and again after. **Before** (`paths`, `symbols`): for each, `tested`, `no_tests_found` or `unknown`, with the tests and the next steps. When it finds no tests, the agent asks you: "Do you want to write tests for this first?" When it finds tests, pass their coverage and mutation reports (`report_paths`, 10 MB in all) to see lines no test runs and mistakes no test notices. These reports are read, not stored. **After** (`check_id` from `validate_changes`): `behavior_changed`, `no_difference_found` or `not_verified`, what nobody checked, and the next steps with who does each one. It never says that a change is safe. |
 | `test_changes` | The tests a check found weakened: removed, skipped or focused tests, dropped or loosened assertions, rewritten expected values, new mocks of changed code, rewritten snapshots, coverage exclusions and lowered thresholds, each with file, test, line, before and after. Found by comparing parsed tests, not by a model. While the check runs, it answers with its state. |
 | `test_verification` | The verdicts on uploaded reports: per test, whether it holds on the base version and whether behavior changed on the candidate; how much of the change the tests ran; the mutation score and the survivors on changed lines. |
 | `upload_test_report` | Uploads a report from your run (`report_path`, or `content`): JUnit XML, Cobertura, Clover or lcov, or a Stryker, Infection or mutmut JSON, with `role` `base` or `candidate`. Needs a personal IDE token of a project operator. Developer Assistant never runs tests itself. |
+
+To compare the two versions, the agent checks out the old commit in a separate `git worktree`, runs the same test files there and on the new version, and uploads both JUnit reports. Fill each version's own database from the project's fixtures, never with real users' data. Replaying requests stays something you start yourself on the Tests tab; no agent tool starts it.
 
 Weakened tests show on **Code Quality → Tests**. A person should look at each confirmed one before the change is merged.
 
@@ -118,6 +121,11 @@ To have your agent use these tools without being asked each time, add this to th
 ## Developer Assistant
 - Before you change code that calls an API, call `get_api_changes`. Call it again with `after` set to the first
   answer's `cursor` before you report that work as done. Do not build on a change with `final: false` without asking me.
+- Before you change or refactor code, call `test_readiness` with the files you plan to change. If it finds no tests,
+  ask me "Do you want to write tests for this first?" and wait for my answer. If it finds tests, run them with coverage
+  and mutation testing and call it again with the reports. Use the project's fixtures, never real users' data.
+- After the change, call `validate_changes`, then `test_readiness` with its `check_id`, and do its next steps. Bring me
+  the steps marked `developer`.
 - When I ask to catch up on this project, or I am new to it, call `get_reentry_brief` and tell me what changed,
   what waits for me and what its coverage could not see.
 - When you finish a task that changed code, call `validate_changes`, then `record_work_log` once with the goal,
@@ -132,6 +140,12 @@ To have Claude Code remind itself without the snippet, use the hooks in [`hooks/
 ```json
 {
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/dia_hooks.py pre-edit", "timeout": 10 }]
+      }
+    ],
     "SessionStart": [
       {
         "matcher": "startup|resume|clear|compact",
@@ -147,6 +161,7 @@ To have Claude Code remind itself without the snippet, use the hooks in [`hooks/
 }
 ```
 
+- **PreToolUse** pauses the first code edit of a session when `test_readiness` was not called, and tells Claude to call it first. It pauses once per session, so an unreachable Developer Assistant or a "no" from you never blocks the work. Tests, documents and configuration files are not paused. It keeps an empty marker file per session in the temporary folder. Leave this block out if you do not want the pause.
 - **SessionStart** adds a line of context saying that `get_reentry_brief` and `record_work_log` are available.
 - **Stop** reads the session transcript. When Claude edited files (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) after the last `record_work_log` call of the session, it asks Claude to record one entry before it finishes. It asks only once in a row: when Claude is already continuing because of a Stop hook (`stop_hook_active`), it lets it stop, and Claude may decline when the change is unfinished or you asked it not to record.
 - The script never fails a session: on any error it prints nothing.

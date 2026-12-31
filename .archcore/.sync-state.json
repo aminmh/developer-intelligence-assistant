@@ -1306,6 +1306,11 @@
       "source": "agent-tools/phrost-finds-php-references-and-phpactor-is-the-backup.adr.md",
       "target": "agent-tools/lsp-indexing-reuses-unchanged-files-and-runs-servers-in-parallel.adr.md",
       "type": "extends"
+    },
+    {
+      "source": "test-bootstrapper/test-readiness.spec.md",
+      "target": "test-bootstrapper/legacy-test-bootstrapper.spec.md",
+      "type": "extends"
     }
   ]
 }

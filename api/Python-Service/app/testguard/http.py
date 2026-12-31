@@ -35,7 +35,7 @@ async def test_changes(project_id: str, check_id: str, request: Request) -> Any:
 
 # --- the test tools over HTTP, for /api/ide and the MCP adapter (spec clauses 27-29, Failure 2) -----------
 
-IDE_TOOLS = ("test_targets", "test_changes", "test_verification", "upload_test_report")
+IDE_TOOLS = ("test_targets", "test_readiness", "test_changes", "test_verification", "upload_test_report")
 MAX_TOOL_BODY = 11 * 1024 * 1024   # a 10 MB report plus its JSON wrapping
 
 

@@ -14,7 +14,7 @@ Normative for three parts that make DIA the independent check on tests that codi
 
 It builds on the regression check (@.archcore/regression/regression-check.spec.md), the legacy test bootstrapper (@.archcore/test-bootstrapper/legacy-test-bootstrapper.spec.md), and the contract attachments, conformance and impact reports (@.archcore/frontend-assist/contract-conformance-findings.spec.md, @.archcore/frontend-assist/contract-change-notifications.spec.md). Dependents: the Tests tab of Code Quality (@web/src/components/regression/TestsView.vue, the "Test changes" section of the regression report in @web/src/components/regression/RegressionCheck.vue), agent change verification (@.archcore/regression/agent-change-verification.spec.md), DIA's chat agent, and external coding agents through the MCP adapter.
 
-Covered: the `test_assertions` capability for the `php`, `python` and `javascript` language plugins; API mocks in front-end tests; matching tests across revisions; the eleven signals; linking a consumer and a provider revision; cross-app targets and tests to run; the `test_changes` report section; the check row `tests` and its findings; per-mutant survivors from mutation reports; the four tools; the IDE routes and the MCP adapter.
+Covered: the `test_assertions` capability for the `php`, `python` and `javascript` language plugins; API mocks in front-end tests; matching tests across revisions; the eleven signals; linking a consumer and a provider revision; cross-app targets and tests to run; the `test_changes` report section; the check row `tests` and its findings; per-mutant survivors from mutation reports; the five tools; the IDE routes and the MCP adapter.
 
 Not covered: running tests or mutation tools (the developer or their agent does), telling an agent's commit from a person's, uncommitted work, suite-wide health (flaky, slow and never-failing tests), pull-request comments (they need a GitHub token scope the app does not hold), stopping a merge or recording that a person accepted a weakened test (@.archcore/release/release-gate-is-removed.adr.md), comparing response values (only shapes are compared).
 
@@ -30,9 +30,9 @@ Not covered: running tests or mutation tools (the developer or their agent does)
 - Findings: check row `tests` owning category `test_integrity` in @api/Python-Service/app/regression/findings.py.
 - Mutation summaries gain `survivors[]` (`file`, `line`, `mutator`, `replacement` cut to 120 characters), at most 200, in @api/Python-Service/app/bootstrap/reports.py.
 - Python routes: `GET /projects/{p}/regression-checks/{c}/test-changes`; `GET /projects/{p}/test-targets?revision_id=&base_revision_id=`; `POST /projects/{p}/test-tools/{tool}`, which resolves the commit and runs the chat's handler.
-- Tools in @api/Python-Service/app/agent_tools/testing.py: `test_targets`, `test_changes`, `test_verification`, `upload_test_report` (side effecting) in workflows `chat`, `code_refactor`.
-- IDE route in @web/src/server/ideRoutes.ts: `POST /api/ide/projects/:projectId/test-tools/:tool` for all four tools, forwarded to the Python route.
-- MCP adapter @ide/mcp/dia_mcp.py: a stdio MCP server exposing the four tools over the IDE route, configured by `DIA_URL` and `DIA_TOKEN`.
+- Tools in @api/Python-Service/app/agent_tools/testing.py: `test_targets`, `test_readiness` (@.archcore/test-bootstrapper/test-readiness.spec.md), `test_changes`, `test_verification`, `upload_test_report` (side effecting) in workflows `chat`, `code_refactor`.
+- IDE route in @web/src/server/ideRoutes.ts: `POST /api/ide/projects/:projectId/test-tools/:tool` for all five tools, forwarded to the Python route.
+- MCP adapter @ide/mcp/dia_mcp.py: a stdio MCP server exposing the five tools over the IDE route, configured by `DIA_URL` and `DIA_TOKEN`.
 
 ## Normative Behavior
 
@@ -76,7 +76,7 @@ Not covered: running tests or mutation tools (the developer or their agent does)
 27. WHEN a report upload arrives through `/api/ide`, the web server MUST accept it only with a personal token of a project operator.
 28. WHEN a tool is called through `/api/ide`, the web server MUST authenticate the token and re-check project read access.
 29. WHEN a tool answers, it MUST name the project, the commit or revision, and the check it answered for.
-30. WHEN the MCP adapter starts, it MUST list the four tools with the same input schemas as the built-in tools and forward each call to the matching IDE route.
+30. WHEN the MCP adapter starts, it MUST list the five tools with the same input schemas as the built-in tools, plus its own fields for the project, commit and local report files, and forward each call to the matching IDE route.
 31. WHEN a mutation report holds per-mutant data, the parser MUST keep up to 200 survivors with file, line, mutator and replacement text.
 
 ### Front end and back end together
@@ -131,6 +131,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 
 ## Clarifications
 
+- 2026-12-31: `test_readiness` was added as the fifth tool, at the user's request: agents ask it before and after a change.
 - 2026-12-30: the user removed recorded fixtures together with "Before an upgrade" (clauses 23, 36, 44-46).
 - 2026-12-19: the user asked how DIA can help now that coding agents write tests easily, and chose the weakened-test check and agent tools as the next features.
 - 2026-12-19: the user asked to use DIA's indexing of both front-end and back-end apps; added mock drift, recorded fixtures, two-sided escalation and cross-app targets (clauses 32-46).

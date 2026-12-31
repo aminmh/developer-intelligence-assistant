@@ -250,7 +250,7 @@ class McpServerTest(unittest.TestCase):
         names = [t["name"] for t in dia_mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                                                    lambda: self.client)["result"]["tools"]]
         self.assertEqual(names, ["validate_changes", "get_impact", "submit_test_results", "get_verification",
-                                 "test_targets", "test_changes", "test_verification", "upload_test_report",
+                                 "test_targets", "test_readiness", "test_changes", "test_verification", "upload_test_report",
                                  "get_quality_report", "setup_live_screens", "get_live_screens_status",
                                  "get_component_impact", "get_selected_component",
                                  "find_existing_implementation", "get_ui_map",
@@ -835,7 +835,7 @@ class TestToolsTest(unittest.TestCase):
             self.assertEqual(set(mine.get("required", [])), set(builtin.get("required", [])) - {"content"}, tool.name)
 
     def test_each_tool_posts_to_its_ide_route_with_the_head_commit(self):
-        for name in ("test_targets", "test_changes", "test_verification"):
+        for name in ("test_targets", "test_readiness", "test_changes", "test_verification"):
             result = self.call(name, {"project": "shop", "base_revision_id": "rev_a"})
             self.assertFalse(result["isError"], result["content"][0]["text"])
             request = self.stub.requests[-1]
@@ -863,6 +863,25 @@ class TestToolsTest(unittest.TestCase):
         unreadable = self.call("upload_test_report", {"project": "shop", "check_id": "rc_1", "role": "base",
                                                       "report_path": "/no/such.xml"})
         self.assertTrue(unreadable["isError"])
+
+    def test_readiness_reads_report_files_within_one_limit(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            paths = []
+            for name in ("a.info", "b.info"):
+                paths.append(str(Path(folder, name)))
+                Path(paths[-1]).write_text(f"SF:{name}\n" + "x" * 20)
+            asked = {"project": "shop", "paths": ["app/prices.py"], "report_paths": paths}
+            result = self.call("test_readiness", asked)
+            self.assertFalse(result["isError"], result["content"][0]["text"])
+            body = self.stub.requests[-1]["body"]["arguments"]
+            self.assertEqual((body["paths"], [r["content"][:9] for r in body["reports"]]), (["app/prices.py"], ["SF:a.info", "SF:b.info"]))
+            self.assertNotIn("report_paths", body)
+            with mock.patch.object(dia_mcp, "MAX_TEST_REPORT_BYTES", 40):
+                refused = self.call("test_readiness", asked)
+            self.assertTrue(refused["isError"])
+            self.assertIn("together", refused["content"][0]["text"])
 
     def test_refusals_reach_the_agent_as_tool_errors(self):
         result = self.call("test_changes", {"project": "other"})
