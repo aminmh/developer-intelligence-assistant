@@ -85,6 +85,7 @@
 
 **Changes to existing tabs:**
 
+- When a repository holds small sample projects for its tests, examples or documentation, DIA no longer takes one of them for the application. Before, a Python project with only a `requirements.txt` could be read as the sample project in its `tests` folder, so its own routes and tests were missing. Run the check or assessment again to get the corrected result.
 - **Extracted Definitions** gets the biggest upgrade. Next to each class and method you'll see how often it runs, when it last ran, how fast it is, and how often it fails. New filters let you find code that never runs (possibly dead) or runs a lot (hot). Opening a method shows who actually calls it, which pages or routes lead to it, and which database tables it uses.
 - **Chat** learns to answer runtime questions, like "is this method still used?", "what uses the orders table?", or "what might break if I change this?". Search results in chat also show usage info next to the code.
 - **Database Schema** shows how busy each table is (reads and writes), with busy tables highlighted. Clicking a table lists the code and routes that use it.
