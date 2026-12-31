@@ -161,7 +161,8 @@ def test_an_answer_without_routes_is_not_kept(tmp_path, monkeypatch):
 
 def test_one_address_is_found_with_or_without_the_contracts_base_path(tmp_path, monkeypatch):
     _reads, options = project(tmp_path, monkeypatch)
-    options.pop("ui_map_loader")                                        # the front end's requests are not read
+    read = []                                                           # the front end's requests are read only when no route fits
+    options["ui_map_loader"] = lambda project_id: read.append(project_id) or {"http_calls": []}
     store = Store([WEB, {**WEB, "source_id": "c2"}], {"c1": "api", "c2": "old"})
     for path in ("/orders/{id}", "/orders/42", "/api/v1/orders/{id}"):
         api, old = handlers_of_address("web", "GET", path, store=store, **options)["back_ends"]
@@ -169,7 +170,8 @@ def test_one_address_is_found_with_or_without_the_contracts_base_path(tmp_path, 
             ("OrderController@show", "app/Http/Controllers/BaseController.php", 5, "routes/api.php:6")], path
         assert api["commit_sha"] == "abc" and "source" not in api["handlers"][0] and "span" not in api["handlers"][0]
         assert (old["available"], old["reason"]) == (False, "It has no indexed revision yet.")
-    assert handlers_of_address("web", "GET", "/invoices", store=store, **options)["back_ends"][0]["handlers"] == []
+    assert read == []
+    assert handlers_of_address("web", "GET", "/invoices", store=store, **options)["back_ends"][0]["handlers"] == [] and read == ["web"]
 
 
 def test_source_is_the_handlers_own_lines_without_secrets(tmp_path, monkeypatch):
@@ -187,3 +189,52 @@ def test_source_is_the_handlers_own_lines_without_secrets(tmp_path, monkeypatch)
     assert len(store_["source"].splitlines()) == 200 and store_["source_truncated"] and "#[Deprecated]" in store_["source"]
     assert "not where its code ends" in handlers.handler_source(tmp_path, "routes/web.php", None)["source_missing"]
     assert "not in the indexed commit" in handlers.handler_source(tmp_path / "api", "../secret.txt", [1, 2])["source_missing"]
+
+
+def test_a_route_of_an_assumed_file_is_only_possible():
+    assumed = {**route("GET", "/api/songs", "Songs@index"), "load": "assumed"}
+    found = match_handlers("GET", "/api/songs", [assumed])
+    assert [(item["handler"], item["possible"], item["reason"]) for item in found] == [("Songs@index", True, "assumed_route_file")]
+    # A traced route that fits as well is the answer, and is certain.
+    found = match_handlers("GET", "/api/songs", [assumed, route("GET", "/api/songs", "Tracks@index")])
+    assert [item["handler"] for item in found] == ["Tracks@index"] and "possible" not in found[0] and "reason" not in found[0]
+
+
+# ── a prefix the front end's code does not show ─────────────────────────────
+
+def _prefixed(*routes):
+    return [{"method": method, "path": path, "handler": f"C@{number}", "file": "c.php", "line": number, "declared": f"routes/api.php:{number}",
+             "symbols": [], "span": None} for number, (method, path) in enumerate(routes, 1)]
+
+
+def test_assumed_prefix_is_possible():
+    routes = _prefixed(("GET", "/api/songs"), ("DELETE", "/api/lastfm/disconnect"), ("GET", "/api/songs/{song}"), ("GET", "/admin/songs"))
+    requests = {("GET", "songs"), ("DELETE", "lastfm/disconnect"), ("GET", "songs/{id}"), ("GET", "https://example.com/songs")}
+    prefix = handlers.assumed_prefix(requests, routes)
+    assert prefix == "/api"
+    [found] = handlers.match_handlers("DELETE", "lastfm/disconnect", routes, prefix=prefix)
+    assert (found["route"], found["possible"], found["reason"]) == ("DELETE /api/lastfm/disconnect", True, "assumed_prefix")
+    assert handlers.match_handlers("DELETE", "lastfm/disconnect", routes) == []
+    assert handlers.match_handlers("GET", "https://example.com/songs", routes, prefix=prefix) == []       # another host
+    assert "reason" not in handlers.match_handlers("GET", "/admin/songs", routes, prefix=prefix)[0]          # a real match stays as it was
+
+
+def test_no_prefix_is_assumed_on_weak_evidence():
+    twice = _prefixed(("GET", "/api/songs"), ("GET", "/admin/songs"))
+    assert handlers.assumed_prefix({("GET", "/songs")}, twice) is None                                    # two do equally well
+    one = _prefixed(("GET", "/api/songs"))
+    assert handlers.assumed_prefix({("GET", "/songs"), ("GET", "/a"), ("GET", "/b")}, one) is None          # under half
+    assert handlers.assumed_prefix({("GET", "/{id}")}, _prefixed(("GET", "/api/{song}"))) is None           # a parameter alone fits everything
+    assert handlers.assumed_prefix({("GET", "/songs")}, _prefixed(("GET", "/{tenant}/songs"))) is None      # a prefix is fixed text
+    assert handlers.assumed_prefix({("GET", "/api/songs")}, one) is None                                   # nothing is unmatched
+
+
+def test_the_assumed_prefix_is_used_for_a_project_and_for_one_address(tmp_path, monkeypatch):
+    _reads, options = project(tmp_path, monkeypatch)
+    monkeypatch.setattr(handlers, "handled_routes", lambda _path: {"framework": "laravel", "notes": [], "routes": _prefixed(("GET", "/web/songs"), ("GET", "/web/albums"))})
+    options["ui_map_loader"] = lambda _project: {"revision_id": "r", "http_calls": [{"method": "GET", "url": "songs"}]}
+    store = Store([WEB], {"c1": "api"})
+    [api] = handlers_for_project("web", store=store, **options)["back_ends"]
+    assert api["handlers"]["GET songs"][0]["reason"] == "assumed_prefix"
+    [api] = handlers_of_address("web", "GET", "/albums", store=store, **options)["back_ends"]
+    assert [(item["route"], item["reason"]) for item in api["handlers"]] == [("GET /web/albums", "assumed_prefix")]

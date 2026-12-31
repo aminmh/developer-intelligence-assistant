@@ -12,15 +12,18 @@ import logging
 import os
 import re
 import threading
+from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from projects.api_paths import is_parameter, partners, path_matches, path_segments, route_fit
 
 logger = logging.getLogger(__name__)
-ROUTES_VERSION = 3                                     # raise when the stored route shape or the handler lookup changes
+ROUTES_VERSION = 4                                     # raise when the stored route shape or the handler lookup changes
 MAX_POSSIBLE = 3
 MAX_SOURCE_LINES = 200
+MAX_PREFIX = 2                                         # segments of an assumed prefix: `/api/v1`
+_HOST = re.compile(r"^[a-z][a-z0-9+.-]*://[^/]*", re.IGNORECASE)
 _OPTIONAL = re.compile(r"/\{[^{}/]+\?\}$")
 _building: dict[str, threading.Lock] = {}
 _building_guard = threading.Lock()
@@ -117,7 +120,8 @@ def handled_routes(root: str | Path, application: tuple[str, str] | None = None)
         handler = _handler(route, found.get("facts"))
         declared = f"{prefix}{route['file']}" + (f":{route['line']}" if route.get("line") else "") if route.get("file") else None
         routes.append({"method": route["method"], "path": route["path"], **handler,
-                       "file": f"{prefix}{handler['file']}" if handler["file"] else None, "declared": declared})
+                       "file": f"{prefix}{handler['file']}" if handler["file"] else None, "declared": declared,
+                       **({"load": "assumed"} if route.get("load") == "assumed" else {})})
     return {"framework": result["framework"], "routes": routes, "notes": result["notes"]}
 
 
@@ -193,12 +197,54 @@ def request_method(call: dict[str, Any]) -> str:
     return "ANY" if call.get("method_unknown") or call["method"] == "*" else call["method"]
 
 
+def _address(url: str) -> tuple[str, bool]:
+    """The path of a request, and whether the request names a host."""
+    external = _HOST.match(url)
+    return re.split(r"[?#]", url[external.end():] if external else url, maxsplit=1)[0] or "/", bool(external)
+
+
+def _allows(route: dict[str, Any], method: str) -> bool:
+    return not method or method in ("*", "ANY") or route["method"] in (method.upper(), "ANY", "*")
+
+
+def assumed_prefix(requests: Iterable[tuple[str, str]], routes: list[dict[str, Any]]) -> str | None:
+    """The first segments of the routes (`/api`) that a front end adds where its code does not show it, such as in a server
+    template: the ones that give the most of its unmatched requests a route, if that is at least half of them. ``None`` when
+    two prefixes do so equally well."""
+    unmatched = [(method, _address(url)[0]) for method, url in requests
+                 if not _address(url)[1] and path_segments(_address(url)[0]) and not match_handlers(method, url, routes, limit=1)]
+    votes: Counter[tuple[str, ...]] = Counter()
+    for method, address in unmatched:
+        mine, prefixes = path_segments(address), set()
+        for route in routes:
+            for theirs in (path_segments(path) for path in _variants(route["path"]) if _allows(route, method)):
+                extra = len(theirs) - len(mine)
+                if not 0 < extra <= MAX_PREFIX or any(is_parameter(part) for part in theirs[:extra]):
+                    continue
+                pairs = list(zip(mine, theirs[extra:]))
+                # Some fixed text must be shared, as in path_matches: a parameter alone fits everything.
+                if all(a == b or is_parameter(a) or is_parameter(b) for a, b in pairs) and any(a == b and not is_parameter(a) for a, b in pairs):
+                    prefixes.add(tuple(theirs[:extra]))
+        votes.update(prefixes)
+    ranked = votes.most_common(2)
+    if not ranked or ranked[0][1] * 2 < len(unmatched) or (len(ranked) > 1 and ranked[1][1] == ranked[0][1]):
+        return None
+    return "/" + "/".join(ranked[0][0])
+
+
+def ui_map_requests(ui_maps: Iterable[dict[str, Any]]) -> set[tuple[str, str]]:
+    """(method, address) of every request of a front end whose address is known."""
+    return {(request_method(call), call["url"]) for ui_map in ui_maps
+            for call in [*(ui_map.get("http_calls") or []), *(ui_map.get("unreached_calls") or [])] if call.get("url")}
+
+
 def match_handlers(method: str, url: str, routes: list[dict[str, Any]], *, with_symbols: bool = False, with_span: bool = False,
-                   limit: int | None = MAX_POSSIBLE) -> list[dict[str, Any]]:
+                   limit: int | None = MAX_POSSIBLE, prefix: str | None = None) -> list[dict[str, Any]]:
     """The routes that answer one request. One certain route is given alone; otherwise up to ``limit``, marked ``possible``.
-    A method of "", "*" or "ANY" is not known, so routes of every method fit."""
-    external = re.match(r"^[a-z][a-z0-9+.-]*://[^/]*", url, re.IGNORECASE)
-    address = re.split(r"[?#]", url[external.end():] if external else url, maxsplit=1)[0] or "/"
+    A method of "", "*" or "ANY" is not known, so routes of every method fit. A route of an assumed file is only ``possible``,
+    with ``reason`` ``assumed_route_file``, and gives way to a traced one that fits as well. ``prefix`` (:func:`assumed_prefix`)
+    is tried when no route fits; what it finds is ``possible`` too, with ``reason`` ``assumed_prefix``."""
+    address, external = _address(url)
     wanted = (method or "").upper()
     wanted = "" if wanted in ("*", "ANY") else wanted
     certain, others = [], []
@@ -212,15 +258,24 @@ def match_handlers(method: str, url: str, routes: list[dict[str, Any]], *, with_
             (certain if sure else others).append((fit, route))
     chosen = certain or others
     if not chosen:
-        return []
+        if not prefix or external:
+            return []
+        start = path_segments(prefix)
+        found = match_handlers(method, f"{prefix}/{address.lstrip('/')}", [route for route in routes if path_segments(route["path"])[:len(start)] == start],
+                               with_symbols=with_symbols, with_span=with_span, limit=limit)
+        return [{**item, "possible": True, "reason": "assumed_prefix"} for item in found]
     best = max(fit for fit, _route in chosen)
+    assumed = all(route.get("load") == "assumed" for fit, route in chosen if fit == best)
     found: list[dict[str, Any]] = []
     for fit, route in chosen:
+        if route.get("load") == "assumed" and not assumed:
+            continue
         if fit == best and all((route["handler"], route["file"], route["line"]) != (item["handler"], item["file"], item["line"]) for item in found):
             found.append({key: route[key] for key in ("handler", "file", "line", "declared")} | {"route": f"{route['method']} {route['path']}"}
                          | ({"symbols": route["symbols"]} if with_symbols else {})
-                         | ({"span": route.get("span")} if with_span else {}))
-    sure = bool(certain) and len(found) == 1 and bool(wanted) and not external
+                         | ({"span": route.get("span")} if with_span else {})
+                         | ({"reason": "assumed_route_file"} if assumed else {}))
+    sure = bool(certain) and len(found) == 1 and bool(wanted) and not external and not assumed
     return [item if sure else {**item, "possible": True} for item in found[:limit]]
 
 
@@ -261,7 +316,8 @@ def handlers_for_project(project_id: str, *, store: Any = None, registry: Any = 
         if not routes["routes"]:
             rows.append({**row, "available": False, "reason": " ".join(routes["notes"]) or "Its routes could not be read.", "handlers": {}})
             continue
-        handlers = {f"{method} {url}": found for method, url in requests if (found := match_handlers(method, url, routes["routes"]))}
+        prefix = assumed_prefix(requests, routes["routes"])
+        handlers = {f"{method} {url}": found for method, url in requests if (found := match_handlers(method, url, routes["routes"], prefix=prefix))}
         rows.append({**row, "available": True, "framework": routes["framework"], "revision_id": routes["revision_id"],
                      "commit_sha": routes["commit_sha"], "routes": len(routes["routes"]), "handlers": handlers})
     return {"project_id": project_id, "revision_id": ui_map.get("revision_id"), "requests": len(requests), "back_ends": rows}
@@ -300,8 +356,19 @@ def handler_source(root: str | Path, file: str | None, span: list[int] | None) -
             **({"source_redacted": sum(clean.counts.values())} if clean.redacted else {})}
 
 
+def _prefix_of(project_id: str, routes: list[dict[str, Any]], ui_map_loader: Any, **sources: Any) -> str | None:
+    """:func:`assumed_prefix` of a front end whose requests are not read yet; ``None`` when they cannot be read."""
+    from projects.frontend.service import UiMapUnavailable, ui_map_for_revision
+
+    try:
+        ui_map = ui_map_loader(project_id) if ui_map_loader else ui_map_for_revision(project_id, **sources)
+    except UiMapUnavailable:
+        return None
+    return assumed_prefix(ui_map_requests([ui_map]), routes)
+
+
 def handlers_of_address(project_id: str, method: str, path: str, *, with_source: bool = False, store: Any = None,
-                        registry: Any = None, source_resolver: Any = None, cache_dir: Path | None = None) -> dict[str, Any]:
+                        registry: Any = None, source_resolver: Any = None, ui_map_loader: Any = None, cache_dir: Path | None = None) -> dict[str, Any]:
     """The code that answers ``method path`` in each back end of ``project_id``, also when the front end does not call it.
     ``path`` is a template or an address, with or without a contract's base path. The web server drops the back ends the
     caller cannot read, and asks for source only for a personal token."""
@@ -322,6 +389,9 @@ def handlers_of_address(project_id: str, method: str, path: str, *, with_source:
             rows.append({**row, "available": False, "reason": " ".join(routes["notes"]) or "Its routes could not be read.", "handlers": []})
             continue
         answers = [found for address in addresses if (found := match_handlers(method, address, routes["routes"], with_span=True))]
+        if not answers and path_segments(_address(path)[0]):
+            prefix = _prefix_of(project_id, routes["routes"], ui_map_loader, registry=registry, source_resolver=source_resolver, cache_dir=cache_dir)
+            answers = [found] if prefix and (found := match_handlers(method, path, routes["routes"], with_span=True, prefix=prefix)) else []
         chosen = next((found for found in answers if not found[0].get("possible")), answers[0] if answers else [])
         handlers = []
         for found in chosen:

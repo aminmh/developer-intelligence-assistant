@@ -19,7 +19,7 @@ import os
 import posixpath
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from projects.ui_source.component_interface import angular_interface, react_interface, slots, svelte_interface, vue_interface
 from projects.ui_source.field_reads import (
@@ -31,7 +31,7 @@ from projects.ui_source.parsing import (
 )
 from projects.ui_source.workspace import Membership, nearest, workspace_apps
 
-EXTRACTOR_VERSION = 21
+EXTRACTOR_VERSION = 22
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -1752,11 +1752,11 @@ def _config_paths(app_root: Path, rel: str, data: dict[str, Any], depth: int = 0
     return merged
 
 
-def _config_options(app_root: Path) -> list[dict[str, Any]]:
+def _config_options(app_root: Path, names: Iterable[str] = _CONFIG_NAMES) -> list[dict[str, Any]]:
     """`baseUrl` and `paths` of each tsconfig the project uses: the usual names and every config they
     reference (`references`), each merged over its `extends` chain. Missing references are skipped."""
     found: list[dict[str, Any]] = []
-    queue, seen = list(_CONFIG_NAMES), set()
+    queue, seen = list(names), set()
     while queue and len(seen) < 32:
         rel = _project_relative(queue.pop(0))
         if (app_root / rel).is_dir():
@@ -1772,15 +1772,14 @@ def _config_options(app_root: Path) -> list[dict[str, Any]]:
     return found
 
 
-class _Resolver:
-    """Resolve an import specifier to a project file."""
+class _Aliases:
+    """What the configs of one folder say about import specifiers."""
 
-    def __init__(self, app_root: Path, files: set[str]) -> None:
-        self.files = files
+    def __init__(self, configs: list[dict[str, Any]]) -> None:
         self.aliases: list[tuple[str, str]] = []
         self.exact: dict[str, str] = {}
         self.bases: list[str] = []
-        for options in _config_options(app_root):
+        for options in configs:
             if options.get("base") is not None and options["base"] not in self.bases:
                 self.bases.append(options["base"])
             base = options.get("paths_base", "")
@@ -1790,8 +1789,37 @@ class _Resolver:
                 if isinstance(targets, list) and targets and pattern.endswith("/*") and str(targets[0]).endswith("/*"):
                     target = _project_relative(posixpath.join(base, str(targets[0])[:-2]))
                     self.aliases.append((pattern[:-1], f"{target}/" if target else ""))
+
+
+class _Resolver:
+    """Resolve an import specifier to a project file: with the config of the importer's folder, else of the nearest folder
+    above it, and then with the configs of the application's root."""
+
+    def __init__(self, app_root: Path, files: set[str]) -> None:
+        self.app_root = app_root
+        self.files = files
+        self.unreadable: set[str] = set()                    # configs that were passed over
+        self._nearest: dict[str, _Aliases | None] = {"": None}
+        self.root = _Aliases(_config_options(app_root))
         source_dir = "src/" if any(path.startswith("src/") for path in files) else ""
-        self.aliases.extend([("@/", source_dir), ("~/", source_dir), ("~~/", ""), ("@@/", "")])
+        self.root.aliases.extend([("@/", source_dir), ("~/", source_dir), ("~~/", ""), ("@@/", "")])
+
+    def _config_of(self, folder: str) -> _Aliases | None:
+        """The nearest config below the application's root, or None when the root's configs are the nearest."""
+        if folder in self._nearest:
+            return self._nearest[folder]
+        found = None
+        for name in ("tsconfig.json", "jsconfig.json"):
+            rel = posixpath.join(folder, name)
+            if not (self.app_root / rel).is_file():
+                continue
+            if _read_json(self.app_root / rel):
+                found = _Aliases(_config_options(self.app_root, [rel]))
+                break
+            if (self.app_root / rel).read_text(encoding="utf-8", errors="replace").strip() != "{}":
+                self.unreadable.add(rel)
+        self._nearest[folder] = found or self._config_of(posixpath.dirname(folder))
+        return self._nearest[folder]
 
     def _existing(self, path: str) -> str | None:
         path = posixpath.normpath(path)
@@ -1808,19 +1836,21 @@ class _Resolver:
     def resolve(self, specifier: str, importer: str) -> str | None:
         if specifier.startswith("."):
             return self._existing(posixpath.join(posixpath.dirname(importer), specifier))
-        if specifier in self.exact:
-            found = self._existing(self.exact[specifier])
-            if found:
-                return found
-        for prefix, target in self.aliases:
-            if specifier.startswith(prefix):
-                found = self._existing(target + specifier[len(prefix):])
+        nearest = self._config_of(posixpath.dirname(importer))
+        for config in [nearest, self.root] if nearest else [self.root]:
+            if specifier in config.exact:
+                found = self._existing(config.exact[specifier])
                 if found:
                     return found
-        for base in self.bases:                      # `import('libs/x/x.module')` is relative to baseUrl
-            found = self._existing(posixpath.join(base, specifier))
-            if found:
-                return found
+            for prefix, target in config.aliases:
+                if specifier.startswith(prefix):
+                    found = self._existing(target + specifier[len(prefix):])
+                    if found:
+                        return found
+            for base in config.bases:                    # `import('libs/x/x.module')` is relative to baseUrl
+                found = self._existing(posixpath.join(base, specifier))
+                if found:
+                    return found
         return None
 
 
@@ -2584,6 +2614,8 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None, *, apps: l
         notes.append("This application uses Inertia: the back end chooses which page to render, "
                      "so there are no client-side routes.")
     notes += unresolved_notes(http_calls, routes)
+    if resolver.unreadable:
+        notes.append(f"{', '.join(sorted(resolver.unreadable)[:5])} could not be read, so its import aliases are not known.")
     return {
         "extractor_version": EXTRACTOR_VERSION, "framework": framework, "meta_framework": app.get("meta_framework"),
         "version": app.get("version"), "app_root": app["root"], "apps": apps, "files_scanned": len(facts),

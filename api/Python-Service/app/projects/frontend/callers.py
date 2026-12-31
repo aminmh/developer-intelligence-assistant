@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from projects.api_paths import path_key
-from projects.frontend.handlers import match_handlers, request_method
+from projects.frontend.handlers import assumed_prefix, match_handlers, request_method, ui_map_requests
 from projects.frontend.linked import linked_projects
 from projects.frontend.linked_code import LinkedCode, LinkedCodeUnavailable
 from projects.linked_versions import versions
@@ -49,6 +49,7 @@ def _callers(ui_maps: list[dict[str, Any]], asked: list[dict[str, str]], routes:
 
     found: dict[tuple[int, str], dict[str, Any]] = {}
     unresolved = 0
+    prefix = assumed_prefix(ui_map_requests(ui_maps), routes)
     for ui_map in ui_maps:
         reach, by_key = Reach(ui_map), {}
         apart = ui_map.get("unreached_calls") or []                # in a workspace: no component or route makes these
@@ -57,7 +58,7 @@ def _callers(ui_maps: list[dict[str, Any]], asked: list[dict[str, str]], routes:
                 unresolved += 1
                 continue
             method = request_method(call)
-            for match in match_handlers(method, call["url"], routes, limit=None):       # a cut would hide a caller of an asked route
+            for match in match_handlers(method, call["url"], routes, limit=None, prefix=prefix):       # a cut would hide a caller of an asked route
                 if match["handler"].startswith("asked:") and match["file"] is None:
                     key = (int(match["handler"].split(":")[1]), f"{method} {call['url']}")
                     calls, alone, _ = by_key.setdefault(key, ([], [], bool(match.get("possible"))))

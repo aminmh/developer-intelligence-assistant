@@ -163,7 +163,8 @@ def test_the_two_api_tools_stay_inside_the_allowed_projects(tmp_path, monkeypatc
 
     (tmp_path / "routes.php").write_text("<?php\nfunction show() {\n  return 'sk-live';\n}\n")
     route = {"method": "GET", "path": "/orders/{id}", "handler": "show", "file": "routes.php", "line": 2, "declared": "routes.php:9", "symbols": [], "span": [2, 4], "found_by": "ai"}
-    code = SimpleNamespace(routes=lambda _project, _revision: {"routes": [route]}, revision=lambda _project, _revision: {}, source=lambda *_: SimpleNamespace(path=tmp_path))
+    code = SimpleNamespace(routes=lambda _project, _revision: {"routes": [route]}, revision=lambda _project, _revision: {}, source=lambda *_: SimpleNamespace(path=tmp_path),
+                           ui_maps=lambda _project, _revision: {"maps": [{"http_calls": [{"method": "GET", "url": "/x/songs"}]}]})
     monkeypatch.setattr("projects.frontend.linked_code.LinkedCode", lambda: code)
     [row] = tools._handler({"method": "GET", "path": "/api/orders/{orderId}"}, CONTEXT)["back_ends"]
     assert (row["project"], row["handlers"][0]["line"], row["handlers"][0]["found_by"]) == ("api", 2, "AI, not a parser")

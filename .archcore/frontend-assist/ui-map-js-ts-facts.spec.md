@@ -34,6 +34,7 @@ Not covered: component and route assembly order, the UI map view, framework dete
 10. WHEN a module-level declaration constructs `QueryClient` from `@tanstack/react-query`, the extractor MUST report a store.
 11. WHEN a URL concatenation contains a conditional with an empty-string branch, the extractor MUST treat that conditional as adding nothing to the URL template.
 12. WHEN the resolver reads a tsconfig, it MUST follow its `extends` chain and its `references`.
+12a. WHEN the resolver resolves an import, it MUST first use the `tsconfig.json`, else `jsconfig.json`, of the importing file's folder or of the nearest folder above it, then the configs of the application's root. A config that cannot be parsed is passed over and named in the map's `notes`.
 13. The extractor MUST keep every existing output field of `build_ui_map`.
 14. WHEN recognition rules change, the extractor MUST increase `EXTRACTOR_VERSION`.
 15. IF a store factory call has no traceable import and matches `_STORE_CALLS`, THEN the extractor MUST report a store.
@@ -77,6 +78,7 @@ Check map (@api/Python-Service/app/tests/test_frontend_ui_map.py):
 - 13: `test_ui_map_output_keeps_fields`
 - 14: `test_ui_map_extractor_version_increased`
 - 15: `test_ui_map_store_name_fallback_is_flagged`
+- 12a: `test_ui_map_uses_nearest_config`
 - F1: `test_ui_map_resolver_survives_missing_tsconfig_reference`
 - F2: `test_ui_map_constant_resolution_stops_on_cycle`
 - F3: `test_ui_map_keeps_facts_from_broken_files`

@@ -453,6 +453,8 @@ def _existing_collections() -> set[str] | None:
 
 def project_scope(registry: SnapshotRegistry, collections: set[str] | None) -> list[dict]:
     """Projects with their revisions; a ready revision whose vectors are gone is not indexed."""
+    from index.graph_gaps import load, warnings_of
+
     projects = []
     stages = registry.index_stages()
     for project_id, rows in sorted(registry.revisions_by_project().items()):
@@ -463,7 +465,8 @@ def project_scope(registry: SnapshotRegistry, collections: set[str] | None) -> l
             indexed = ready and (collections is None or (bool(collection) and collection in collections))
             revisions.append({**revision_label(row, "pinned"), "state": row.get("state"), "indexed": indexed,
                               "error_code": row.get("error_code"), "vectors_missing": ready and not indexed,
-                              "stages": stages.get(row.get("revision_id"), []) if ready else []})
+                              "stages": stages.get(row.get("revision_id"), []) if ready else [],
+                              "graph_gaps": warnings_of(load(row.get("source_archive_sha256"))) if ready else []})
         projects.append({"project_id": project_id, "revisions": revisions,
                          "indexed": any(item["indexed"] for item in revisions)})
     return projects

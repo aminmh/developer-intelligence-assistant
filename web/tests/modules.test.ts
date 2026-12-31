@@ -170,6 +170,7 @@ GET /api/code-quality/projects/:projectId/git-source/credential
 GET /api/code-quality/projects/:projectId/git-source/handshake
 GET /api/code-quality/projects/:projectId/git-source/shared-credentials
 GET /api/code-quality/projects/:projectId/performance/targets
+GET /api/code-quality/projects/:projectId/revisions/:revisionId/graph-gaps
 GET /api/code-quality/projects/:projectId/revisions/:revisionId/index-progress
 GET /api/config
 GET /api/data-admin/audit

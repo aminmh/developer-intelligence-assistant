@@ -125,3 +125,33 @@ async def revision_index_progress(project_id: str, revision_id: str, request: Re
     if item is None:
         raise HTTPException(404, "Project revision was not found.")
     return await run_in_threadpool(registry.index_progress, project_id, source_reference(item))
+
+
+@router.get("/projects/{project_id}/revisions/{revision_id}/graph-gaps")
+async def revision_graph_gaps(project_id: str, revision_id: str, request: Request) -> dict:
+    """Where the revision's code graph is thin, per language, and calls seen running that it does not have
+    (@.archcore/graph-gaps/graph-gaps.spec.md, clauses 13-18)."""
+    from telemetry.registry import default_registry
+
+    authorize_user(request)
+    try:
+        validate_project_id(project_id)
+        validate_revision_id(revision_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project revision identity.") from exc
+    item = await run_in_threadpool(default_registry().get_by_revision_id, project_id, revision_id)
+    if item is None:
+        raise HTTPException(404, "Project revision was not found.")
+    if item.get("state") != "ready":
+        raise HTTPException(409, "The revision is not indexed yet.")
+
+    def read() -> dict:
+        from index.graph_gaps import load, with_leads
+        from inspection.impact_service import _collection, _graph_query, _relative, _source_root
+
+        root = _source_root(project_id, revision_id)
+        leads = _graph_query().runtime_leads(_collection(project_id, item))
+        return {"project_id": project_id, "revision_id": revision_id,
+                **with_leads(load(item.get("source_archive_sha256")), leads, lambda path: _relative(path, root))}
+
+    return await run_in_threadpool(read)

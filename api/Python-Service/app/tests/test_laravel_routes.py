@@ -200,3 +200,95 @@ class TestParseDirectory:
     def test_files_tagged(self, tmp_path):
         r = parse_routes(tmp_path, _AUTH_FILE)
         assert all(x["file"] == "routes/web.php" for x in r)
+
+
+# A project that builds the route file's path in a helper, as koel does (spec graph-gaps, clauses 6-7).
+_HELPER_PROVIDER = """<?php
+namespace App\\Providers;
+use Illuminate\\Support\\Facades\\Route;
+class RouteServiceProvider {
+    public static function load(string $type): void {
+        Route::group([], base_path(sprintf('routes/%s.base.php', $type)));
+        Route::middleware('api')->group(base_path('routes/hooks.php'));
+    }
+}
+"""
+
+
+def _records(tmp_path, files: dict[str, str]) -> dict[str, object]:
+    from agent.core.facts import PhpFacts
+    from agent.core.revision import RevisionContext
+    from agent.plugins.frameworks.laravel.routes_from_facts import provide_routes
+    from infra.php_cli import PhpCli
+
+    for name, source in {"composer.json": json.dumps({"require": {"laravel/framework": "^12.0"}}), **files}.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(source, encoding="utf-8")
+    facts = PhpFacts(PhpCli().inspect_facts(str(tmp_path)))
+    records = provide_routes(RevisionContext.from_directory(tmp_path), facts)
+    return {f"{method} {record.path}": record for record in records for method in record.methods}
+
+
+def _route_file(*lines: str) -> str:
+    return "<?php\nuse Illuminate\\Support\\Facades\\Route;\n" + "\n".join(lines) + "\n"
+
+
+@needs_php
+def test_unreached_route_files_are_assumed(tmp_path):
+    found = _records(tmp_path, {
+        "app/Providers/RouteServiceProvider.php": _HELPER_PROVIDER,
+        "routes/hooks.php": _route_file("Route::post('hooks/paid', 'HookController@paid');"),
+        "routes/api.base.php": _route_file(
+            "Route::prefix('api')->middleware('auth')->group(function () {",
+            "    Route::get('songs', 'SongController@index');",
+            "    require __DIR__.'/parts/albums.php';",
+            "});",
+            "Route::match(['get', 'post'], 'hooks/paid', 'OldHookController@paid');"),
+        "routes/parts/albums.php": _route_file("Route::get('albums', 'AlbumController@index');"),
+        "routes/console.php": "<?php\nuse Illuminate\\Support\\Facades\\Artisan;\nArtisan::command('hi', function () {});\n",
+    })
+
+    assert {name: record.load for name, record in found.items()} == {
+        "POST /hooks/paid": "traced", "GET /hooks/paid": "assumed", "GET /api/songs": "assumed", "GET /api/albums": "assumed"}
+    assert found["POST /hooks/paid"].handler.endswith("\\HookController::paid")     # a traced route is never replaced
+    # Read as written: the attributes of its own file, also for a file it loads.
+    assert found["GET /api/songs"].middleware == found["GET /api/albums"].middleware == ("auth",)
+    assert found["GET /api/albums"].file == "routes/parts/albums.php"
+
+
+@needs_php
+def test_a_project_loaded_the_usual_way_has_no_assumed_routes(tmp_path):
+    found = _records(tmp_path, {
+        "routes/web.php": _route_file("Route::get('/', 'HomeController@index');", "require __DIR__.'/auth.php';"),
+        "routes/api.php": _route_file("Route::get('songs', 'SongController@index');"),
+        "routes/auth.php": _route_file("Route::get('login', 'LoginController@show');"),
+    })
+    assert set(found) == {"GET /", "GET /login", "GET /api/songs"}
+    assert {record.load for record in found.values()} == {"traced"}
+
+
+@needs_php
+def test_a_file_nothing_loads_is_dead_code_when_every_loader_is_followed(tmp_path):
+    provider = _HELPER_PROVIDER.replace("sprintf('routes/%s.base.php', $type)", "'routes/pages.php'")
+    files = {"app/Providers/RouteServiceProvider.php": provider,
+             "routes/pages.php": _route_file("Route::get('home', 'HomeController@index');"),
+             "routes/old.php": _route_file("Route::get('old', 'OldController@index');")}
+    found = _records(tmp_path, files)
+    # `Route::group([], <file>)`: an empty list of attributes is still followed.
+    assert {name: record.load for name, record in found.items()} == {"GET /home": "traced"}
+
+    # A loop over the folder may load any of them.
+    looped = provider.replace("Route::middleware(", "foreach (glob(base_path('routes/*.php')) as $file) { require $file; }\n        Route::middleware(")
+    found = _records(tmp_path, {**files, "app/Providers/RouteServiceProvider.php": looped})
+    assert {name: record.load for name, record in found.items()} == {"GET /home": "traced", "GET /old": "assumed"}
+
+
+@needs_php
+def test_route_files_that_load_each_other_are_read_once(tmp_path):
+    found = _records(tmp_path, {
+        "app/Providers/RouteServiceProvider.php": _HELPER_PROVIDER,
+        "routes/hooks.php": _route_file("Route::post('hooks/paid', 'HookController@paid');"),
+        "routes/a.php": _route_file("Route::get('a', 'AController@index');", "require __DIR__.'/b.php';"),
+        "routes/b.php": _route_file("Route::get('b', 'BController@index');", "require __DIR__.'/a.php';"),
+    })
+    assert {name for name, record in found.items() if record.load == "assumed"} == {"GET /a", "GET /b"}

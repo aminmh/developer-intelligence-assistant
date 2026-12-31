@@ -4,6 +4,7 @@
   "framework": "symfony",
   "handler": "App\\Controller\\AccountController::show",
   "line": 16,
+  "load": "traced",
   "methods": [
    "GET"
   ],
@@ -17,6 +18,7 @@
   "framework": "symfony",
   "handler": "App\\Controller\\AdminController::login",
   "line": 20,
+  "load": "traced",
   "methods": [
    "GET",
    "POST"
@@ -31,6 +33,7 @@
   "framework": "symfony",
   "handler": "App\\Controller\\AdminController::reports",
   "line": 13,
+  "load": "traced",
   "methods": [
    "GET"
   ],
@@ -44,6 +47,7 @@
   "framework": "symfony",
   "handler": "App\\Controller\\OrderController::create",
   "line": 21,
+  "load": "traced",
   "methods": [
    "POST"
   ],
@@ -57,6 +61,7 @@
   "framework": "symfony",
   "handler": "App\\Controller\\OrderController::delete",
   "line": 28,
+  "load": "traced",
   "methods": [
    "DELETE"
   ],
@@ -70,6 +75,7 @@
   "framework": "symfony",
   "handler": "App\\Controller\\OrderController::index",
   "line": 14,
+  "load": "traced",
   "methods": [
    "GET"
   ],

@@ -412,3 +412,15 @@ class TestTypedReceiverLinking:
         monkeypatch.setattr(php_cli, "inspect_references", lambda _d, _e=None: _typed_fixture_refs())
         counts = svc.index("/p", "Typed", snapshot=SHOP)
         assert counts["links"] == 1
+
+
+def test_a_call_without_a_scope_belongs_to_the_function_around_it_or_to_the_file():
+    from lsp.file_symbols import file_records, with_callers
+
+    definitions = [{"kind": "class", "fqn": "App\\A", "file": "a.php", "line": 1, "end_line": 40},
+                   {"kind": "method", "fqn": "App\\A::run", "file": "a.php", "line": 5, "end_line": 20}]
+    call = {"kind": "method_call", "to_fqn": "App\\B", "to_member": "go", "file": "a.php", "scope": None}
+    references = with_callers(definitions, [{**call, "line": 9}, {**call, "line": 30}, {**call, "line": 3, "scope": "App\\A::run"},
+                                            {**call, "kind": "class_const", "line": 31}])
+    assert [ref["scope"] for ref in references] == ["App\\A::run", "file:a.php", "App\\A::run", None]
+    assert file_records([*references, *references]) == [{"kind": "file", "name": "a.php", "fqn": "file:a.php", "file": "a.php", "line": 1}]

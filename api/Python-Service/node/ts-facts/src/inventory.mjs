@@ -67,11 +67,40 @@ function readConfig(file) {
   return parsed.error ? null : parsed.config;
 }
 
-/** Allowlisted compilerOptions from tsconfig.json or jsconfig.json, following `extends` inside root only. */
-export function projectOptions(root) {
+/** The tsconfig.json or jsconfig.json of `folder`, else of the nearest folder above it inside `root`. One that cannot
+ * be read is noted and passed over. */
+function nearestConfig(root, folder, notes) {
+  for (let current = folder; ; current = path.dirname(current)) {
+    for (const file of ["tsconfig.json", "jsconfig.json"].map((name) => path.join(current, name))) {
+      if (!fs.existsSync(file)) continue;
+      if (readConfig(file)) return file;
+      notes.push({ file: toPosix(path.relative(root, file)), reason: "unreadable_config" });
+    }
+    if (current === root || !inside(root, current)) return null;
+  }
+}
+
+/** Compiler options of the config nearest to `folder`. A config without aliases that only lists others in `references`
+ * (the usual layout of Vite and Angular) gives way to the first of those that has aliases. */
+export function projectOptions(root, folder = root) {
   const notes = [];
-  const start = ["tsconfig.json", "jsconfig.json"].map((name) => path.join(root, name)).find((file) => fs.existsSync(file));
+  const start = nearestConfig(root, folder, notes);
   if (!start) return { options: {}, notes, configFile: null };
+  const own = configOptions(root, start, notes);
+  if (own.options.paths || own.options.baseUrl) return own;
+  for (const reference of [].concat(readConfig(start).references || []).slice(0, 32)) {
+    if (typeof reference?.path !== "string") continue;
+    let target = path.resolve(path.dirname(start), reference.path);
+    if (!target.endsWith(".json")) target = path.join(target, "tsconfig.json");
+    if (!inside(root, target) || !fs.existsSync(target) || !readConfig(target)) continue;
+    const other = configOptions(root, target, notes);
+    if (other.options.paths || other.options.baseUrl) return other;
+  }
+  return own;
+}
+
+/** Allowlisted compilerOptions of one config, following `extends` inside root only. */
+function configOptions(root, start, notes) {
   const chain = [];
   const seen = new Set();
   let current = start;
@@ -119,6 +148,52 @@ export function projectOptions(root) {
   const options = converted.options;
   if (pathsBasePath) options.pathsBasePath = pathsBasePath;
   return { options, notes, configFile: toPosix(path.relative(root, start)) };
+}
+
+/** The options for the imports of each file: those of the config nearest to it (rule 12). */
+export class NearestOptions {
+  constructor(root) {
+    this.root = root;
+    this.byFolder = new Map();   // folder -> { options, notes, configFile }
+    this.byConfig = new Map();   // config file -> compiler options, shared by the folders it covers
+  }
+
+  settings(folder) {
+    if (!this.byFolder.has(folder)) this.byFolder.set(folder, projectOptions(this.root, folder));
+    return this.byFolder.get(folder);
+  }
+
+  /** The compiler options for the imports of one file. */
+  for(fileName) {
+    const { options, configFile } = this.settings(path.dirname(fileName));
+    if (!this.byConfig.has(configFile)) this.byConfig.set(configFile, compilerOptions(options));
+    return this.byConfig.get(configFile);
+  }
+
+  configFiles() {
+    return [...new Set([...this.byFolder.values()].map((item) => item.configFile).filter(Boolean))].sort();
+  }
+
+  notes() {
+    const found = new Map();
+    for (const { notes } of this.byFolder.values())
+      for (const note of notes) found.set(JSON.stringify(note), note);
+    return [...found.keys()].sort().map((key) => found.get(key));
+  }
+}
+
+const ASSET = /\.(css|pcss|scss|sass|less|styl|svg|png|jpe?g|gif|webp|avif|ico|json5?|html?|md|ya?ml|txt|wasm|woff2?|ttf|mp[34]|webm|glsl)$/i;
+
+/** True for an import that names a source file of the project: a relative path, or an alias of its config. */
+export function namesProjectFile(module, options) {
+  const name = module.split("?", 1)[0];
+  if (ASSET.test(name)) return false;
+  if (/^(\.|\/|@\/|~\/)/.test(name)) return true;      // "@/" and "~/" are no package names
+  return Object.entries(options.paths || {}).some(([pattern, targets]) => {
+    if (pattern === "*" || [].concat(targets).every((target) => String(target).includes("node_modules"))) return false;
+    const [start, end] = pattern.split("*");
+    return end === undefined ? name === pattern : name.length >= start.length + end.length && name.startsWith(start) && name.endsWith(end);
+  });
 }
 
 /** Application-owned options over the allowlisted project options (rule 22). */

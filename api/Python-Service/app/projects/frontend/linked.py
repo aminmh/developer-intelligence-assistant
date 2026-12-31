@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from projects.api_paths import partners
-from projects.frontend.handlers import back_ends, match_handlers, request_method
+from projects.frontend.handlers import assumed_prefix, back_ends, match_handlers, request_method
 from projects.frontend.linked_code import FOUND_BY_AI, LinkedCode, LinkedCodeUnavailable
 
 
@@ -54,7 +54,8 @@ def match_summary(consumer: str, provider: str, *, store: Any = None, code: Link
         back = code.routes(provider)
     except LinkedCodeUnavailable as exc:
         return {**summary, "reason": str(exc), "unread_project_id": provider}
-    answers = [found for method, url in requests if (found := match_handlers(method, url, back["routes"]))]
+    prefix = assumed_prefix(requests, back["routes"])
+    answers = [found for method, url in requests if (found := match_handlers(method, url, back["routes"], prefix=prefix))]
     possible = sum(all(item.get("possible") for item in found) for found in answers)
     return {**summary, "available": True, "matched": len(answers) - possible, "possible": possible, "routes": len(back["routes"]),
             "found_by_ai": any(item["found_by"] == FOUND_BY_AI for item in [*front["maps"], *back["routes"]]),

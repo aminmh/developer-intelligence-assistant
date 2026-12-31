@@ -25,6 +25,8 @@ class RouteRecord:
     name: str | None = None
     middleware: tuple[str, ...] = ()   # framework middleware names applied to the route
     symbol: str | None = None          # the handler's name in the code graph, when it differs from ``handler``
+    # "assumed": nothing DIA can follow loads the route's file, so a prefix or middleware set there is missing here
+    load: str = "traced"
 
 
 @dataclass(frozen=True)

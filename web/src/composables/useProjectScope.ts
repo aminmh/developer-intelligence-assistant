@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue';
 import { makeRequest } from '../ui/makeRequest';
 import type { RevisionView } from '../utils/chatRevisions';
+import type { GraphGap } from '../utils/graphGaps';
 import type { IndexStage } from '../utils/indexStages';
 
 /** A revision as the project switcher sees it. `indexed` is false when its vectors are missing. */
@@ -12,6 +13,8 @@ export interface ScopeRevision extends RevisionView {
   vectors_missing?: boolean;
   /** Work on the index that goes on after the revision is ready. */
   stages?: IndexStage[];
+  /** Where its code graph is thin. An empty list does not prove that the graph is complete. */
+  graph_gaps?: GraphGap[];
 }
 
 export interface ScopeProject {

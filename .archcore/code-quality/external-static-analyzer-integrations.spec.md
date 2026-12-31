@@ -63,6 +63,7 @@ Defines optional SonarQube, SCIP, LSP indexer, and Rector analyzer integrations 
 34. WHEN an LSP indexer collects symbols, the driver MUST discard locations outside the revision.
 34b. WHEN a reference's source text names another symbol, the driver MUST discard that reference.
 34a. WHEN a language server lacks call hierarchy, the driver MUST derive call edges from each reference's enclosing definition.
+34b. WHEN a method call, static call, function call or `new` lies outside every function and method, its caller MUST be the file, as symbol `file:<path>` of kind `file`. Imports, class names and constants there stay out of the graph.
 35. WHEN LSP output is loaded, the graph loader MUST bound requests and occurrences per revision and store edges with origin `lsp`.
 36. WHEN `scip`, `lsp`, and parser edges describe the same reference, symbol lookup MUST prefer `scip`, then `lsp`, then the parser edge.
 37. WHEN an LSP indexer reaches its request, time, or output limit, the registry MUST report that language's LSP coverage as partial.

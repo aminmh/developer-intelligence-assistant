@@ -58,7 +58,7 @@ php:
     run_timeout: 900           # seconds for the whole run
     max_files: 5000
     max_definitions: 20000
-    max_references: 50000
+    max_references: ${LSP_INDEX_PHP_MAX_REFERENCES:-100000}
     # Framework entry points: the framework calls them, so a project-wide
     # references search finds nothing useful and scans every file (Phase 0:
     # the seeders' run() took 47 of 75 s on pizza-builder).

@@ -407,3 +407,30 @@ def test_plugin_analysis_reports_the_facts_route_table(tmp_path):
     assert orders["action"] == "App\\Http\\Controllers\\HomeController@orders"
     stats = next(r for r in rows if r["uri"] == "/api/v1/stats")
     assert stats["action"] == "App\\Http\\Controllers\\Api\\StatsController"
+
+
+def test_a_route_of_an_assumed_file_is_unknown_never_unprotected(tmp_path):
+    """Middleware may be added where the file is loaded, so "no authorization" cannot be said (spec graph-gaps, clause 6)."""
+    from agent.core.evidence import collect_capabilities
+
+    files = {
+        "composer.json": COMPOSER,
+        "app/Providers/RouteServiceProvider.php": (
+            "<?php\nnamespace App\\Providers;\nuse Illuminate\\Support\\Facades\\Route;\nclass RouteServiceProvider {\n"
+            "    public function boot(string $type) {\n        Route::group([], base_path(sprintf('routes/%s.base.php', $type)));\n"
+            "        Route::group([], base_path('routes/open.php'));\n    }\n}\n"),
+        "routes/open.php": "<?php\nuse Illuminate\\Support\\Facades\\Route;\nRoute::post('open', 'OpenController@store');\n",
+        "routes/api.base.php": ("<?php\nuse Illuminate\\Support\\Facades\\Route;\nRoute::post('bare', 'BareController@store');\n"
+                                "Route::post('safe', 'SafeController@store')->middleware('auth');\n"),
+    }
+    for name, source in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(source, encoding="utf-8")
+    collections = collect_capabilities(RevisionContext.from_directory(tmp_path),
+                                       {Capability.ROUTE_ANALYSIS, Capability.ROUTE_AUTHORIZATION}, default_registry())
+    findings, summary = route_authorization.run(collections)
+
+    assert {row["path"]: row["status"] for row in route_authorization.evaluate(collections)} == {
+        "/open": "unprotected", "/bare": "unknown", "/safe": "protected"}
+    assert [finding["file"] for finding in findings] == ["routes/open.php"]
+    assert (summary["unprotected"], summary["unknown"], summary["protected"]) == (1, 1, 1)

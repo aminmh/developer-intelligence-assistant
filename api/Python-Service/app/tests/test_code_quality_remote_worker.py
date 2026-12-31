@@ -159,7 +159,7 @@ def _ts_worker(monkeypatch, advertised_version):
         sent.update(payload)
         return {"schema_version": 1, "job_id": payload["job_id"], "revision_id": payload["revision_id"],
                 "commit_sha": payload["commit_sha"], "bundle_sha256": payload["bundle_sha256"],
-                "analyzers": {"ts-facts": {"name": "ts-facts", "version": "ts-facts-1", "status": "complete",
+                "analyzers": {"ts-facts": {"name": "ts-facts", "version": "ts-facts-2", "status": "complete",
                                            "findings": [], "facts": {"schema": "ts-facts-facts-1", "files": [
                                                {"path": "src/a.ts", "inputs": [], "calls": [
                                                    {"kind": "function", "name": "eval", "line": 2,
@@ -175,7 +175,7 @@ def _run_ts(archive):
 
 
 def test_ts_facts_runs_on_the_worker_at_the_api_version_with_the_tsconfig(monkeypatch):
-    sent = _ts_worker(monkeypatch, "ts-facts-1")
+    sent = _ts_worker(monkeypatch, "ts-facts-2")
     archive = _archive({"src/a.ts": "export function f() {\n  eval('1');\n}\n", "tsconfig.json": "{}",
                         "node_modules/x/tsconfig.json": "{}"})
     result = _run_ts(archive)
@@ -194,7 +194,7 @@ def test_ts_facts_stays_in_the_api_when_the_worker_version_differs(monkeypatch):
 
 
 def test_worker_ts_facts_must_stay_inside_the_sent_files():
-    value = {"name": "ts-facts", "version": "ts-facts-1", "status": "complete", "findings": [],
+    value = {"name": "ts-facts", "version": "ts-facts-2", "status": "complete", "findings": [],
              "facts": {"schema": "ts-facts-facts-1", "files": [
                  {"path": "src/a.ts", "inputs": [], "calls": [{"kind": "function", "name": "eval", "line": 9}]}]}}
     with pytest.raises(client.RemoteWorkerError, match="outside its file"):
