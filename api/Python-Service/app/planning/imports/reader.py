@@ -26,6 +26,8 @@ _ADVICE = {
     ".xls": "Save it as .xlsx, then upload it again.", ".doc": "Save it as .docx, then upload it again.",
     ".xlsm": "It can hold macros. Save it as .xlsx, then upload it again.",
     ".docm": "It can hold macros. Save it as .docx, then upload it again."}
+# How a process that has no memory left ends: Python says so, or the system could not load one of its libraries.
+_NO_MEMORY = ("MemoryError", "failed to map segment from shared object", "Cannot allocate memory")
 _APP = Path(__file__).resolve().parents[2]
 
 
@@ -70,7 +72,7 @@ def read(filename: str, data: bytes, *, sheet: str | None = None, mapping: dict[
         # The error text can quote the file, so only the kind of failure is logged.
         last = done.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
         logger.warning("planning_import_failed kind=%s exit=%s error_type=%s", kind, done.returncode, last[0].split(":")[0][:80])
-        raise too_heavy if done.returncode < 0 or last[0].startswith("MemoryError") else UnreadableRoadmap(
+        raise too_heavy if done.returncode < 0 or any(text in last[0] for text in _NO_MEMORY) else UnreadableRoadmap(
             "The file could not be read. Save a new copy and upload it, or use another format.") from exc
     if "error" in answer:
         raise UnreadableRoadmap(answer["error"])

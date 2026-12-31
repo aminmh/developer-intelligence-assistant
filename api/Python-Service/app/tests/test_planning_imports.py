@@ -203,6 +203,21 @@ def test_a_file_that_needs_too_much_memory_or_time_ends_only_the_parsing(monkeyp
         reader.read("r.csv", b"Title\nOne\n")
 
 
+@pytest.mark.parametrize("error,advice", [
+    ("ImportError: /usr/lib/_struct.so: failed to map segment from shared object", "too much memory"),
+    ("python: error while loading shared libraries: libc.so.6: failed to map segment from shared object", "too much memory"),
+    ("ImportError: libz.so.1: cannot open shared object file: Cannot allocate memory", "too much memory"),
+    ("OSError: [Errno 12] Cannot allocate memory", "too much memory"), ("MemoryError: Unable to allocate output buffer.", "too much memory"),
+    ("MemoryError", "too much memory"), ("ImportError: No module named 'openpyxl'", "could not be read"), ("KeyError: 'xl/workbook.xml'", "could not be read"),
+    ("", "could not be read")])
+def test_running_out_of_memory_is_told_apart_from_a_broken_file(monkeypatch, error, advice):
+    """At a tight limit a library may not load: which line the process ends with depends on the machine."""
+    done = subprocess.CompletedProcess([], 1, b"", f"Traceback\n{error}\n".encode())
+    monkeypatch.setattr(reader.subprocess, "run", lambda *_args, **_kwargs: done)
+    with pytest.raises(UnreadableRoadmap, match=advice):
+        reader.read("r.csv", b"Title\nOne\n")
+
+
 def test_the_file_never_reaches_the_disk(monkeypatch, tmp_path):
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setattr(zipfile.ZipFile, "extract", lambda *_: pytest.fail("extracted"))

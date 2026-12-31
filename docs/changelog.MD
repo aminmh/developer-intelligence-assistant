@@ -67,6 +67,7 @@
 **Planning, a new tab**
 
 - Import a roadmap from a spreadsheet, document, Markdown or text file, or a PDF with selectable text. You check what DIA read before it is saved, and a newer version first shows what changed.
+- A roadmap that needs too much memory to read now always gets that message, with the advice to split it. On some computers the message said to save a new copy, which did not help.
 - Get one ranked list of what the project should do next, from the roadmap, the team's requests, goals and the problems DIA found. Every row shows how its score was made.
 - Accept, reject or move tasks; DIA records who decided, and why.
 - Connect Jira Data Center to rank its issues together with the roadmap. Paste a link to a board, filter, search, epic or release; DIA only reads, except when an operator confirms an assignment.
