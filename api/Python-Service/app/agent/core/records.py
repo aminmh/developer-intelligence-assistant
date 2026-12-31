@@ -101,6 +101,27 @@ class TestRecord:
 
 
 @dataclass(frozen=True)
+class SourceLinkRecord:
+    """Capability ``source_links``: what one source file loads, and what each of its parts uses.
+
+    ``loads`` errs on the side of too many files, ``uses`` on the side of too few names. So a file that no test
+    loads has no test, a part that a test's code leads to has one, and anything between the two is not known.
+    A part is a top-level name (``total``, ``Cart``), a method (``Cart.checkout``), or ``""`` for the other code.
+    """
+
+    language: str
+    file: str
+    names: tuple[str, ...]                              # top-level functions, classes and values
+    loads: tuple[str, ...] = ()                         # project files that reading this one may load
+    uses: tuple[tuple[str, str, str], ...] = ()         # (part here, file, top-level name there)
+    members: tuple[tuple[str, str], ...] = ()           # (part here, member it calls or reads)
+    methods: tuple[tuple[str, str], ...] = ()           # (class, method); constructors run with the class
+    replaces: tuple[tuple[str, str], ...] = ()          # (file, name) a mock takes the place of; "" for the file
+    called: tuple[tuple[int, int], ...] = ()            # lines that run only when a function is called
+    unfollowed: str | None = None                       # why ``loads`` may miss a file
+
+
+@dataclass(frozen=True)
 class ConfigRiskRecord:
     """Capability ``config_risks``: a risky framework setting."""
 

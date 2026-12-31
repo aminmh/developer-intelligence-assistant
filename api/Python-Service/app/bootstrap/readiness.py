@@ -12,8 +12,11 @@ Nothing here runs tests, and no answer says a change is safe.
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from typing import Any, Callable
 
+from bootstrap.links import SourceLinks, build, through
 from bootstrap.verify import BOTH_FAIL, BOTH_PASS, BROKE, FIXED, FLAKY, COVERAGE, _match
 
 TESTED, NO_TESTS, UNKNOWN = "tested", "no_tests_found", "unknown"
@@ -23,8 +26,10 @@ TODO, DONE, OPTIONAL = "todo", "done", "optional"
 
 MAX_UNITS = 20
 MAX_LINES = 50
+MAX_TESTS = 25                  # per file or symbol, nearest first
 MAX_SURVIVORS = 40
 DOCS = (".md", ".mdx", ".rst", ".adoc", ".txt")
+_PICTURES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svg", ".woff", ".woff2", ".ttf", ".pdf")
 TEST_DATA = ("Fill both versions' databases from the project's own fixtures, factories or seeders, each version its own "
              "database, reset between runs. Never use real users' data: add a missing case to the fixtures with "
              "made-up values.")
@@ -47,6 +52,15 @@ def is_code(path: str) -> bool:
     return not is_test_path(path) and _suffix(path) not in DOCS
 
 
+def _source(path: str) -> bool:
+    """Whether a file of a planned folder is code of the project: installed packages and pictures are not."""
+    return not {"node_modules", "vendor", ".git"} & set(path.split("/")) and _suffix(path) not in _PICTURES
+
+
+def _clean(path: str) -> str:
+    return path.strip().removeprefix("./").strip("/")
+
+
 def _names(names: list[str], limit: int = 5) -> str:
     more = len(names) - limit
     return ", ".join(names[:limit]) + (f" and {more} more" if more > 0 else "")
@@ -58,11 +72,19 @@ def _count(number: int, word: str = "test") -> str:
 
 # --- before a change -------------------------------------------------------------------------------------
 
-def judge(unit: str, file: str | None, found: dict[str, set[str]], gap: str | None) -> dict[str, Any]:
-    """One planned file or symbol. A found test decides; without one, any gap in what DIA can see decides."""
+def judge(unit: str, file: str | None, found: dict[str, set[str]], gap: str | None,
+          loading: list[str] | None = None) -> dict[str, Any]:
+    """One planned file or symbol, ``found`` nearest first. A found test decides; without one, any gap in what DIA can see decides.
+    ``loading`` are tests that load the code while nothing shows that they run it."""
     row: dict[str, Any] = {"unit": unit, "file": file}
     if found:
-        return {**row, "state": TESTED, "tests": [{"file": test, "why": sorted(why)} for test, why in sorted(found.items())]}
+        more = {"more_tests": len(found) - MAX_TESTS} if len(found) > MAX_TESTS else {}
+        tests = [{"file": test, "why": sorted(why)} for test, why in list(found.items())[:MAX_TESTS]]
+        return {**row, "state": TESTED, "tests": tests, **more}
+    if loading:
+        return {**row, "state": UNKNOWN, "tests": [], "may_test": loading[:MAX_LINES],
+                "reason": f"{_names(loading, 3)} {'load' if len(loading) > 1 else 'loads'} this code, but DIA cannot tell "
+                          "whether a test runs it. A coverage report shows it."}
     if gap:
         return {**row, "state": UNKNOWN, "tests": [], "reason": gap}
     return {**row, "state": NO_TESTS, "tests": []}
@@ -123,11 +145,57 @@ def _reaching(names: dict[str, Any], run: Callable[[Callable[..., Any]], dict[st
     return found, None
 
 
-def _defined(symbol: str, definitions: dict[str, dict]) -> dict[str, Any] | None:
-    name = symbol.strip().lstrip("\\")
-    rows = [row for row in definitions.values()
-            if row["name"] == name or row["name"].endswith(("\\" + name, "::" + name, "." + name, "/" + name))]
-    return min(rows, key=lambda row: (len(row["name"]), row["name"]), default=None)
+@dataclass
+class _Named:
+    """What a symbol in the question stands for: a function, a method, or a class with all its methods."""
+
+    file: str
+    names: list[str]                    # in the call graph; empty when it does not hold this name
+    part: str                           # in ``source_links``: ``total``, ``Cart`` or ``Cart.checkout``; "" when not known
+    spans: list[tuple[int, int]]        # its lines
+
+
+def _segments(name: str) -> list[str]:
+    """``app\\cart\\Cart::checkout``, ``app.cart.Cart.checkout`` and ``app/cart.Cart.checkout`` name the same thing."""
+    return [part for part in re.split(r"\\|::|\.|/|#", name.strip().removesuffix("()")) if part]
+
+
+def _part_of(name: list[str], file: str, own: set[str]) -> str:
+    """The part of its file a full name stands for: what is left after the folders and the module."""
+    module = file.rsplit(".", 1)[0].split("/")
+    module = module[:-1] if module[-1] in ("__init__", "index") else module
+    for start in range(len(name)):
+        if name[:start] == module[len(module) - start:] and ".".join(name[start:]) in own:
+            return ".".join(name[start:])
+    return next((part for size in (2, 1) if (part := ".".join(name[-size:])) in own), "")
+
+
+def _defined(symbol: str, definitions: dict[str, dict], links: SourceLinks, app: str = "") -> _Named | None:
+    """The definition a symbol names, however its parts are joined. A class need not be a definition itself.
+    ``app`` is the folder ``links`` names files from."""
+    wanted = _segments(symbol)
+    if not wanted:
+        return None
+    named = sorted(((_segments(row["name"]), row) for row in definitions.values()), key=lambda item: (len(item[0]), item[1]["name"]))
+    size = len(wanted)
+    hit = next(((name, row) for name, row in named if name[-size:] == wanted), None)
+    if hit is not None:
+        name, row = hit
+        part = _part_of(name, row["file"], links.parts(row["file"].removeprefix(app)))
+        return _Named(row["file"], [row["name"]], part, [(row["line"], row["end_line"])])
+    members = [(name, row) for name, row in named if name[-size - 1:-1] == wanted]
+    if members:                         # a class: all of its methods
+        name, first = members[0]
+        rows = [row for other, row in members if other[:-1] == name[:-1] and row["file"] == first["file"]]
+        part = _part_of(name[:-1], first["file"], links.parts(first["file"].removeprefix(app)))
+        if part or len(rows) == len(members):
+            return _Named(first["file"], [row["name"] for row in rows], part, [(row["line"], row["end_line"]) for row in rows])
+    for file in sorted(links.files):    # a name the call graph does not hold, such as a constant
+        module = (app + file).rsplit(".", 1)[0].split("/")
+        part = next((part for part in sorted(links.parts(file)) if [*module, *part.split(".")][-size:] == wanted), None)
+        if part is not None:
+            return _Named(app + file, [], part, [])
+    return None
 
 
 def before(project_id: str, revision_id: str, *, paths: list[str], symbols: list[str], reports: list[dict[str, Any]],
@@ -148,55 +216,103 @@ def before(project_id: str, revision_id: str, *, paths: list[str], symbols: list
         names = [info.filename for info in bundle.infolist() if not info.is_dir()]
     with archive_context(archive, names) as context:
         collected = collect_capabilities(context, {Capability.TEST_CONVENTIONS, Capability.TEST_ASSERTIONS,
-                                                   Capability.ROUTE_ANALYSIS})
-        files = set(context.files)
+                                                   Capability.ROUTE_ANALYSIS, Capability.SOURCE_LINKS})
+        files, app = set(context.files), context.root_prefix
+        # Plugins read one app of the repository and name its files from its own folder; everything else here,
+        # the question, the call graph and the answer, names files from the repository's root.
+        asked = [_clean(path) for path in paths]
+        blank = {app + file for file in files if _suffix(file) in _TEST_READERS and any(_under(app + file, path) for path in asked)
+                 and (text := context.read_text(file)) is not None and not text.strip()}
     tests, routes = collected[Capability.TEST_CONVENTIONS], collected[Capability.ROUTE_ANALYSIS]
     unread = [record for record in collected[Capability.TEST_ASSERTIONS].records if isinstance(record, TestFileGapRecord)]
+    links = build(collected[Capability.SOURCE_LINKS].records, tests.records, routes.records, files)
     handled: dict[str, list[str]] = {}
     for route in routes.records:
         handled.setdefault(handler_file(route, files)[0], []).append(route.path)
 
-    planned: list[tuple[str, str | None, dict[str, Any]]] = []      # unit, file, what to walk from
+    everything = set(names) | {app + file for file in files}
+    planned: list[tuple[str, str | None, _Named | None]] = []      # unit, file, and what a symbol stands for
     new_files, left_out = [], []
-    for path in dict.fromkeys(p.strip().removeprefix("./").strip("/") for p in paths):
-        matched = [path] if path in files else sorted(file for file in files if _under(file, path))
+    for path in dict.fromkeys(asked):
+        matched = [path] if path in everything else sorted(file for file in everything if _under(file, path) and _source(file))
         if not matched:
             new_files.append(path)
         for file in matched:
-            if is_code(file):
-                planned.append((file, file, {"paths": [file]}))
+            if is_code(file) and file not in blank:
+                planned.append((file, file, None))
             elif len(matched) == 1:
                 left_out.append(file)
     for symbol in dict.fromkeys(symbols):
-        row = _defined(symbol, revision.definitions)
-        planned.append((symbol, row["file"] if row else None, {"symbols": [row["name"]]} if row else {}))
+        named = _defined(symbol, revision.definitions, links, app)
+        planned.append((symbol, named.file if named else None, named))
 
     rows = []
-    for unit, file, seeds in planned[:MAX_UNITS]:
-        if not seeds:
+    for unit, file, named in planned[:MAX_UNITS]:
+        if file is None:
             rows.append(judge(unit, None, {}, "This symbol is not in the indexed commit."))
             continue
+        inside = file.startswith(app)
+        local = file.removeprefix(app) if inside else ""
         # One walk per unit: a walk keeps one path per test, so a shared walk would credit a test to one unit only.
+        seeds = {"symbols": named.names} if named else {"paths": [file]}
         found, gap = _reaching({"impact": impact}, lambda run, seeds=seeds: predict(
-            project_id, revision_id, **seeds, impact=run, load=lambda *_: revision))
-        if "paths" in seeds:                  # imports and routes speak for a whole file, not for one symbol
-            for test in _tested("", file, tests.records):
-                found.setdefault(test, set()).add("imports this file")
-            for path in handled.get(file, []):
+            project_id, revision_id, **seeds, impact=run, load=lambda *_: revision)) if named is None or named.names \
+            else ({}, "It is not in the call graph.")
+        if named is None:                     # imports and routes speak for a whole file, not for one symbol
+            for test in _tested("", local, tests.records):
+                found.setdefault(app + test, set()).add("imports this file")
+            for path in handled.get(local, []) if inside else ():
                 for test in _tested(path, "", tests.records):
-                    found.setdefault(test, set()).add(f"calls {path}")
+                    found.setdefault(app + test, set()).add(f"calls {path}")
             gap = gap or _routes_gap(routes)
-        rows.append(judge(unit, file, found, _test_reader_gap(file, tests, unread, by_import="paths" in seeds) or gap))
-    for unit, file, _seeds in planned[MAX_UNITS:]:
+        followed = links.reach(local, named.part if named else None)
+        for test, between in followed.tests.items():
+            if app + test not in found:
+                found[app + test] = {through([app + step for step in between])}
+        distance = {app + test: len(between) for test, between in followed.tests.items()}
+        found = dict(sorted(found.items(), key=lambda item: (distance.get(item[0], 0), item[0])))
+        gap = _test_reader_gap(file, tests, unread, by_import=named is None) or gap \
+            or _links_gap(local, collected[Capability.SOURCE_LINKS], links)
+        if not inside:
+            gap = f"DIA reads the tests of one app of a repository, here {app.rstrip('/')}. This file is outside it."
+        rows.append(judge(unit, file, found, gap, [app + test for test in followed.loading]))
+    for unit, file, _named in planned[MAX_UNITS:]:
         rows.append(judge(unit, file, {}, f"Not checked: ask about at most {MAX_UNITS} files or symbols at a time."))
-    evidence = _evidence(rows, reports)
+    evidence = _evidence(rows, reports, {unit: named.spans for unit, _file, named in planned if named}, links, app)
     return {**_answer(rows, evidence, new_files), "units": rows, **evidence, "new_files": new_files, "left_out": left_out,
             "test_data": TEST_DATA}
 
 
-def _evidence(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> dict[str, Any]:
-    """What reports from the agent's own run say about the planned files. Adds ``coverage`` and ``mutation`` to each row."""
+def _links_gap(file: str, collected: Any, links: SourceLinks) -> str | None:
+    """Why following imports may have missed a test. A language whose plugin gives no links has none here: its tests
+    are found through the call graph."""
+    reader = _TEST_READERS.get(_suffix(file))
+    failed = next((gap["reason"] for gap in collected.gaps if gap.get("framework") == reader and gap.get("kind") != "not_provided"), None)
+    if failed:
+        return failed
+    if reader in collected.providers and file not in links.files:
+        return "DIA did not read this file, so a test that loads it may have been missed."
+    return links.gap(file)
+
+
+def _ran(covered: set[int], spans: list[tuple[int, int]] | None, called: tuple[tuple[int, int], ...] | None) -> bool:
+    """Whether a coverage report shows that tests ran the code, and did not only import its file. ``spans`` are a
+    symbol's lines, None for a whole file."""
+    return any((spans is None or any(start <= line <= end for start, end in spans))
+               and (called is None or any(start <= line <= end for start, end in called)) for line in covered)
+
+
+def _evidence(rows: list[dict[str, Any]], reports: list[dict[str, Any]], spans: dict[str, list[tuple[int, int]]],
+              links: SourceLinks, app: str = "") -> dict[str, Any]:
+    """What reports from the agent's own run say about the planned files. Adds ``coverage`` and ``survivors`` to each
+    row; code the coverage report shows as run is tested, whatever reading the code found."""
     files = {row["file"] for row in rows if row["file"]}
+    from_app = {file.removeprefix(app): file for file in files}
+
+    def match(path: str) -> str | None:
+        """The planned file a report names, from the repository's root or from the app's folder."""
+        return _match(path, files) or from_app.get(_match(path, set(from_app)) or "")
+
     lines: dict[str, dict[str, set[int]]] = {}
     survivors: list[dict[str, Any]] = []
     notes: list[str] = []
@@ -212,18 +328,21 @@ def _evidence(rows: list[dict[str, Any]], reports: list[dict[str, Any]]) -> dict
                 notes.append(report["survivors_note"])
                 continue
             per_mutant = True
-            mutated |= {match for path in report["files"] if (match := _match(path, files))}
-            survivors += [{**row, "file": match} for row in report["survivors"] if (match := _match(str(row["file"]), files))]
+            mutated |= {file for path in report["files"] if (file := match(path))}
+            survivors += [{**row, "file": file} for row in report["survivors"] if (file := match(str(row["file"])))]
         else:
             for path, row in report["files"].items():
-                if match := _match(path, files):
-                    entry = lines.setdefault(match, {"covered": set(), "missed": set()})
+                if file := match(path):
+                    entry = lines.setdefault(file, {"covered": set(), "missed": set()})
                     entry["covered"].update(row["covered"])
                     entry["missed"].update(row["missed"])
     for row in rows:
         entry = lines.get(row["file"] or "")
         if entry:
             missed = sorted(entry["missed"] - entry["covered"])
+            if row["state"] != TESTED and _ran(entry["covered"], spans.get(row["unit"]), links.lines_called(row["file"].removeprefix(app))):
+                row.pop("may_test", None)
+                row.update(state=TESTED, reason="Your coverage report shows that tests run this code.")
             row["coverage"] = {"covered": len(entry["covered"]), "missed": len(missed), "missed_lines": missed[:MAX_LINES]}
         if row["file"] in mutated:
             row["survivors"] = [s for s in survivors if s["file"] == row["file"]][:MAX_SURVIVORS]
@@ -240,9 +359,12 @@ def _answer(rows: list[dict[str, Any]], evidence: dict[str, Any], new_files: lis
                            f"No tests were found for {_names([row['unit'] for row in by_state[NO_TESTS]])}. Ask the developer: "
                            f"\"{QUESTION}\" Do not decide for them. If yes, write tests that pass on the code as it is now."))
     if by_state[UNKNOWN]:
+        may_test = sorted({test for row in by_state[UNKNOWN] for test in row.get("may_test") or []})
         steps.append(_step("look_for_tests", AGENT, "Look for tests yourself", TODO,
-                           f"DIA cannot tell for {_names([row['unit'] for row in by_state[UNKNOWN]])}. Search the project; if "
-                           f"you find no tests, ask the developer: \"{QUESTION}\""))
+                           f"DIA cannot tell for {_names([row['unit'] for row in by_state[UNKNOWN]])}. "
+                           + (f"Run {_names(may_test)} with coverage and pass the report, or search the project; if "
+                              if may_test and not evidence["has_coverage"] else "Search the project; if ")
+                           + f"you find no tests, ask the developer: \"{QUESTION}\""))
     if evidence["failing_tests"]:
         steps.append(_step("failing_tests", DEVELOPER, "Tests already fail", TODO,
                            f"{_names(evidence['failing_tests'])} failed before the change, so they cannot show what the "
@@ -261,7 +383,7 @@ def _answer(rows: list[dict[str, Any]], evidence: dict[str, Any], new_files: lis
 
 def _before_coverage(rows: list[dict[str, Any]], evidence: dict[str, Any]) -> dict[str, Any]:
     title = "See which lines the tests run"
-    files = sorted({test["file"] for row in rows for test in row["tests"]})
+    files = list(dict.fromkeys(test["file"] for row in rows for test in row["tests"]))
     if not evidence["has_coverage"]:
         return _step("coverage", AGENT, title, TODO,
                      f"Run {_names(files)} with coverage (Cobertura, Clover or lcov) and pass the report.")
@@ -299,13 +421,15 @@ def _step(kind: str, who: str, title: str, state: str, detail: str) -> dict[str,
 
 def outcome(*, comparison: dict[str, Any], coverage: dict[str, Any] | None, mutation: dict[str, Any] | None,
             mutated_files: set[str], removed: list[dict[str, Any]], replay: dict[str, Any] | None, weakened: int | None,
-            tests_to_run: list[str], tests_unread: bool, routes_without_test: list[str], new_files: list[str], changed_code: int | None, new_lines: bool = True,
+            tests_to_run: list[str], tests_unread: bool, routes_without_test: list[str], new_files: list[str],
+            changed_code: int | None, tests_loading: list[str] | None = None, new_lines: bool = True,
             base_commit: str | None = None) -> dict[str, Any]:
     """The result of one check and what is left to do.
 
     ``changed_code`` is the number of changed code files, None when the two versions could not be read; ``new_lines``
     is False when the change only removed code. ``weakened`` is None when the tests' contents were not compared.
-    ``tests_unread`` is whether some tests could not be read, so ``tests_to_run`` may miss one.
+    ``tests_unread`` is whether some tests could not be read, so ``tests_to_run`` may miss one; ``tests_loading`` are
+    tests that load a changed file while nothing shows that they run it.
     ``coverage`` is ``change_coverage`` over code files only, ``mutation`` has ``changed_lines``.
     """
     counts = comparison["counts"]
@@ -348,7 +472,7 @@ def outcome(*, comparison: dict[str, Any], coverage: dict[str, Any] | None, muta
     if weakened:
         steps.append(_step("weakened_tests", DEVELOPER, "Look at the weakened tests", TODO,
                            f"The change removed, skipped or loosened {_count(weakened)}. A person decides whether that was right."))
-    steps.append(_compare_step(counts, one_sided, tests_to_run, tests_unread, base_commit))
+    steps.append(_compare_step(counts, one_sided, tests_to_run, tests_unread, tests_loading or [], base_commit))
     if result == BEHAVIOR_CHANGED:
         parts = [f"{_count(broke)} passed on the old version and failed on the new one" if broke else "",
                  f"{_count(fixed)} failed on the old version and passed on the new one: a fix, or a test rewritten to fit the change"
@@ -384,12 +508,13 @@ def _mutation_gap(coverage: dict[str, Any] | None, mutation: dict[str, Any] | No
         return mutation["survivors_note"]
     if (mutation.get("totals") or {}).get("survived", 0) > len(mutation.get("survivors") or []):
         return "The mutation report has more survivors than are kept, so some on changed lines may be missing."
-    absent = [row["file"] for row in (coverage or {}).get("files") or [] if row["executable"] and row["file"] not in mutated_files]
+    absent = [row["file"] for row in (coverage or {}).get("files") or []
+              if (row["executable"] or row["changed"] is None) and row["file"] not in mutated_files]
     return f"The mutation report does not name {_names(absent)}." if absent else None
 
 
 def _compare_step(counts: dict[str, int], one_sided: int, tests_to_run: list[str], tests_unread: bool,
-                  base_commit: str | None) -> dict[str, Any]:
+                  tests_loading: list[str], base_commit: str | None) -> dict[str, Any]:
     title = "Run the same tests on both versions"
     compared = sum(counts[key] for key in (BOTH_PASS, BROKE, FIXED, BOTH_FAIL))
     if compared and not one_sided and not counts[FLAKY]:
@@ -405,6 +530,10 @@ def _compare_step(counts: dict[str, int], one_sided: int, tests_to_run: list[str
     write = "write them against the old version first, so they describe what it did."
     if tests_to_run:
         first = f"Use {_names(tests_to_run)}."
+    elif tests_loading:
+        one = len(tests_loading) == 1
+        first = (f"{_names(tests_loading)} {'loads' if one else 'load'} the changed code, but DIA cannot tell whether "
+                 f"{'it runs' if one else 'they run'} it. Check with a coverage report; if no test runs it, {write}")
     elif tests_unread:
         first = f"DIA found no tests for this change but could not read all of them. Search the project; if there are none, {write}"
     else:

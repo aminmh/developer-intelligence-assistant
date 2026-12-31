@@ -29,6 +29,7 @@ from agent.core.records import (
     ReachabilityModelRecord,
     RouteRecord,
     RunHintRecord,
+    SourceLinkRecord,
     TaintStubRecord,
     TemplateRecord,
     TestCaseRecord,
@@ -63,6 +64,7 @@ RECORD_TYPES: dict[Capability, tuple[type, ...]] = {
     Capability.TOOLCHAIN: (ToolchainRecord,),
     Capability.PAGE_ROUTES: (PageRecord,),
     Capability.TEST_ASSERTIONS: (TestCaseRecord, TestFileGapRecord, CoverageIgnoreRecord),
+    Capability.SOURCE_LINKS: (SourceLinkRecord,),
 }
 
 

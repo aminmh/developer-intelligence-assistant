@@ -226,11 +226,12 @@ def change_coverage(changed: dict[str, set[int]], reports: list[dict[str, Any]],
 
     Only executable lines count (the ones the report lists); comments and blank lines are neither covered nor
     missed. Coverage paths are usually absolute, so they are matched to revision files by their trailing folders.
-    ``uncounted`` are changed files past ``MAX_CHANGED_FILES``: listed, but without line counts.
+    ``uncounted`` are changed files past ``MAX_CHANGED_FILES`` or outside the app DIA reads: listed, but without line counts.
     """
     latest = next((r for r in reversed(reports) if r["kind"] in COVERAGE and r["role"] == "candidate"),
                   None)
-    if latest is None or not changed:
+    uncounted = set(uncounted)
+    if latest is None or not (changed or uncounted):
         return None
     coverage: dict[str, dict[str, set[int]]] = {}
     for path, row in (latest["summary"].get("files") or {}).items():
@@ -250,7 +251,6 @@ def change_coverage(changed: dict[str, set[int]], reports: list[dict[str, Any]],
         covered = lines & entry["covered"]
         rows.append({"file": file, "changed": len(lines), "executable": len(executable), "covered": len(covered),
                      "missed_lines": sorted(executable - covered)[:50]})
-    uncounted = set(uncounted)
     named = reported_files([latest], uncounted)
     rows += [{"file": file, "changed": None, "executable": None, "covered": None, "missed_lines": [],
               "note": "changed lines not counted" if file in named else "not in the coverage report"}
@@ -276,10 +276,12 @@ def routes_not_compared(routes: list[dict[str, Any]], tests: list[Any], compared
 
 
 def tests_to_run(report: dict[str, Any], tests: list[Any], changed_files: set[str],
-                 consumers: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+                 consumers: list[dict[str, Any]] | None = None, links: Any = None) -> list[dict[str, Any]]:
     """Existing tests to run for this change: the impact engine's tests, plus tests whose paths reach a changed
-    route or that import a changed file; with ``consumers`` (``crossapp.consumer_views``), the front ends' tests
+    route or that import a changed file; with ``links`` (``bootstrap.links.SourceLinks``), tests whose code leads to a
+    changed file through other files; with ``consumers`` (``crossapp.consumer_views``), the front ends' tests
     that mock or call a changed route and the tests of the pages that call it."""
+    from bootstrap.links import through
     from bootstrap.ranking import _tested, names_file
 
     found: dict[str, set[str]] = {}
@@ -293,7 +295,14 @@ def tests_to_run(report: dict[str, Any], tests: list[Any], changed_files: set[st
         for file in changed_files:
             if file != test.file and any(names_file(reference, file) for reference in test.references):
                 found.setdefault(test.file, set()).add(f"imports {file}")
-    rows = [{"file": file, "why": sorted(why)} for file, why in sorted(found.items())]
+    distance: dict[str, int] = {}
+    for file in sorted(changed_files) if links is not None else ():
+        for test, between in links.reach(file).tests.items():
+            distance[test] = min(distance.get(test, len(between)), len(between))
+            if f"imports {file}" not in found.get(test, ()):
+                found.setdefault(test, set()).add(through(between, file))
+    nearest = sorted(found.items(), key=lambda item: (distance.get(item[0], 0), item[0]))
+    rows = [{"file": file, "why": sorted(why)} for file, why in nearest]
     if consumers:
         from testguard.crossapp import consumer_tests_to_run
 

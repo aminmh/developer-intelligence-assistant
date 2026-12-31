@@ -190,8 +190,8 @@ def test_routes_that_could_not_be_read_are_a_gap_and_a_plugin_without_routes_is_
 
 def test_symbols_folders_new_files_and_documents():
     assert _states(_ask(symbols=["total"], impact=_graph({"app.prices.total": ["tests/test_prices.py"]}))) == {"total": "tested"}
-    # An import speaks for the file, not for one function of it.
-    assert _states(_ask(symbols=["total"])) == {"total": "no_tests_found"}
+    # Without the call graph, the test's own code names the function.
+    assert _states(_ask(symbols=["total"])) == {"total": "tested"}
     folder = _ask(["./app/"])
     assert {"app/prices.py", "app/mail.py"} <= set(_states(folder))
     new = _ask(["app/coupons.py", "README.md"])
@@ -274,17 +274,18 @@ COVERED = "SF:/ci/app/prices.py\nDA:1,1\nDA:2,1\nDA:3,1\nDA:4,1\nend_of_record\n
 KILLED = json.dumps({"files": {"app/prices.py": {"mutants": [{"status": "Killed", "location": {"start": {"line": 2}}}]}}})
 
 
-def _check(tmp_path, uploads=(), candidate=CHANGED, findings=(), section=True, **report):
+def _check(tmp_path, uploads=(), candidate=CHANGED, findings=(), section=True, base=REPO, **report):
     store = RegressionStore(tmp_path / "r.sqlite")
     check = store.create("shop", "rev_a", "rev_b")
     changes = {"test_changes": {"state": "done", "findings": list(findings)}} if section else {}
     store.save("shop", check["check_id"], state="done", report={**check["report"], **changes, **report})
     for role, content in uploads:
         upload_report(store, "shop", check["check_id"], {"role": role, "content": content})
-    return store, check["check_id"], lambda s, p, c: verification(s, p, c, loader=_loader(rev_a=REPO, rev_b=candidate))
+    return store, check["check_id"], lambda s, p, c: verification(s, p, c, loader=_loader(rev_a=base, rev_b=candidate))
 
 
 def _after(tmp_path, uploads=(), **options):
+    """What the check of ``candidate`` against ``base`` answers."""
     store, check_id, verify = _check(tmp_path, uploads, **options)
     return verify(store, "shop", check_id)
 
@@ -363,6 +364,201 @@ def test_without_tests_the_first_step_is_to_write_them_against_the_old_version(t
     assert "tests/test_prices.py" in existing["detail"]
     new = _after(tmp_path / "c", candidate={**CHANGED, "app/coupons.py": "def apply():\n    return 1\n"})
     assert "app/coupons.py" in next(s for s in new["next_steps"] if s["kind"] == "new_code")["detail"]
+
+
+# --- following imports -----------------------------------------------------------------------------------
+
+CART = ("from app.prices import total\n\nLIMIT = 100\n\n\nclass Cart:\n    def __init__(self, items):\n        self.items = items\n\n"
+        "    def size(self):\n        return len(self.items)\n\n    def checkout(self):\n        return total(sum(self.items))\n")
+TEST_CART = "from app.cart import Cart\n\n\ndef test_checkout():\n    assert Cart([50]).checkout() == 50\n"
+SHOP = {**{key: value for key, value in REPO.items() if key != "tests/test_prices.py"}, "app/cart.py": CART, "tests/test_cart.py": TEST_CART}
+NAMES = _definitions(("app\\prices\\total", "app/prices.py"), ("app\\mail\\send", "app/mail.py"), ("app\\cart\\Cart::__init__", "app/cart.py"),
+                     ("app\\cart\\Cart::size", "app/cart.py"), ("app\\cart\\Cart::checkout", "app/cart.py"))
+SPANS = {"__init__": (7, 8), "size": (10, 11), "checkout": (13, 14)}
+
+
+def _follow(repo, paths=(), symbols=(), reports=(), definitions=NAMES):
+    """The question as DIA gets it for Python and JavaScript: the call graph says it is complete and names no test."""
+    rows = {name: {**row, **dict(zip(("line", "end_line"), SPANS.get(name.rsplit("::", 1)[-1], (row["line"], row["end_line"]))))}
+            for name, row in definitions.items()}
+    return readiness("shop", "rev_a", paths=list(paths), symbols=list(symbols), reports=list(reports), impact=_graph(),
+                     loader=lambda *_: SimpleNamespace(archive_loader=lambda: _zip(repo), snapshot={}, definitions=rows))
+
+
+def _row(*args, **kwargs):
+    return _follow(*args, **kwargs)["units"][0]
+
+
+def test_a_test_is_found_through_the_files_it_imports():
+    prices = _row(SHOP, ["app/prices.py"])
+    assert prices["state"] == "tested"
+    assert prices["tests"] == [{"file": "tests/test_cart.py", "why": ["reaches this code through app/cart.py"]}]
+    assert _states(_follow(SHOP, ["app/mail.py"])) == {"app/mail.py": "no_tests_found"}      # nothing imports it
+
+
+@pytest.mark.parametrize("symbol,state", [
+    ("total", "tested"), ("app.prices.total", "tested"), ("Cart.checkout", "tested"), ("Cart::checkout", "tested"),
+    ("app.cart.Cart.checkout", "tested"), ("app\\cart\\Cart::checkout", "tested"), ("app/cart.Cart.checkout()", "tested"),
+    ("Cart", "tested"), ("app.cart.Cart", "tested"), ("Cart.size", "unknown"), ("app.cart.LIMIT", "unknown"),
+    ("app.mail.send", "no_tests_found"), ("Cart.refund", "unknown"), ("art.checkout", "unknown")])
+def test_a_symbol_is_found_however_its_name_is_written(symbol, state):
+    row = _row(SHOP, symbols=[symbol])
+    assert row["state"] == state
+    assert (row["file"] is None) == (symbol in ("Cart.refund", "art.checkout"))
+
+
+def test_a_test_that_only_loads_the_code_is_named_and_not_counted():
+    built = {**SHOP, "tests/test_cart.py": TEST_CART.replace("Cart([50]).checkout() == 50", "Cart([50]).size() == 1")}
+    found = _follow(built, ["app/prices.py"])
+    row = found["units"][0]
+    assert row["state"] == "unknown" and row["may_test"] == ["tests/test_cart.py"] and row["tests"] == []
+    assert row["reason"].startswith("tests/test_cart.py loads this code, but DIA cannot tell")
+    assert found["question"] is None and "Run tests/test_cart.py with coverage" in found["next_steps"][0]["detail"]
+
+
+@pytest.mark.parametrize("mock", [
+    "from unittest.mock import patch\n@patch('app.cart.total')\n", "import app.cart\nfrom unittest.mock import patch\n@patch.object(app.cart, 'total')\n",
+    "from unittest.mock import patch\n@patch('app.prices.total')\n"])
+def test_code_a_test_replaces_with_a_mock_is_not_tested_by_it(mock):
+    head, body = TEST_CART.split("\n\n\n")
+    repo = {**SHOP, "tests/test_cart.py": f"{head}\n{mock}{body}"}
+    assert _states(_follow(repo, ["app/prices.py"], ["Cart.checkout"])) == {"app/prices.py": "unknown", "Cart.checkout": "tested"}
+
+
+@pytest.mark.parametrize("cart,why", [
+    ("import importlib\n\n\ndef load(name):\n    return importlib.import_module(name)\n\n\nclass Cart:\n    def checkout(self):\n        return 50\n",
+     "app/cart.py imports a module by a computed name (line 5)"),
+    ("class Cart:\n    def checkout(self:\n", "app/cart.py does not parse")])
+def test_an_import_dia_cannot_follow_is_unknown_and_never_no_tests(cart, why):
+    row = _row({**SHOP, "app/cart.py": cart}, ["app/mail.py"])
+    assert row["state"] == "unknown" and row["reason"].startswith(why)
+    # Outside the code the tests load, it hides nothing.
+    assert _states(_follow({**SHOP, "app/other.py": cart}, ["app/mail.py"])) == {"app/mail.py": "no_tests_found"}
+
+
+def test_fixtures_star_imports_and_package_names_are_followed():
+    repo = {**SHOP, "app/__init__.py": "from .cart import *\n",
+            "tests/conftest.py": "import pytest\nfrom app import Cart\n\n\n@pytest.fixture\ndef cart():\n    return Cart([50])\n",
+            "tests/test_cart.py": "def test_checkout(cart):\n    assert cart.checkout() == 50\n"}
+    row = _row(repo, ["app/prices.py"])
+    assert row["tests"] == [{"file": "tests/test_cart.py", "why": ["reaches this code through tests/conftest.py → app/cart.py"]}]
+
+
+def test_a_test_that_calls_a_route_leads_to_the_code_behind_it():
+    repo = {**SHOP, "pyproject.toml": "[project]\nname='shop'\ndependencies=['fastapi', 'pytest']\n",
+            "app/main.py": "from fastapi import FastAPI\nfrom app.cart import Cart\n\napp = FastAPI()\n\n\n@app.get('/checkout')\ndef checkout():\n    return Cart([1]).checkout()\n",
+            "tests/test_api.py": "import httpx\n\n\ndef test_api():\n    assert httpx.get('/checkout').status_code == 200\n"}
+    del repo["tests/test_cart.py"]
+    row = _row(repo, ["app/prices.py"])
+    assert row["tests"] == [{"file": "tests/test_api.py", "why": ["reaches this code through app/main.py → app/cart.py"]}]
+
+
+SCRIPTS = {"package.json": '{"name": "shop", "devDependencies": {"vitest": "2.0.0"}}', "src/prices.ts": "export function total(amount: number) {\n  return amount;\n}\n",
+           "src/cart.ts": "import { total } from '@/index';\nexport class Cart {\n  constructor(private items: number[]) {}\n  size() { return this.items.length; }\n"
+                          "  checkout() {\n    return total(this.items[0]);\n  }\n}\n",
+           "src/index.ts": "export { total } from './prices';\n", "src/mail.ts": "export const send = () => 1;\n",
+           "src/Basket.vue": "<script setup lang=\"ts\">\nimport { Cart } from './cart';\nconst sum = new Cart([1]).checkout();\n</script>\n<template><b>{{ sum }}</b></template>\n",
+           "tests/cart.test.ts": "import { expect, test } from 'vitest';\nimport { Cart } from '../src/cart';\ntest('pays', () => { expect(new Cart([1]).checkout()).toBe(1); });\n"}
+
+
+@pytest.mark.parametrize("test_file,state,why", [
+    (None, "tested", "reaches this code through src/cart.ts"),
+    ("import Basket from '../src/Basket.vue';\nimport { mount } from '@vue/test-utils';\ntest('shows', () => { mount(Basket); });\n", "tested",
+     "reaches this code through src/Basket.vue → src/cart.ts"),
+    ("import { Cart } from '../src/cart';\ntest('counts', () => { new Cart([1]).size(); });\n", "unknown", None),
+    ("import { Cart } from '../src/cart';\nvi.mock('../src/prices');\ntest('pays', () => { new Cart([1]).checkout(); });\n", "unknown", None),
+    ("test('pays', async () => { const { Cart } = await import(`../src/cart.ts?${Date.now()}`); new Cart([1]).checkout(); });\n", "unknown", None),
+    ("test('pays', async () => { await import(process.env.FILE); });\n", "unknown", None),
+    ("test('adds', () => { 1 + 1; });\n", "no_tests_found", None)])
+def test_javascript_tests_are_found_through_the_files_they_import(test_file, state, why):
+    row = _row({**SCRIPTS, **({"tests/cart.test.ts": test_file} if test_file else {})}, ["src/prices.ts"],
+               definitions=_definitions(("src/prices.total", "src/prices.ts")))
+    assert row["state"] == state, row
+    assert [reason for test in row["tests"] for reason in test["why"]] == ([why] if why else [])
+
+
+def test_a_javascript_file_no_test_loads_has_no_tests_and_a_symbol_is_found():
+    names = _definitions(("src/prices.total", "src/prices.ts"), ("src/cart.Cart::checkout", "src/cart.ts"), ("src/cart.Cart::size", "src/cart.ts"))
+    found = _follow(SCRIPTS, ["src/mail.ts"], ["total", "Cart.checkout", "Cart.size", "send"], definitions=names)
+    assert _states(found)["total"] == _states(found)["Cart.checkout"] == "tested"
+    assert _states(found)["Cart.size"] == "unknown" and _states(found)["send"] == "unknown"      # not in the call graph
+
+
+def test_a_script_with_syntax_dia_cannot_read_may_hide_an_import():
+    names = _definitions(("src/mail.send", "src/mail.ts"))
+    row = _row({**SCRIPTS, "src/cart.ts": SCRIPTS["src/cart.ts"] + "const = ;\n"}, ["src/mail.ts"], definitions=names)
+    assert row["state"] == "unknown" and row["reason"].startswith("src/cart.ts has syntax")
+    assert _states(_follow(SCRIPTS, ["src/mail.ts"], definitions=names)) == {"src/mail.ts": "no_tests_found"}
+
+
+def _cobertura(file, hit, missed=()):
+    lines = "".join(f'<line number="{n}" hits="1"/>' for n in hit) + "".join(f'<line number="{n}" hits="0"/>' for n in missed)
+    return [{"content": f'<?xml version="1.0"?><coverage line-rate="1"><packages><package name="p"><classes><class name="c" filename="{file}">'
+                        f'<lines>{lines}</lines></class></classes></package></packages></coverage>'}]
+
+
+def test_a_coverage_report_that_shows_the_code_ran_makes_it_tested():
+    alone = {**SHOP, "tests/test_cart.py": "def test_nothing():\n    pass\n"}
+    row = _row(alone, ["app/prices.py"], reports=_cobertura("app/prices.py", [1, 2, 4], [3]))
+    assert row["state"] == "tested" and row["reason"] == "Your coverage report shows that tests run this code."
+    # Importing a file runs its ``def`` lines; that is no test of it.
+    assert _row(alone, ["app/prices.py"], reports=_cobertura("app/prices.py", [1], [2, 3, 4]))["state"] == "no_tests_found"
+    report = _cobertura("/work/shop/app/cart.py", [1, 3, 6, 7, 8, 10, 11, 13], [14])
+    assert _states(_follow(alone, symbols=["Cart.size", "Cart.checkout", "Cart"], reports=report)) == {
+        "Cart.size": "tested", "Cart.checkout": "no_tests_found", "Cart": "tested"}
+
+
+def test_an_empty_file_is_left_out():
+    found = _follow(SHOP, ["app"])
+    assert [row["unit"] for row in found["units"]] == ["app/cart.py", "app/mail.py", "app/prices.py"]
+    assert _follow(SHOP, ["app/__init__.py"])["left_out"] == ["app/__init__.py"]
+
+
+def test_the_nearest_tests_come_first_and_the_list_is_cut():
+    many = {f"tests/test_a{n:02}.py": TEST_CART for n in range(30)}
+    row = _row({**SHOP, **many, "tests/test_z.py": TEST_PRICES}, ["app/prices.py"])
+    assert row["tests"][0]["file"] == "tests/test_z.py" and len(row["tests"]) == 25 and row["more_tests"] == 7
+
+
+def test_an_app_in_a_folder_is_named_from_the_root_and_the_rest_is_unknown():
+    repo = {**{f"api/{name}": text for name, text in SHOP.items()}, "tools/build.py": "def build():\n    return 1\n"}
+    names = {name: {**row, "file": "api/" + row["file"]} for name, row in NAMES.items()}
+    found = _follow(repo, ["api/app/prices.py", "api/app/mail.py", "tools/build.py", "api/app/nowhere.py"], ["Cart.checkout"], definitions=names)
+    assert _states(found) == {"api/app/prices.py": "tested", "api/app/mail.py": "no_tests_found", "tools/build.py": "unknown", "Cart.checkout": "tested"}
+    assert found["units"][0]["tests"] == [{"file": "api/tests/test_cart.py", "why": ["reaches this code through api/app/cart.py"]}]
+    assert "here api. This file is outside it" in found["units"][2]["reason"] and found["new_files"] == ["api/app/nowhere.py"]
+    ran = _follow(repo, ["api/app/mail.py"], definitions=names, reports=_cobertura("app/mail.py", [2]))
+    assert _states(ran) == {"api/app/mail.py": "tested"}                      # a report names files from the app's folder
+
+
+def _compare(tmp_path, base, **options):
+    changed = {path: text.replace("> 100", ">= 100") for path, text in base.items()}
+    found = _after(tmp_path, base=base, candidate=options.pop("candidate", changed), **options)
+    return found, next(step["detail"] for step in found["next_steps"] if step["kind"] == "compare_versions")
+
+
+def test_after_a_change_tests_are_found_through_the_files_they_import(tmp_path):
+    found, step = _compare(tmp_path / "a", SHOP)
+    assert found["tests_to_run"] == [{"file": "tests/test_cart.py", "why": ["reaches app/prices.py through app/cart.py"]}]
+    assert step.startswith("Use tests/test_cart.py.")
+    found, step = _compare(tmp_path / "b", {**SHOP, "tests/test_cart.py": TEST_CART.replace("checkout() == 50", "size() == 1")})
+    assert found["tests_to_run"] == [] and "No existing tests" not in step
+    assert step.startswith("tests/test_cart.py loads the changed code, but DIA cannot tell whether it runs it.")
+    loads = "import importlib, os\n\n\ndef test_any():\n    importlib.import_module(os.environ['CASE'])\n"
+    _found, step = _compare(tmp_path / "c", {**SHOP, "tests/test_cart.py": loads})
+    assert step.startswith("DIA found no tests for this change but could not read all of them.")
+    _found, step = _compare(tmp_path / "d", {**SHOP, "tests/test_cart.py": "def test_nothing():\n    pass\n"})
+    assert step.startswith("No existing tests reach this change")
+
+
+def test_a_change_outside_the_app_dia_reads_is_never_no_difference(tmp_path):
+    base = {**{f"api/{name}": text for name, text in REPO.items()}, "tools/build.py": "def build():\n    return 1\n", "notes.md": "a"}
+    after = {**base, "tools/build.py": "def build():\n    return 2\n", "notes.md": "b"}
+    found, step = _compare(tmp_path, base, candidate=after, uploads=GOOD)
+    assert found["result"] == "not_verified" and [row["file"] for row in found["unverified"]] == ["tools/build.py"]
+    assert any("here api. " in note and note.endswith("outside it: tools/build.py.") for note in found["notes"])
+    steps = {step["kind"]: step for step in found["next_steps"]}
+    assert "new_code" not in steps and steps["mutation"]["state"] == "todo" and "tools/build.py" in steps["mutation"]["detail"]
 
 
 # --- the tool --------------------------------------------------------------------------------------------
