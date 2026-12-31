@@ -21,7 +21,8 @@ app/
   knowledge/              # documentation retrieval (doc_retrieval) and its providers
   index/                  # ingestion/vector/graph: indexer, llamaindex_layer,
                           #   graph_store, embeddings, models, storage,
-                          #   query_normalizer, domain_dictionary, revision_removal
+                          #   query_normalizer, domain_dictionary, revision_removal,
+                          #   graph_gaps (where a revision's call graph is thin)
   projects/               # project knowledge: project_profile (detect+analyze),
                           #   project_knowledge (canonical grounding renderer),
                           #   project_context (knowledge chunks), knowledge_cache,

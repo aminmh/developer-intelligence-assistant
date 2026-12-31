@@ -316,7 +316,15 @@ On the Database Schema page, **Data checks** finds rows that break a rule your c
 
 ### Indexing and revisions
 
-- **Every language is indexed:** a revision's PHP, Python, JavaScript/TypeScript (including Vue and Angular templates), Go, Java, C#, Ruby and Rust are all indexed, not only the most common language, so a Laravel app with a Vue frontend is searchable on both sides. Each language is read by its own parser: the PHP CLI and `ts-facts` for JavaScript, TypeScript and Vue script blocks (semantic: resolve names and types across files), Python's `ast`, and Tree-sitter for Vue and Angular templates and the other languages (syntax: one file at a time; also the fallback for JavaScript and TypeScript when Node is missing). Every chunk records its language, parser, parser version and tier. The index status lists, per language, the parser used and the files chunked, failed and unsupported; a language with no parser (C, C++) is reported as unsupported rather than skipped silently. In PHP source, bytes that are not valid UTF-8 are shown as `�`, and the rest of the file is indexed as usual.
+- **Every language is indexed:** a revision's PHP, Python, JavaScript/TypeScript (including Vue and Angular templates), Go, Java, C#, Ruby and Rust are all indexed, not only the most common language, so a Laravel app with a Vue frontend is searchable on both sides. Each language is read by its own parser: the PHP CLI and `ts-facts` for JavaScript, TypeScript and Vue script blocks (semantic: resolve names and types across files), Python's `ast`, and Tree-sitter for Vue and Angular templates and the other languages (syntax: one file at a time; also the fallback for JavaScript and TypeScript when Node is missing). Every chunk records its language, parser, parser version and tier. The index status lists, per language, the parser used and the files chunked, failed and unsupported; a language with no parser (C, C++) is reported as unsupported rather than skipped silently. A front-end import is followed with the `tsconfig.json` nearest to the file. In PHP source, bytes that are not valid UTF-8 are shown as `�`, and the rest of the file is indexed as usual.
+- **What the code graph can miss:** a revision in the Knowledge Base lists, per language, where its graph of calls is thin. No warning is not proof of a complete graph.
+  - *None of its files could be read:* search, chat and impact know nothing about that language.
+  - *Few calls lead to another file:* callers in other files can be missing. This is normal for Python today.
+  - *Imports lead nowhere:* an alias or generated code was not found, so calls behind it are missing.
+  - *Routes are loaded in a way that could not be followed:* a prefix or middleware can be missing from them.
+  - *Reading stopped at a limit,* or *is close to one:* callers can be missing, or will be when the project grows.
+  - Opening the list also shows calls that Runtime saw and the graph does not have. They are leads, not errors.
+  - An impact report whose languages have such a gap reads *partial* and says why.
 - **Cancel:** an indexing run shows live progress and a **Cancel** button; a cancelled revision reads "Cancelled".
 - **One revision per update:** a Git webhook or hook re-indexes the project and replaces the old revision only when the new one finishes successfully. Failed or cancelled revisions that a newer revision replaced are removed automatically.
 - **Long-running work stays running** when you leave a page or reload: assessments, data deletion, the Runtime helper and embedding rebuilds report their state when you return.
@@ -356,6 +364,12 @@ Code Quality, regression checks and the knowledge layer read Laravel, Symfony, V
 - **Outside the verified range, nothing is hidden:** the plugin's findings are kept, the coverage reads *partial*, and its errors are shown as warnings with the reason.
 - **New releases:** **Settings → Framework support** shows each framework's newest release against what is verified, with the upgrade notes that mention what the plugins rely on. A global administrator presses **Update now** or schedules the check daily, weekly or monthly. It is off by default; when it runs it contacts Packagist, npm and GitHub, and it never changes what is verified.
 - **For maintainers:** framework names, file locations and other lists live in each plugin's `knowledge.yml`. `just framework-fixtures <framework> <version>` builds a fixture from the official skeleton, `just framework-fixtures-expected <framework>` writes its expected records, and `just framework-watch` builds and compares every new release and writes a report (`--open-issues` opens GitHub issues). Widening a range takes a passing fixture and a reviewed commit; the PHP parser's supported PHP versions are declared the same way.
+- **Finding gaps in the code graph (maintainers):** `just graph-gaps <folder>` compares the calls that Developer Assistant finds in a project with those of [Graphify](https://pypi.org/project/graphifyy/) and lists, per language and kind of call, what only Graphify has.
+  1. Read about 20 calls of the largest group in the source, and record what you find: `just graph-gaps --verdict <id> dia_gap`, `graphify_wrong` or `by_design`. A recorded call is not shown again.
+  2. Fix the cause, not the call, and add a small fixture that fails without the fix.
+  3. Run `just graph-gaps --samples`: it fails when Developer Assistant loses a call on one of nine public projects. `--accept` stores the new state.
+
+  Graphify is a second opinion, not the truth, and never part of the app. Both tools run on a copy of the folder in containers without a network, so a private project stays on your computer; so do your verdicts on it.
 
 ### Planning
 
