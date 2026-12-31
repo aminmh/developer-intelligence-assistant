@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from agent.core.types import DetectionResult, Project
 
 PYTHON_AST_PRODUCER = "python-ast"
-PYTHON_AST_VERSION = "python-ast-2"   # 2: code-metrics-1 under profile python-1
+PYTHON_AST_VERSION = "python-ast-3"   # 3: calls follow imports, base classes and simple types
 PYTHON_EXTENSIONS = (".py", ".pyw")
 
 

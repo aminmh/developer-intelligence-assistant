@@ -33,10 +33,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-_MAX_PY_FILES = 400
+from projects.python_links import Link, ProjectLinks, read_all
+
+_MAX_PY_FILES = 5000
 _MAX_CODE_CHARS = 3000
 _MAX_DOCBLOCK_CHARS = 400
-_MAX_CALLS = 16
+_MAX_OTHER_CALLS = 16         # names of calls that reach nothing in the project: they only help search
+_MAX_UNSUPPORTED = 20_000
 _MAX_NAME_CHARS = 120
 
 # Skip-dir names are mirrored at call time from projects.structure_profile so
@@ -173,47 +176,43 @@ def _iter_call_nodes(node: ast.AST):
         stack.extend(ast.iter_child_nodes(child))
 
 
-def _call_fqn(
-    call: ast.Call, import_map: dict[str, str], module_namespace: str = "",
-    class_name: str | None = None,
-) -> str | None:
-    """Best-effort dotted call target, else the last attribute segment."""
-    func = call.func
-    if isinstance(func, ast.Name):
-        resolved = import_map.get(func.id)
-        if resolved:
-            return resolved.replace(".", "\\")
-        return f"{module_namespace}\\{func.id}" if module_namespace else func.id
-    if isinstance(func, ast.Attribute):
-        parts: list[str] = []
-        node: ast.AST = func
-        while isinstance(node, ast.Attribute):
-            parts.append(node.attr)
-            node = node.value
-        if isinstance(node, ast.Name) and node.id in {"self", "cls"} and class_name:
-            if len(parts) == 1:
-                return f"{module_namespace}\\{class_name}::{parts[0]}"
-            return None
-        if isinstance(node, ast.Name):
-            resolved = import_map.get(node.id)
-            if resolved:
-                suffix = "\\".join(reversed(parts))
-                return f"{resolved}\\{suffix}"
-        return parts[0]
-    return None
+def _call_name(call: ast.Call, import_map: dict[str, str]) -> str | None:
+    """How a call that is not linked is named: an imported name in full, else its last part. Such a name is no
+    definition of the project."""
+    parts: list[str] = []
+    node: ast.AST = call.func
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name) and node.id in import_map:
+        return ".".join([import_map[node.id], *reversed(parts)])
+    return parts[0] if parts else getattr(node, "id", None)
 
 
-def _calls_of(
-    node: ast.AST, import_map: dict[str, str], module_namespace: str,
-    class_name: str | None,
-) -> list[str]:
-    """Sorted, deduped, capped call list for a definition node."""
-    targets: set[str] = set()
-    for call in _iter_call_nodes(node):
-        target = _call_fqn(call, import_map, module_namespace, class_name)
-        if target:
-            targets.add(target)
-    return sorted(targets)[:_MAX_CALLS]
+def _source_of(node: ast.AST) -> str:
+    try:
+        return ast.unparse(node)
+    except RecursionError:                               # a chain of hundreds of calls
+        return "a long expression"
+
+
+def _symbol(file: str, name: str, owner: str | None = None) -> str:
+    """The name under which the graph knows a definition of the project."""
+    return f"{_module_dotted(file)}\\{owner}::{name}" if owner else f"{_module_dotted(file)}\\{name}"
+
+
+def _calls_of(node: ast.AST, import_map: dict[str, str], links: list[Link]) -> list[str]:
+    """Every definition of the project that is called, then the names of a few other calls, both sorted."""
+    linked = sorted({_symbol(link.file, link.name, link.owner) for link in links})
+    names = {link.name for link in links}
+    others = {target for call in _iter_call_nodes(node) if (target := _call_name(call, import_map)) and target not in names}
+    return linked + sorted(others)[:_MAX_OTHER_CALLS]
+
+
+def _references(links: list[Link], scope: str, file: str) -> list[dict[str, Any]]:
+    """The calls as references of the symbol graph, in the shape of the other producers."""
+    return [{"scope": scope, "kind": link.kind, "to_fqn": _symbol(link.file, link.owner or link.name),
+             "to_member": link.name if link.owner else None, "file": file, "line": link.line, "origin": "python-ast"} for link in links]
 
 
 def _definition_chunk(
@@ -233,6 +232,7 @@ def _definition_chunk(
     return_type: str | None = None,
     modifiers: list[str] | None = None,
     import_map: dict[str, str] | None = None,
+    links: list[Link] | None = None,
 ) -> dict[str, Any]:
     """One flat chunk dict in the exact shape llamaindex_layer consumes."""
     if kind == "class":
@@ -278,7 +278,7 @@ def _definition_chunk(
         "modifiers": modifiers or [],
         "parameters": parameters or [],
         "return_type": return_type,
-        "calls": _calls_of(node, import_map or {}, module_dotted, class_name),
+        "calls": _calls_of(node, import_map or {}, links or []),
         "callers": [],
         "has_docblock": has_doc,
         "docblock": doc,
@@ -287,13 +287,15 @@ def _definition_chunk(
 
 
 def _py_file_chunks(
-    rel: str, path: Path, lines: list[str], module_dotted: str,
-    coverage: dict[str, Any] | None = None,
+    rel: str, path: Path, lines: list[str], module_dotted: str, project: ProjectLinks,
+    references: list[dict[str, Any]], coverage: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Chunks for one python file — deterministic, never raises."""
+    """Chunks for one python file — deterministic, never raises. Its calls are added to ``references``."""
+    from lsp.file_symbols import file_symbol
+
     try:
         tree = ast.parse("".join(lines))
-    except (SyntaxError, ValueError) as exc:
+    except (SyntaxError, ValueError, RecursionError) as exc:
         if coverage is not None:
             coverage.setdefault("malformed_files", []).append(rel)
             coverage.setdefault("unsupported_constructs", []).append({
@@ -305,6 +307,17 @@ def _py_file_chunks(
     chunks: list[dict[str, Any]] = []
     supported_nodes: set[int] = set()
     import_map = _module_import_map(tree.body)
+    linked: set[str] = set()
+
+    def calls(node: Any, scope: str, class_name: str | None = None) -> list[Link]:
+        found = project.calls(node, rel, class_name)
+        references.extend(_references(found, scope, rel))
+        linked.update(link.name for link in found)
+        return found
+
+    outside = project.file_calls(tree, rel)
+    references.extend(_references(outside, file_symbol(rel), rel))
+    linked.update(link.name for link in outside)
     for stmt in tree.body:
         if isinstance(stmt, ast.ClassDef):
             supported_nodes.add(id(stmt))
@@ -347,6 +360,7 @@ def _py_file_chunks(
                             return_type=_annotation_text(getattr(child, "returns", None)),
                             modifiers=_modifiers(child, isinstance(child, ast.AsyncFunctionDef)),
                             import_map=import_map,
+                            links=calls(child, _symbol(rel, child.name, class_name), class_name),
                         )
                     )
         elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -369,6 +383,7 @@ def _py_file_chunks(
                     return_type=_annotation_text(getattr(stmt, "returns", None)),
                     modifiers=_modifiers(stmt, isinstance(stmt, ast.AsyncFunctionDef)),
                     import_map=import_map,
+                    links=calls(stmt, _symbol(rel, stmt.name)),
                 )
             )
     if coverage is not None:
@@ -384,6 +399,8 @@ def _py_file_chunks(
         }
         imported_names = set(import_map)
         for node in ast.walk(tree):
+            if len(coverage.get("unsupported_constructs") or ()) >= _MAX_UNSUPPORTED:
+                break
             if isinstance(node, ast.Lambda):
                 coverage.setdefault("unsupported_constructs", []).append({
                     "file": rel, "line": getattr(node, "lineno", None),
@@ -395,6 +412,8 @@ def _py_file_chunks(
                     "construct": "nested_definition",
                 })
             elif isinstance(node, ast.Call):
+                if getattr(node.func, "id", None) in linked or getattr(node.func, "attr", None) in linked:
+                    continue
                 target = None
                 if isinstance(node.func, ast.Name):
                     target = node.func.id
@@ -409,10 +428,10 @@ def _py_file_chunks(
                         and any(method == node.func.attr for _owner, method in local_methods)
                     ):
                         continue
-                    target = ast.unparse(node.func)
+                    target = _source_of(node.func)
                     construct = "external_or_dynamic_call"
                 else:
-                    target = ast.unparse(node.func)
+                    target = _source_of(node.func)
                     construct = "dynamic_call"
                 if target in imported_names:
                     construct = "external_import_call"
@@ -451,8 +470,10 @@ def _py_chunks(
     skip_lower: frozenset[str],
     progress: Callable[[int, str], None] | None = None,
     coverage: dict[str, Any] | None = None,
+    symbol_index: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    """AST chunks for up to ``_MAX_PY_FILES`` python files. Pure + total."""
+    """AST chunks for up to ``_MAX_PY_FILES`` python files. Pure + total. ``symbol_index`` receives their calls as
+    ``references``, and ``parents``: each class with its base classes in the project."""
     all_files = _py_files(root, skip_lower)
     files = all_files[:_MAX_PY_FILES]
     if coverage is not None and len(all_files) > _MAX_PY_FILES:
@@ -460,6 +481,16 @@ def _py_chunks(
             "construct": "file_count_limit", "limit": _MAX_PY_FILES,
         })
     total = len(files)
+    paths = dict(files)
+
+    def read(rel: str) -> ast.Module | None:
+        try:
+            return ast.parse(paths[rel].read_text(encoding="utf-8", errors="replace"))
+        except (OSError, SyntaxError, ValueError, RecursionError):
+            return None                                  # reported when its chunks are read
+
+    project = read_all(paths, read)
+    references: list[dict[str, Any]] = []
     chunks: list[dict[str, Any]] = []
     files_done = 0
     for index, (rel, path) in enumerate(files):
@@ -476,10 +507,14 @@ def _py_chunks(
             _report(progress, int((index + 1) / total * 100), f"{index + 1}/{total} files")
             continue
         module_dotted = _module_dotted(rel)
-        file_chunks = _py_file_chunks(rel, path, lines, module_dotted, coverage)
+        file_chunks = _py_file_chunks(rel, path, lines, module_dotted, project, references, coverage)
         chunks.extend(file_chunks)
         files_done += 1
         _report(progress, int((index + 1) / total * 100), f"{index + 1}/{total} files")
+    if symbol_index is not None:
+        symbol_index["references"] = references
+        symbol_index["parents"] = {_symbol(file, name): [_symbol(*parent) for parent in parents] for file, entry in project.files.items()
+                                   for name in entry.classes if (parents := project.parents(file, name))}
     return chunks, files_done
 
 
@@ -589,7 +624,8 @@ def produce_chunks(
             }
         if primary == "python":
             coverage: dict[str, Any] = {"unsupported_constructs": [], "malformed_files": []}
-            chunks, files = _py_chunks(root, _skip_dir_names_lower(), progress, coverage)
+            symbol_index: dict[str, Any] = {}
+            chunks, files = _py_chunks(root, _skip_dir_names_lower(), progress, coverage, symbol_index)
             return {
                 "language": primary,
                 "chunks": chunks,
@@ -597,6 +633,7 @@ def produce_chunks(
                 "producer": producer,
                 "error": None,
                 **coverage,
+                **symbol_index,
                 "coverage": "partial" if coverage["unsupported_constructs"] else "complete",
             }
         if primary in {"javascript", "typescript"}:
