@@ -128,21 +128,27 @@ def _default_model_call(prompt: str, **kwargs: Any) -> tuple[str, str, str]:
 
 
 def framework_context(archive: bytes, topic: str, *, remote_allowed: bool, cache: Any = None, fetcher: Any = None,
-                      registry: Any = None) -> dict[str, Any] | None:
+                      registry: Any = None, contexts: list[Any] | None = None) -> dict[str, Any] | None:
     """Cited guides for ``topic`` from each detected framework's own package, at the installed version.
 
     A prompt-ready block labelled untrusted (``knowledge.prompt.for_prompt``), or None when nothing was found.
-    Frameworks are found through ``DOC_SOURCES``; the core never names one.
+    Frameworks are found through ``DOC_SOURCES``; the core never names one. ``contexts`` are the applications to
+    read; without them it is the archive's main one.
     """
     from knowledge.prompt import for_prompt
-    from knowledge.service import doc_sources, lookup
+    from knowledge.service import doc_sources, installed_packages, lookup
 
-    sources = doc_sources(archive, registry)
+    asked: dict[str, tuple[list[Any], Any]] = {}       # package: the guides and the first application that uses it
+    for context in contexts or [None]:
+        sources = doc_sources(archive, registry, context=context)
+        for source in sources:
+            asked.setdefault(source.package, (sources, context))
     excerpts: list[dict[str, Any]] = []
-    for package in dict.fromkeys(source.package for source in sources):
+    for package, (sources, context) in asked.items():
         try:
             found = lookup(archive, package, topic, cache=cache, registry=registry, remote_allowed=remote_allowed,
-                           fetcher=fetcher, sources=lambda _archive: sources)
+                           fetcher=fetcher, sources=lambda _archive, sources=sources: sources,
+                           packages=lambda data, context=context: installed_packages(data, registry, context=context))
         except Exception as exc:  # noqa: BLE001 — documentation is optional context, never a reason to fail
             logger.warning("regression_framework_docs_failed error_type=%s", type(exc).__name__)
             continue

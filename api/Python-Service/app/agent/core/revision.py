@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from agent.core.types import Project
 
@@ -56,6 +56,42 @@ def application_root(root: str | Path) -> Path:
     return chosen[1] if chosen else base
 
 
+def application_folders(names: Iterable[str]) -> list[str]:
+    """Every application of a repository, as folders ("" or "api/"), from its file names. The outermost folder with a
+    manifest counts: the packages below it belong to it. A Python marker counts only outside those folders."""
+    marked: dict[str, set[str]] = {}
+    for name in names:
+        folders = name.split("/")[:-1]
+        if len(folders) <= 3 and not _SKIP_DIRS & set(folders):
+            marked.setdefault("/".join([*folders, ""]), set()).add(name.rsplit("/", 1)[-1])
+    top = {name.split("/", 1)[0] if "/" in name else "" for name in names}
+    wrapper = next(iter(top)) if len(top) == 1 else ""           # one folder around everything may have any name
+
+    def supports(folder: str) -> bool:
+        parts = folder.split("/")[:-1]
+        return any(part.lower() in _SUPPORT_DIRS for part in (parts[1:] if wrapper and parts[:1] == [wrapper] else parts))
+
+    apps: list[str] = []
+    for markers in (_MANIFESTS, _PYTHON_MARKERS):
+        for folder in sorted(marked, key=lambda folder: (folder.count("/"), folder)):
+            if marked[folder] & markers and not supports(folder) and not any(folder.startswith(app) for app in apps):
+                apps.append(folder)
+    return sorted(apps)
+
+
+def main_application(names: Iterable[str]) -> str:
+    """The folder ``application_root`` chooses: the shallowest one, one with a real manifest first."""
+    names = list(names)
+    apps = application_folders(names)
+    real = [app for app in apps if any(name.startswith(app) and name[len(app):] in _MANIFESTS for name in names)]
+    return min(real or apps, key=lambda app: (app.count("/"), app.split("/")), default="")
+
+
+def folder_of(path: str, folders: Iterable[str]) -> str | None:
+    """The innermost of ``folders`` that holds the file; None when none does."""
+    return max((folder for folder in folders if path.startswith(folder)), key=len, default=None)
+
+
 @dataclass
 class RevisionContext:
     """One extracted revision: application root, file list, lazy language facts."""
@@ -68,20 +104,29 @@ class RevisionContext:
     archive_files: frozenset[str] = frozenset()
     # The application root's folder inside the archive ("app/"), empty when it is the archive root.
     root_prefix: str = ""
+    # Folders below the application root that are applications of their own ("app/web/"), so not part of this one.
+    nested: tuple[str, ...] = ()
+    # The extracted archive and every file name in it: facts are stored for the whole archive.
+    archive_root: Path | None = None
+    archive_names: frozenset[str] = frozenset()
+    _archive_facts: dict[str, Any] = field(default_factory=dict)      # shared by the applications of one archive
     _facts_loader: Callable[[str], Any] | None = None
     _facts: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_directory(cls, root: str | Path, archive_sha256: str | None = None,
-                       facts_loader: Callable[[str], Any] | None = None, *, exact: bool = False) -> "RevisionContext":
-        """``exact`` when ``root`` is known to be the application's own folder, so it is not searched for."""
+                       facts_loader: Callable[[str], Any] | None = None, *, exact: bool = False,
+                       nested: tuple[str, ...] = ()) -> "RevisionContext":
+        """``exact`` when ``root`` is known to be the application's own folder, so it is not searched for. ``nested``
+        are folders below it, from ``root``, that belong to other applications."""
         app_root = Path(root) if exact else application_root(root)
         files: list[str] = []
         for directory, dirnames, filenames in os.walk(app_root):
             dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
             for name in sorted(filenames):
                 files.append((Path(directory, name).relative_to(app_root)).as_posix())
-        return cls(root=app_root, files=tuple(files), archive_sha256=archive_sha256, _facts_loader=facts_loader)
+        return cls(root=app_root, files=tuple(file for file in files if not file.startswith(nested)) if nested else tuple(files),
+                   archive_sha256=archive_sha256, nested=nested, _facts_loader=facts_loader)
 
     @property
     def project(self) -> Project:
@@ -120,20 +165,44 @@ class RevisionContext:
                 self._facts[language] = None
         return self._facts[language]
 
+    def archive_facts(self, language: str) -> Any:
+        """``facts`` for every file of the archive, named from its root, for checks that read the whole revision."""
+        if self._facts_loader is not None or language not in _STORED_FACTS or self.archive_root is None:
+            return self.facts(language)
+        try:
+            return _stored_facts(self, language)
+        except Exception:  # noqa: BLE001 — a missing facts export is a coverage gap, not a crash
+            return None
+
+
+_STORED_FACTS = ("php", "typescript", "go")          # exported by another program, so kept per archive
+
+
+def _stored_facts(context: RevisionContext, language: str) -> Any:
+    """Facts of the whole archive. Its file names tell whether stored ones were exported for it or for a folder."""
+    if language == "go":
+        from projects.go_facts import facts_for_workspace
+    elif language == "typescript":
+        from infra.ts_facts import facts_for_workspace
+    else:
+        from agent.core.facts import facts_for_workspace
+
+    if language not in context._archive_facts:
+        context._archive_facts[language] = facts_for_workspace(context.archive_root or context.root, context.archive_sha256,
+                                                               context.archive_names or None)
+    return context._archive_facts[language]
+
 
 def _default_loader(context: RevisionContext) -> Callable[[str], Any]:
-    # Facts are stored per archive. For the whole archive, its file names tell whether they were exported for it.
-    within = context.archive_files if not context.root_prefix else None
-
     def load(language: str) -> Any:
-        if language == "go":
-            from projects.go_facts import facts_for_workspace as go_facts_for_workspace
-
-            return go_facts_for_workspace(context.root, context.archive_sha256, within)
-        if language == "typescript":
-            from infra.ts_facts import facts_for_workspace as ts_facts_for_workspace
-
-            return ts_facts_for_workspace(context.root, context.archive_sha256, within)
+        if language in _STORED_FACTS:
+            facts = _stored_facts(context, language)
+            if facts is None or not (context.root_prefix or context.nested):
+                return facts
+            files = [{**file, "path": path} for file in facts.payload.get("files") or []
+                     if str(file.get("path") or "").startswith(context.root_prefix)
+                     and not (path := file["path"][len(context.root_prefix):]).startswith(context.nested or ("\0",))]
+            return type(facts)({**facts.payload, "files": files})
         if language == "python":  # Python's own ast parser, in process; nothing is imported or run
             from agent.core.python_facts import build_facts
 
@@ -142,9 +211,5 @@ def _default_loader(context: RevisionContext) -> Callable[[str], Any]:
             from agent.core.js_facts import build_facts as build_js_facts
 
             return build_js_facts(context)
-        if language != "php":
-            return None
-        from agent.core.facts import facts_for_workspace
-
-        return facts_for_workspace(context.root, context.archive_sha256, within)
+        return None
     return load

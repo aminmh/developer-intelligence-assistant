@@ -226,7 +226,7 @@ def change_coverage(changed: dict[str, set[int]], reports: list[dict[str, Any]],
 
     Only executable lines count (the ones the report lists); comments and blank lines are neither covered nor
     missed. Coverage paths are usually absolute, so they are matched to revision files by their trailing folders.
-    ``uncounted`` are changed files past ``MAX_CHANGED_FILES`` or outside the app DIA reads: listed, but without line counts.
+    ``uncounted`` are changed files past ``MAX_CHANGED_FILES`` or outside the applications DIA reads: listed, but without line counts.
     """
     latest = next((r for r in reversed(reports) if r["kind"] in COVERAGE and r["role"] == "candidate"),
                   None)
@@ -262,25 +262,29 @@ def change_coverage(changed: dict[str, set[int]], reports: list[dict[str, Any]],
             "not_in_report": sum(1 for row in rows if row.get("note") == "not in the coverage report")}
 
 
-def routes_not_compared(routes: list[dict[str, Any]], tests: list[Any], compared: list[str]) -> list[str]:
-    """Routes of the change that no test reaches whose class or file ran on both versions (``compared``)."""
+def routes_not_compared(report: dict[str, Any], apps: list[Any], compared: list[str]) -> list[str]:
+    """Routes of the change that no test reaches whose class or file ran on both versions (``compared``). Only tests
+    of the route's own application (``AppTests``) count: another one's may answer the route with a mock."""
     from bootstrap.ranking import _tested
+    from regression.changed_apps import in_app
 
     parts = {part.lower() for owner in compared for part in re.split(r"[\\/.:\s]+", owner) if part}
-    out = []
-    for route in routes:
-        reaching = _tested(route.get("path") or "", route.get("handler_path") or "", tests)
-        if route.get("path") and not any(file.rsplit("/", 1)[-1].split(".", 1)[0].lower() in parts for file in reaching):
-            out.append(f"{route.get('method')} {route['path']}")
-    return list(dict.fromkeys(out))
+    reached = set()
+    for app in apps:
+        for route in in_app(report, app.folder).get("routes") or []:
+            reaching = _tested(route.get("path") or "", route.get("handler_path") or "", app.tests)
+            if any(file.rsplit("/", 1)[-1].split(".", 1)[0].lower() in parts for file in reaching):
+                reached.add((route.get("method"), route.get("path")))
+    return list(dict.fromkeys(f"{route.get('method')} {route['path']}" for route in report.get("routes") or []
+                              if route.get("path") and (route.get("method"), route["path"]) not in reached))
 
 
-def tests_to_run(report: dict[str, Any], tests: list[Any], changed_files: set[str],
-                 consumers: list[dict[str, Any]] | None = None, links: Any = None) -> list[dict[str, Any]]:
-    """Existing tests to run for this change: the impact engine's tests, plus tests whose paths reach a changed
-    route or that import a changed file; with ``links`` (``bootstrap.links.SourceLinks``), tests whose code leads to a
-    changed file through other files; with ``consumers`` (``crossapp.consumer_views``), the front ends' tests
-    that mock or call a changed route and the tests of the pages that call it."""
+def tests_to_run(report: dict[str, Any], apps: list[Any], changed_files: set[str],
+                 consumers: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Existing tests to run for this change, files named from the repository's root: the impact engine's tests, plus,
+    in each of ``apps`` (``regression.changed_apps.AppTests``), tests whose paths reach a changed route, that import a
+    changed file, or whose code leads to one through other files; with ``consumers`` (``crossapp.consumer_views``), the
+    front ends' tests that mock or call a changed route and the tests of the pages that call it."""
     from bootstrap.links import through
     from bootstrap.ranking import _tested, names_file
 
@@ -288,19 +292,23 @@ def tests_to_run(report: dict[str, Any], tests: list[Any], changed_files: set[st
     for row in report.get("tests") or []:
         if row.get("path"):
             found.setdefault(row["path"], set()).add("the impact walk reaches it from a changed symbol")
-    for route in report.get("routes") or []:
-        for file in _tested(route.get("path") or "", route.get("handler_path") or "", tests):
-            found.setdefault(file, set()).add(f"reaches {route.get('method')} {route.get('path')}")
-    for test in tests:
-        for file in changed_files:
-            if file != test.file and any(names_file(reference, file) for reference in test.references):
-                found.setdefault(test.file, set()).add(f"imports {file}")
     distance: dict[str, int] = {}
-    for file in sorted(changed_files) if links is not None else ():
-        for test, between in links.reach(file).tests.items():
-            distance[test] = min(distance.get(test, len(between)), len(between))
-            if f"imports {file}" not in found.get(test, ()):
-                found.setdefault(test, set()).add(through(between, file))
+    for app in apps:
+        for route in report.get("routes") or []:
+            handler = str(route.get("handler_path") or "")
+            for file in _tested(route.get("path") or "", handler[len(app.folder):] if handler.startswith(app.folder) else "", app.tests):
+                found.setdefault(app.folder + file, set()).add(f"reaches {route.get('method')} {route.get('path')}")
+        inside = {file: file[len(app.folder):] for file in sorted(changed_files) if file.startswith(app.folder)}
+        for test in app.tests:
+            for file, local in inside.items():
+                if local != test.file and any(names_file(reference, local) for reference in test.references):
+                    found.setdefault(app.folder + test.file, set()).add(f"imports {file}")
+        for file, local in inside.items() if app.links is not None else ():
+            for test, between in app.links.reach(local).tests.items():
+                name = app.folder + test
+                distance[name] = min(distance.get(name, len(between)), len(between))
+                if f"imports {file}" not in found.get(name, ()):
+                    found.setdefault(name, set()).add(through([app.folder + step for step in between], file))
     nearest = sorted(found.items(), key=lambda item: (distance.get(item[0], 0), item[0]))
     rows = [{"file": file, "why": sorted(why)} for file, why in nearest]
     if consumers:

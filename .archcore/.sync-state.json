@@ -1311,6 +1311,11 @@
       "source": "test-bootstrapper/test-readiness.spec.md",
       "target": "test-bootstrapper/legacy-test-bootstrapper.spec.md",
       "type": "extends"
+    },
+    {
+      "source": "test-bootstrapper/test-readiness.spec.md",
+      "target": "regression/changed-apps-are-read.adr.md",
+      "type": "implements"
     }
   ]
 }

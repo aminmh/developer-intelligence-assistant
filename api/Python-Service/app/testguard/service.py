@@ -12,12 +12,14 @@ import io
 import logging
 import zipfile
 from contextlib import ExitStack
+from dataclasses import dataclass
 from typing import Any
 
 from regression.behavior_links import link_behavior
+from regression.changed_apps import sha_of
 from testguard.compare import (
     Change, compare_coverage_ignores, compare_snapshots, compare_tests, compare_thresholds, counts,
-    sort_findings,
+    finding_id, sort_findings,
 )
 from testguard.config import snapshot_owner, thresholds
 
@@ -58,6 +60,30 @@ def change_from_report(report: dict[str, Any], tests: list[Any]) -> Change:
 def check_contexts(base: Any, candidate: Any, report: dict[str, Any], *, tests: list[Any] | None = None,
                    registry: Any = None, crossapp: Any = None) -> dict[str, Any]:
     """``test_changes`` for two ``RevisionContext``s and the report's static evidence."""
+    return _section([_compared(base, candidate, report, tests=tests, registry=registry)], report, crossapp)
+
+
+@dataclass
+class _Compared:
+    """What the weakened-test check found in one application."""
+
+    findings: list[dict[str, Any]]
+    gaps: list[dict[str, Any]]
+    base_tests: int
+    cases: list[Any]                    # the candidate's ``TestCaseRecord``s
+
+    def from_root(self, folder: str, several: bool) -> "_Compared":
+        """Files named from the repository's root. With several applications a finding's id names its folder too, as
+        two of them may have a test of the same name in a file of the same name."""
+        from regression.changed_apps import from_root
+
+        findings = [{**row, "file": folder + row["file"], **({"id": finding_id(folder, row["id"])} if several and folder else {})}
+                    for row in self.findings]
+        return _Compared(findings, [{**gap, "file": folder + gap["file"] if gap["file"] else ""} for gap in self.gaps],
+                         self.base_tests, [from_root(case, folder) for case in self.cases])
+
+
+def _compared(base: Any, candidate: Any, report: dict[str, Any], *, tests: list[Any] | None, registry: Any) -> _Compared:
     from agent.core.capability import Capability
     from agent.core.records import CoverageIgnoreRecord, TestCaseRecord, TestFileGapRecord, TestRecord
     from agent.core.evidence import collect_capabilities
@@ -89,6 +115,12 @@ def check_contexts(base: Any, candidate: Any, report: dict[str, Any], *, tests: 
         *compare_snapshots(snapshots, change),
         *compare_coverage_ignores(of(old, CoverageIgnoreRecord), ignores_after, change),
     ]
+    return _Compared(findings, _gaps(new, cases_after, of(new, TestFileGapRecord), tests), len(of(old, TestCaseRecord)), cases_after)
+
+
+def _section(apps: list[_Compared], report: dict[str, Any], crossapp: Any) -> dict[str, Any]:
+    findings = [finding for app in apps for finding in app.findings]
+    cases_after = [case for app in apps for case in app.cases]
     cross_app = None
     if crossapp is not None:      # this project's test mocks against the back end it calls (clauses 33-36)
         try:
@@ -99,8 +131,8 @@ def check_contexts(base: Any, candidate: Any, report: dict[str, Any], *, tests: 
             cross_app = {"state": "unavailable", "reason": "The back end could not be read to compare test mocks."}
     findings = sort_findings(findings)
     return {"state": "done", "findings": findings, "counts": counts(findings), "cross_app": cross_app,
-            "gaps": _gaps(new, cases_after, of(new, TestFileGapRecord), tests),
-            "tests": {"base": len(of(old, TestCaseRecord)), "candidate": len(cases_after)},
+            "gaps": [gap for app in apps for gap in app.gaps][:MAX_GAPS],
+            "tests": {"base": sum(app.base_tests for app in apps), "candidate": len(cases_after)},
             "base_revision_id": report.get("base_revision_id"),
             "candidate_revision_id": report.get("candidate_revision_id")}
 
@@ -110,21 +142,23 @@ def _names(archive: bytes) -> list[str]:
         return [info.filename for info in bundle.infolist() if not info.is_dir()]
 
 
-def _sha(revision: Any) -> str | None:
-    """The archive digest stored PHP facts are keyed by, so an indexed revision's facts are reused."""
-    return (getattr(revision, "snapshot", None) or {}).get("archive_sha256")
-
-
 def check_revisions(base: Any, candidate: Any, report: dict[str, Any], *, tests: list[Any] | None = None,
                     registry: Any = None, crossapp: Any = None) -> dict[str, Any]:
-    """``test_changes`` for two loaded revisions (``archive_loader`` each), as the regression check runs it."""
-    from agent.core.evidence import archive_context
+    """``test_changes`` for two loaded revisions (``archive_loader`` each), as the regression check runs it: every
+    application that holds a changed file, each compared with its own tests. ``tests`` are the candidate's
+    ``test_conventions`` of those applications, files named from the repository's root."""
+    from regression.changed_apps import changed_apps, from_app, in_app, open_apps, unwrapped
 
     base_archive, candidate_archive = base.archive_loader(), candidate.archive_loader()
+    apps = changed_apps(base_archive, candidate_archive)
+    report = unwrapped(report, apps.wrapper)
     with ExitStack() as stack:
-        old = stack.enter_context(archive_context(base_archive, _names(base_archive), _sha(base)))
-        new = stack.enter_context(archive_context(candidate_archive, _names(candidate_archive), _sha(candidate)))
-        return check_contexts(old, new, report, tests=tests, registry=registry, crossapp=crossapp)
+        old = stack.enter_context(open_apps(base_archive, apps, sha_of(base)))
+        new = stack.enter_context(open_apps(candidate_archive, apps, sha_of(candidate)))
+        found = [_compared(old[folder], new[folder], in_app(report, folder), registry=registry,
+                           tests=None if tests is None else from_app(tests, folder, apps.folders)).from_root(folder, len(apps.folders) > 1)
+                 for folder in apps.folders]
+    return _section(found, report, crossapp)
 
 
 _CASES: dict[tuple[str, str], tuple[list[Any], list[Any]]] = {}   # a revision never changes, so its tests can be kept
@@ -160,7 +194,7 @@ def _read_records(project_id: str, revision_id: str, *, loader: Any = None,
         from regression.service import _load_revision as loader
     revision = loader(project_id, revision_id)
     archive = revision.archive_loader()
-    with archive_context(archive, _names(archive), _sha(revision)) as context:
+    with archive_context(archive, _names(archive), sha_of(revision)) as context:
         collected = collect_capabilities(context, {Capability.TEST_ASSERTIONS, Capability.TEST_CONVENTIONS}, registry)
     return ([r for r in collected[Capability.TEST_ASSERTIONS].records if isinstance(r, TestCaseRecord)],
             [r for r in collected[Capability.TEST_CONVENTIONS].records if isinstance(r, TestRecord)])

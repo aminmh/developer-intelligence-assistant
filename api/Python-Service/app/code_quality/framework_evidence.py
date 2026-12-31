@@ -150,7 +150,18 @@ def run_on_archive(archive_data: bytes, files: list[str], archive_sha256: str | 
     if not checks:
         return [], {"checks": [], "capabilities": [], "framework_versions": []}
     with archive_context(archive_data, files, archive_sha256) as context:
-        return run_framework_checks(context, checks, registry, settings)
+        findings, coverage = run_framework_checks(context, checks, registry, settings)
+        return from_archive_root(findings, context), coverage
+
+
+def from_archive_root(rows: list[dict[str, Any]], context: Any) -> list[dict[str, Any]]:
+    """Rows whose ``file`` is named from the archive's root, as the assessment's inventory names it. Plugins name
+    files from the application's folder."""
+    if context.root_prefix:
+        for row in rows:
+            if (file := f"{context.root_prefix}{row.get('file')}") in context.archive_names:
+                row["file"] = file
+    return rows
 
 
 def language_records(archive_data: bytes, files: list[str], languages: Any, archive_sha256: str | None = None,
@@ -201,7 +212,7 @@ def language_records(archive_data: bytes, files: list[str], languages: Any, arch
                     continue
                 checks.append({"language": plugin.name, "finding": row, "summary": summary})
             try:
-                facts = context.facts(plugin.name)
+                facts = context.archive_facts(plugin.name)      # the inventory names files from the archive's root
             except Exception as exc:  # noqa: BLE001 — a failed facts export leaves the language without sites
                 logger.warning("language facts for %s unavailable: %s", plugin.name, exc)
                 facts = None

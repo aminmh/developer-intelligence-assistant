@@ -209,7 +209,7 @@ def test_framework_context_goes_into_probe_prompts(tmp_path):
     seen = []
     result = replay_service.generate(store, "pizza", check["check_id"], hints=lambda *_: [], model_call=model,
                                      docs=lambda *args: seen.append(args) or block)
-    assert seen == [("pizza", "rev_b", PROBE_DOCS_TOPIC)]  # the candidate's version: probes run against both
+    assert [args[:3] for args in seen] == [("pizza", "rev_b", PROBE_DOCS_TOPIC)]  # the candidate's version: probes run against both
     assert result["documentation"] == ["https://github.com/laravel/docs/blob/12.x/routing.md:3"]
 
     def broken(*_):

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+from contextlib import nullcontext
 from typing import Any, Callable
 
 from knowledge.cache import KnowledgeCache, cache_key
@@ -23,16 +24,17 @@ class KnowledgeRequestError(ValueError):
 
 # --- installed versions (clauses 1-2, failure clause 5) -------------------------------------------------
 
-def installed_packages(archive: bytes, registry: Any = None) -> tuple[list[Any], list[str]]:
+def installed_packages(archive: bytes, registry: Any = None, *, context: Any = None) -> tuple[list[Any], list[str]]:
     """``INSTALLED_PACKAGES`` records of a revision, and reasons when a plugin could not read its lockfile.
 
     Lockfiles outside ``vendor/`` and ``node_modules/`` are extracted by ``archive_context``; the
-    installed packages themselves are never extracted.
+    installed packages themselves are never extracted. ``context`` is one application's ``RevisionContext``; without
+    it the archive's main application is read.
     """
     from agent.core.capability import Capability
     from agent.core.evidence import archive_context, collect_capabilities
 
-    with archive_context(archive, []) as context:
+    with nullcontext(context) if context is not None else archive_context(archive, []) as context:
         collection = collect_capabilities(context, {Capability.INSTALLED_PACKAGES}, registry)[Capability.INSTALLED_PACKAGES]
     reasons = [gap["reason"] for gap in collection.gaps]
     if not collection.detected:
@@ -40,12 +42,12 @@ def installed_packages(archive: bytes, registry: Any = None) -> tuple[list[Any],
     return list(collection.records), reasons
 
 
-def doc_sources(archive: bytes, registry: Any = None) -> list[Any]:
-    """``DOC_SOURCES`` records of the frameworks detected in a revision."""
+def doc_sources(archive: bytes, registry: Any = None, *, context: Any = None) -> list[Any]:
+    """``DOC_SOURCES`` records of the frameworks detected in a revision, or in one application's ``context`` of it."""
     from agent.core.capability import Capability
     from agent.core.evidence import archive_context, collect_capabilities
 
-    with archive_context(archive, []) as context:
+    with nullcontext(context) if context is not None else archive_context(archive, []) as context:
         return list(collect_capabilities(context, {Capability.DOC_SOURCES}, registry)[Capability.DOC_SOURCES].records)
 
 
