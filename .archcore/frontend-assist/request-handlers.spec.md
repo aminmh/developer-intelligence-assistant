@@ -26,6 +26,7 @@ Not covered: what the handler calls (services, queries), and routes registered a
 4. WHEN a method is in none of the project's files, the answer MUST give the class's own place, or no file when the class is not in the project.
 5. WHEN several routes match, the one with the most equal segments MUST win.
 6. WHEN a value the front end fills in stands where the route has fixed text, when several handlers fit equally well, or when the address names a host, the answer MUST be marked `possible`, with at most three.
+6a. WHEN the only fitting routes are in Laravel route files whose loader could not be followed, the answer MUST be marked `possible` with `reason` `assumed_route_file`. A route whose loader was followed and that fits as well MUST win.
 7. WHEN no route matches, the answer MUST leave the request out.
 8. The web server MUST leave out back ends the caller cannot read, and MUST give their number without their names.
 

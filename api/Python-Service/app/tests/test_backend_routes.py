@@ -368,3 +368,17 @@ def test_symfony_annotation_arguments_are_read_without_regexes():
         ["/api/ping"], {"name": "ping", "methods": ["GET", "POST"]})
     assert annotation_arguments('path="/a,b", methods="PUT"') == ([], {"path": "/a,b", "methods": "PUT"})
     assert annotation_arguments("") == ([], {})
+
+
+def test_assumed_route_files_are_named_in_the_notes(tmp_path):
+    root = write(tmp_path, {
+        "composer.json": json.dumps({"require": {"laravel/framework": "^12.0"}}),
+        "app/Providers/RouteServiceProvider.php": (
+            "<?php\nnamespace App\\Providers;\nuse Illuminate\\Support\\Facades\\Route;\nclass RouteServiceProvider {\n"
+            "    public function boot(string $type) {\n        Route::group([], base_path(sprintf('routes/%s.base.php', $type)));\n"
+            "        Route::middleware('web')->group(base_path('routes/pages.php'));\n    }\n}\n"),
+        "routes/pages.php": "<?php\nRoute::get('/home', 'HomeController@index');\n",
+        "routes/api.base.php": "<?php\nRoute::prefix('api')->group(function () { Route::get('songs', 'SongController@index'); });\n"})
+    result = backend_routes(root)
+    assert {route["path"]: route.get("load") for route in result["routes"]} == {"/home": None, "/api/songs": "assumed"}
+    assert len(result["notes"]) == 1 and "routes/api.base.php" in result["notes"][0] and "pages.php" not in result["notes"][0]

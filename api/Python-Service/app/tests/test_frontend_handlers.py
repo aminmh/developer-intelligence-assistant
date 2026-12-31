@@ -187,3 +187,12 @@ def test_source_is_the_handlers_own_lines_without_secrets(tmp_path, monkeypatch)
     assert len(store_["source"].splitlines()) == 200 and store_["source_truncated"] and "#[Deprecated]" in store_["source"]
     assert "not where its code ends" in handlers.handler_source(tmp_path, "routes/web.php", None)["source_missing"]
     assert "not in the indexed commit" in handlers.handler_source(tmp_path / "api", "../secret.txt", [1, 2])["source_missing"]
+
+
+def test_a_route_of_an_assumed_file_is_only_possible():
+    assumed = {**route("GET", "/api/songs", "Songs@index"), "load": "assumed"}
+    found = match_handlers("GET", "/api/songs", [assumed])
+    assert [(item["handler"], item["possible"], item["reason"]) for item in found] == [("Songs@index", True, "assumed_route_file")]
+    # A traced route that fits as well is the answer, and is certain.
+    found = match_handlers("GET", "/api/songs", [assumed, route("GET", "/api/songs", "Tracks@index")])
+    assert [item["handler"] for item in found] == ["Tracks@index"] and "possible" not in found[0] and "reason" not in found[0]

@@ -84,7 +84,8 @@ def _laravel_routes(root: Path, on_facts: Any = None) -> list[dict[str, Any]] | 
                 continue
             routes.append({"method": ANY_METHOD if method == "ANY" else method, "path": record.path or "/",
                            "action": action, "file": record.file, "line": record.line or None,
-                           "api": record.file.endswith("routes/api.php") or "api" in record.middleware})
+                           "api": record.file.endswith("routes/api.php") or "api" in record.middleware,
+                           **({"load": "assumed"} if record.load == "assumed" else {})})
     return routes
 
 
@@ -137,6 +138,16 @@ _PHP_READERS = {"laravel": _laravel_routes, "symfony": _symfony_routes}   # thes
 
 
 # ── entry points ─────────────────────────────────────────────────────────────
+
+def _assumed_note(routes: list[dict[str, Any]]) -> str | None:
+    """What is not known about routes whose file nothing DIA can follow loads."""
+    files = sorted({route["file"] for route in routes if route.get("load") == "assumed"})
+    if not files:
+        return None
+    named = ", ".join(files[:5]) + (f" and {len(files) - 5} more" if len(files) > 5 else "")
+    return (f"How the application loads {named} could not be followed. The routes there were read as written: a prefix or "
+            "middleware added where the file is loaded is missing.")
+
 
 def _plugin_routes(root: Path) -> dict[str, Any] | None:
     """Routes from any framework plugin that provides ``route_analysis`` (Python frameworks today), read
@@ -233,6 +244,8 @@ def backend_routes(root: str | Path, *, on_facts: Any = None, application: tuple
     routes = sorted(unique.values(), key=lambda route: (route["path"], route["method"]))[:MAX_ROUTES]
     if not routes:
         notes.append("No routes were found in the project's route files.")
+    if note := _assumed_note(routes):
+        notes.append(note)
     # ``root`` is the application folder the route files are relative to; code drift reads handlers from it.
     return {"framework": framework, "routes": routes, "notes": notes, "root": str(base)}
 

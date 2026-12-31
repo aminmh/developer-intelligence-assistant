@@ -9,7 +9,12 @@ Route files are found the way Laravel loads them: ``bootstrap/app.php``
 in ``bootstrap/app.php`` or a service provider (``then:`` closures,
 ``RouteServiceProvider``), and ``require``/``include`` inside route files. With none
 of these, ``routes/web.php`` (``web``) and ``routes/api.php`` (``/api``, ``api``) are
-assumed. Group attributes (``prefix``, ``middleware``, ``withoutMiddleware``,
+assumed. When one of these loads a file whose path is built at run time (in a helper, or
+in a loop over ``glob()``), it may be any file under ``routes/`` that nothing else
+reaches: those are read as they are written, and their routes get ``load="assumed"``,
+because a prefix or middleware set where the file is loaded is not known. Without such
+a loader, a file that nothing reaches is dead code and gives no routes.
+Group attributes (``prefix``, ``middleware``, ``withoutMiddleware``,
 ``name``, ``controller``, ``namespace``, ``Route::group([...])``) apply to the
 routes inside; verbs, ``match``, ``any``, ``view``, ``redirect``, ``resource`` /
 ``apiResource`` (nested, ``only`` / ``except``) and ``resources`` define them.
@@ -34,6 +39,8 @@ DEFAULT_CONTROLLER_NAMESPACE = "App\\Http\\Controllers"
 _VERBS = {"get": "GET", "post": "POST", "put": "PUT", "patch": "PATCH", "delete": "DELETE", "options": "OPTIONS"}
 _GET_ONLY = {"view", "redirect", "permanentRedirect"}
 _PROVIDER_PREFIXES = ("app/Providers/", "bootstrap/")
+_ROUTE_FOLDER = "routes/"
+TRACED, ASSUMED = "traced", "assumed"                       # RouteRecord.load
 
 
 @dataclass(frozen=True)
@@ -215,14 +222,16 @@ def _modify(routes: list[dict[str, Any]], name: str, args: list[dict[str, Any]],
 
 
 class _RouteFileReader:
-    def __init__(self, facts: PhpFacts) -> None:
+    def __init__(self, facts: PhpFacts, load: str = TRACED, skip: frozenset[str] = frozenset()) -> None:
         self.facts = facts
+        self.load, self.skip = load, skip                      # skip: files another reader has read
         self.records: dict[tuple[str, str], RouteRecord] = {}   # (method, path) → route
         self.loaded: set[str] = set()
+        self.unfollowed = False                                # a loader names a file by a path built at run time
 
     def read(self, path: str, base: GroupAttributes, stack: tuple[str, ...] = (), routes_only: bool = False) -> None:
         """Every route defined in ``path`` (and the files it loads) under ``base`` attributes."""
-        if path in stack or self.facts.file(path) is None:
+        if path in stack or path in self.skip or self.facts.file(path) is None:
             return
         stack = (*stack, path)
         if not routes_only:
@@ -248,6 +257,8 @@ class _RouteFileReader:
             target = file_argument(include.get("path"), path)
             if target:
                 self.read(target, attributes_inside(include.get("parent")), stack)
+            else:
+                self.unfollowed = True
 
     def _chain(self, call: dict[str, Any], outer: GroupAttributes, path: str,
                stack: tuple[str, ...]) -> tuple[GroupAttributes, list[dict[str, Any]]]:
@@ -263,12 +274,15 @@ class _RouteFileReader:
             if name == "group":
                 first = argument(args, 0)
                 target = first
-                if literal_items(first) and argument(args, 1) is not None:
+                written_out = isinstance(first, dict) and isinstance(first.get("array"), list)      # also ``[]``
+                if written_out and argument(args, 1) is not None:
                     attrs, target = _apply_options(attrs, first, self.facts), argument(args, 1)
                 if not (isinstance(target, dict) and target.get("closure")):
                     file = file_argument(target, path)
                     if file:
                         self.read(file, attrs, stack)
+                    else:
+                        self.unfollowed = True
                 return attrs, []
             defined = _define(name, args, attrs, self.facts)
             if defined is not None:
@@ -287,7 +301,8 @@ class _RouteFileReader:
             name = route.get("name")
             record = RouteRecord(framework=FRAMEWORK, methods=tuple(route["methods"]), path=join(attrs.prefix, route["uri"]),
                                  handler=route.get("handler"), file=path, line=route["line"],
-                                 name=(attrs.name + name) if name else None, middleware=tuple(dict.fromkeys(middleware)))
+                                 name=(attrs.name + name) if name else None, middleware=tuple(dict.fromkeys(middleware)),
+                                 load=self.load)
             for method in record.methods:
                 old = self.records.get((method, record.path))
                 if old is not None and old is not record:  # a later definition replaces that method only
@@ -322,6 +337,34 @@ def _with_routing(facts: PhpFacts) -> list[tuple[str, GroupAttributes]]:
     return entries
 
 
+def _assumed_routes(facts: PhpFacts, traced: _RouteFileReader) -> list[RouteRecord]:
+    """Routes of the files under ``routes/`` that ``traced`` did not reach, except those it already has. Empty when it
+    could follow every loader: then nothing loads those files."""
+    if not traced.unfollowed:
+        return []
+    done = frozenset(traced.loaded)
+    left = sorted(path for path in (str(file.get("path", "")) for file in facts.files())
+                  if path.startswith(_ROUTE_FOLDER) and path.endswith(".php") and path not in done)
+    reaches: dict[str, set[str]] = {}
+    for path in left:
+        alone = _RouteFileReader(facts, skip=done)
+        alone.read(path, GroupAttributes())
+        reaches[path] = alone.loaded
+    # A file that another of them loads is read there, with the attributes that one gives it. Files that only load each
+    # other are left for the second round.
+    reader = _RouteFileReader(facts, ASSUMED, done)
+    first = [path for path in left if not any(path in reaches[other] for other in left if other != path)]
+    for path in [*first, *left]:
+        if path not in reader.loaded:
+            reader.read(path, GroupAttributes())
+    kept = []
+    for record in reader.routes():
+        methods = tuple(method for method in record.methods if (method, record.path) not in traced.records)
+        if methods:
+            kept.append(record if methods == record.methods else replace(record, methods=methods))
+    return kept
+
+
 def provide_routes(context: RevisionContext, facts: PhpFacts) -> list[RouteRecord]:
     reader = _RouteFileReader(facts)
     for path, attrs in _with_routing(facts):
@@ -334,7 +377,7 @@ def provide_routes(context: RevisionContext, facts: PhpFacts) -> list[RouteRecor
     if not reader.loaded:
         reader.read("routes/web.php", GroupAttributes(middleware=("web",)))
         reader.read("routes/api.php", GroupAttributes(prefix="/api", middleware=("api",)))
-    return reader.routes()
+    return sorted([*reader.routes(), *_assumed_routes(facts, reader)], key=lambda r: (r.path, r.methods, r.handler or ""))
 
 
 def route_table(records: Iterable[RouteRecord]) -> list[dict[str, Any]]:
@@ -346,5 +389,6 @@ def route_table(records: Iterable[RouteRecord]) -> list[dict[str, Any]]:
             rows.append({"method": method, "uri": record.path,
                          "action": (f"{owner}@{action}" if action != "__invoke" else owner) if record.handler else "closure",
                          "name": record.name, "middleware": list(record.middleware), "file": record.file,
-                         "line": record.line, "source": "facts"})
+                         "line": record.line, "source": "facts",
+                         **({"load": ASSUMED} if record.load == ASSUMED else {})})
     return rows

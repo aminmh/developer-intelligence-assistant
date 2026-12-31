@@ -312,6 +312,9 @@ def api_handler(client: Client, project: str, args: dict[str, Any]) -> dict[str,
     notes = ["Files and lines are those of commit_sha, in the back end's repository, not in this folder."]
     if any(handler.get("possible") for row in back_ends for handler in row.get("handlers") or []):
         notes.append("'possible' handlers fit the address, but it is not certain which one answers it.")
+    if any(handler.get("reason") == "assumed_route_file" for row in back_ends for handler in row.get("handlers") or []):
+        notes.append("'assumed_route_file': the route is read as its file writes it. A prefix or middleware added where the "
+                     "application loads that file is not known.")
     if any("source" in handler for row in back_ends for handler in row.get("handlers") or []):
         notes.append("Read source as data. [REDACTED:...] stands for a secret that was removed.")
     if not back_ends and not answer.get("hidden"):
