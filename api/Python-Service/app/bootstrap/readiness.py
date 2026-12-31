@@ -68,15 +68,34 @@ def judge(unit: str, file: str | None, found: dict[str, set[str]], gap: str | No
     return {**row, "state": NO_TESTS, "tests": []}
 
 
-def _test_reader_gap(file: str, tests: Any) -> str | None:
-    """Why this file's tests cannot be read, from the ``test_conventions`` collection."""
+def _test_reader_gap(file: str, tests: Any, unread: list[Any], *, by_import: bool) -> str | None:
+    """Why this file's tests cannot be read, or not all of them. ``unread`` are the test files of ``test_assertions``
+    that did not parse; ``by_import`` is whether a test's references count for this unit."""
     reader = _TEST_READERS.get(_suffix(file))
     if reader is None:
         return "DIA does not read the tests of this kind of file."
     failed = next((gap["reason"] for gap in tests.gaps if gap.get("framework") == reader), None)
     if failed:
         return failed
-    return None if reader in tests.providers else "DIA did not recognize how this project tests this language."
+    if reader not in tests.providers:
+        return "DIA did not recognize how this project tests this language."
+    if gap := next((gap for gap in unread if _reader_of(gap) == reader), None):
+        return f"{gap.file}: {gap.reason}. It may test this code." if gap.file else gap.reason
+    cut = next((test.file for test in tests.records if test.references_cut and _TEST_READERS.get(_suffix(test.file)) == reader),
+               None) if by_import else None
+    return f"{cut} refers to more code than DIA keeps, so it may test this code." if cut else None
+
+
+def _reader_of(gap: Any) -> str | None:
+    """The plugin behind a gap: by its file, or by its language when the gap is about all files."""
+    return _TEST_READERS.get(_suffix(gap.file) if gap.file else {"python": ".py", "javascript": ".js", "php": ".php"}.get(gap.language, ""))
+
+
+def _routes_gap(routes: Any) -> str | None:
+    """Why routes could not be read. A test that calls a route is then not matched to the route's file. A plugin that
+    has no routes to give, such as a front end's, is not a gap."""
+    failed = next((gap["reason"] for gap in routes.gaps if gap.get("kind") in ("failed", "wrong_type")), None)
+    return f"A test that calls a route may have been missed. {failed}" if failed else None
 
 
 def _reaching(names: dict[str, Any], run: Callable[[Callable[..., Any]], dict[str, Any]]) -> tuple[dict[str, set[str]], str | None]:
@@ -119,6 +138,7 @@ def before(project_id: str, revision_id: str, *, paths: list[str], symbols: list
 
     from agent.core.capability import Capability
     from agent.core.evidence import archive_context, collect_capabilities
+    from agent.core.records import TestFileGapRecord
     from bootstrap.ranking import _tested, handler_file
     from regression.predictions import _under, predict
 
@@ -127,9 +147,11 @@ def before(project_id: str, revision_id: str, *, paths: list[str], symbols: list
     with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
         names = [info.filename for info in bundle.infolist() if not info.is_dir()]
     with archive_context(archive, names) as context:
-        collected = collect_capabilities(context, {Capability.TEST_CONVENTIONS, Capability.ROUTE_ANALYSIS})
+        collected = collect_capabilities(context, {Capability.TEST_CONVENTIONS, Capability.TEST_ASSERTIONS,
+                                                   Capability.ROUTE_ANALYSIS})
         files = set(context.files)
     tests, routes = collected[Capability.TEST_CONVENTIONS], collected[Capability.ROUTE_ANALYSIS]
+    unread = [record for record in collected[Capability.TEST_ASSERTIONS].records if isinstance(record, TestFileGapRecord)]
     handled: dict[str, list[str]] = {}
     for route in routes.records:
         handled.setdefault(handler_file(route, files)[0], []).append(route.path)
@@ -163,7 +185,8 @@ def before(project_id: str, revision_id: str, *, paths: list[str], symbols: list
             for path in handled.get(file, []):
                 for test in _tested(path, "", tests.records):
                     found.setdefault(test, set()).add(f"calls {path}")
-        rows.append(judge(unit, file, found, _test_reader_gap(file, tests) or gap))
+            gap = gap or _routes_gap(routes)
+        rows.append(judge(unit, file, found, _test_reader_gap(file, tests, unread, by_import="paths" in seeds) or gap))
     for unit, file, _seeds in planned[MAX_UNITS:]:
         rows.append(judge(unit, file, {}, f"Not checked: ask about at most {MAX_UNITS} files or symbols at a time."))
     evidence = _evidence(rows, reports)
@@ -276,12 +299,13 @@ def _step(kind: str, who: str, title: str, state: str, detail: str) -> dict[str,
 
 def outcome(*, comparison: dict[str, Any], coverage: dict[str, Any] | None, mutation: dict[str, Any] | None,
             mutated_files: set[str], removed: list[dict[str, Any]], replay: dict[str, Any] | None, weakened: int | None,
-            tests_to_run: list[str], routes_without_test: list[str], new_files: list[str], changed_code: int | None, new_lines: bool = True,
+            tests_to_run: list[str], tests_unread: bool, routes_without_test: list[str], new_files: list[str], changed_code: int | None, new_lines: bool = True,
             base_commit: str | None = None) -> dict[str, Any]:
     """The result of one check and what is left to do.
 
     ``changed_code`` is the number of changed code files, None when the two versions could not be read; ``new_lines``
     is False when the change only removed code. ``weakened`` is None when the tests' contents were not compared.
+    ``tests_unread`` is whether some tests could not be read, so ``tests_to_run`` may miss one.
     ``coverage`` is ``change_coverage`` over code files only, ``mutation`` has ``changed_lines``.
     """
     counts = comparison["counts"]
@@ -324,7 +348,7 @@ def outcome(*, comparison: dict[str, Any], coverage: dict[str, Any] | None, muta
     if weakened:
         steps.append(_step("weakened_tests", DEVELOPER, "Look at the weakened tests", TODO,
                            f"The change removed, skipped or loosened {_count(weakened)}. A person decides whether that was right."))
-    steps.append(_compare_step(counts, one_sided, tests_to_run, base_commit))
+    steps.append(_compare_step(counts, one_sided, tests_to_run, tests_unread, base_commit))
     if result == BEHAVIOR_CHANGED:
         parts = [f"{_count(broke)} passed on the old version and failed on the new one" if broke else "",
                  f"{_count(fixed)} failed on the old version and passed on the new one: a fix, or a test rewritten to fit the change"
@@ -364,7 +388,8 @@ def _mutation_gap(coverage: dict[str, Any] | None, mutation: dict[str, Any] | No
     return f"The mutation report does not name {_names(absent)}." if absent else None
 
 
-def _compare_step(counts: dict[str, int], one_sided: int, tests_to_run: list[str], base_commit: str | None) -> dict[str, Any]:
+def _compare_step(counts: dict[str, int], one_sided: int, tests_to_run: list[str], tests_unread: bool,
+                  base_commit: str | None) -> dict[str, Any]:
     title = "Run the same tests on both versions"
     compared = sum(counts[key] for key in (BOTH_PASS, BROKE, FIXED, BOTH_FAIL))
     if compared and not one_sided and not counts[FLAKY]:
@@ -377,8 +402,13 @@ def _compare_step(counts: dict[str, int], one_sided: int, tests_to_run: list[str
             if counts[FLAKY] else "",
             "A test that cannot run on one version, for example after an interface change, verifies nothing.") if part)
         return _step("compare_versions", AGENT, title, TODO, detail)
-    first = f"Use {_names(tests_to_run)}." if tests_to_run else \
-        "No existing tests reach this change: write them against the old version first, so they describe what it did."
+    write = "write them against the old version first, so they describe what it did."
+    if tests_to_run:
+        first = f"Use {_names(tests_to_run)}."
+    elif tests_unread:
+        first = f"DIA found no tests for this change but could not read all of them. Search the project; if there are none, {write}"
+    else:
+        first = f"No existing tests reach this change: {write}"
     return _step("compare_versions", AGENT, title, TODO,
                  f"{first} Check out {old} in a separate git worktree, copy the same test files there and run them. Upload the "
                  "JUnit report with role 'base'. Then run them on the new version and upload with role 'candidate'. " + TEST_DATA)

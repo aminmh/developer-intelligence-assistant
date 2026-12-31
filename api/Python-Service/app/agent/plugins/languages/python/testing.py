@@ -76,18 +76,18 @@ def provide_tests(context: RevisionContext, facts: PythonFacts) -> list[TestReco
         functions = [n for n in module.tree.body
                      if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test")]
         if functions:
-            references = [ref for fn in functions for ref in _references(facts, module, fn)]
+            kept = tuple(dict.fromkeys([*(ref for fn in functions for ref in _references(facts, module, fn)), *imports]))
             records.append(TestRecord(framework="pytest", file=module.path, test_class=module.name,
                                       methods=tuple(fn.name for fn in functions),
-                                      references=tuple(dict.fromkeys([*references, *imports]))[:MAX_REFERENCES]))
+                                      references=kept[:MAX_REFERENCES], references_cut=len(kept) > MAX_REFERENCES))
         for cls in (n for n in module.tree.body if isinstance(n, ast.ClassDef)):
             runner = _is_test_case(cls, module)
             if runner is None:
                 continue
             methods = tuple(n.name for n in cls.body
                             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test"))
-            references = _references(facts, module, cls)
+            kept = tuple(dict.fromkeys([*_references(facts, module, cls), *imports]))
             records.append(TestRecord(framework=runner, file=module.path, test_class=f"{module.name}.{cls.name}",
                                       methods=methods,
-                                      references=tuple(dict.fromkeys([*references, *imports]))[:MAX_REFERENCES]))
+                                      references=kept[:MAX_REFERENCES], references_cut=len(kept) > MAX_REFERENCES))
     return records

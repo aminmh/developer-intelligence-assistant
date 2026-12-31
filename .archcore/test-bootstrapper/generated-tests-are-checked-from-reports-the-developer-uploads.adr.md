@@ -30,4 +30,4 @@ The legacy test bootstrapper (@.archcore/test-bootstrapper/implement-legacy-test
 - Verification is only as fresh as the last upload. The report shows the upload time and revision.
 - Uploaded reports are untrusted input: size limits, XML parsing without external entities, and no paths outside the bundle.
 - Implemented 2026-12-19 in @api/Python-Service/app/bootstrap/reports.py and verify.py: JUnit, Cobertura, Clover, lcov, and mutation JSON (Stryker's schema, Infection's JSON log, mutmut's export-cicd-stats). A generated test is matched by the bundle name in its class, file or (for node:test) suite.
-- Proposed on 2026-12-19 to reconcile the bootstrapper's verification step with the no-execution rule. Status stays `draft` until the user accepts it.
+- Proposed on 2026-12-19 to reconcile the bootstrapper's verification step with the no-execution rule.

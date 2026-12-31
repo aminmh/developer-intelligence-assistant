@@ -6,11 +6,12 @@ tags:
   - "regression"
   - "code-quality"
   - "frontend"
+surface: behavior
 ---
 
 ## Purpose & Scope
 
-Normative for the legacy test bootstrapper: help a developer put tests around an app that has none, so they can change it safely. It extends the regression check (@.archcore/regression/regression-check.spec.md), which records a baseline over HTTP, replays it and writes characterization tests, with three parts: a ranked answer to "where do I test first", characterization support for PHP, Python and JavaScript apps (back ends and front ends), and a check of generated tests from the reports the developer's own run writes. Dependents: the "Tests" tab of Code Quality (where to test first, verify the tests), the "Regression check" tab (test downloads), the `/test-priorities` and `/reports` routes.
+Normative for the legacy test bootstrapper: help a developer put tests around an app that has none, so they can change it safely. It extends the regression check (@.archcore/regression/regression-check.spec.md), which records a baseline over HTTP, replays it and writes characterization tests, with three parts: a ranked answer to "where do I test first", characterization support for PHP, Python and JavaScript apps (back ends and front ends), and a check of generated tests from the reports the developer's own run writes. Dependents: the "Tests" tab of Code Quality (where to test first, test downloads, verify the tests), the `/test-priorities` and `/reports` routes.
 
 Covered: ranking routes, pages and files by risk; framework capabilities for Laravel, Symfony, Django, Flask, FastAPI, Express, NestJS, Next.js and the Angular, React and Vue front ends; Playwright page tests; parsing uploaded JUnit, coverage and mutation reports; per-test verdicts; change coverage; existing tests to run for a change.
 

@@ -117,6 +117,77 @@ def test_what_dia_cannot_see_is_unknown_and_never_no_tests():
     assert _states(_ask(symbols=["Nowhere::at_all"])) == {"Nowhere::at_all": "unknown"}
 
 
+BROKEN = "from app.mail import send\n\n\ndef test_send(:\n    assert send(1) == 1\n"
+
+
+def _facts_of(monkeypatch, files):
+    """PHP facts as the PHP command-line tool exports them; the tool itself is not installed everywhere."""
+    from agent.core import revision
+    from agent.core.facts import PHP_FACTS_SCHEMA, PhpFacts
+
+    monkeypatch.setattr(revision, "_default_loader", lambda _context: lambda language: PhpFacts(
+        {"schema": PHP_FACTS_SCHEMA, "files": files}) if language == "php" else None)
+
+
+def test_a_test_file_dia_could_not_read_is_unknown_and_named():
+    row = _ask(["app/mail.py"], repo={**REPO, "tests/test_mail.py": BROKEN})["units"][0]
+    assert row["state"] == "unknown" and "tests/test_mail.py: does not parse" in row["reason"]
+    # The same for a symbol: the broken file is not in the call graph either.
+    assert _states(_ask(symbols=["app.mail.send"], repo={**REPO, "tests/test_mail.py": BROKEN})) == {"app.mail.send": "unknown"}
+    # A test that was found decides, and a broken file that is not a test hides none.
+    assert _states(_ask(["app/prices.py"], repo={**REPO, "tests/test_mail.py": BROKEN})) == {"app/prices.py": "tested"}
+    assert _states(_ask(["app/mail.py"], repo={**REPO, "app/old.py": "def x(:\n"})) == {"app/mail.py": "no_tests_found"}
+
+
+def test_an_unread_javascript_test_speaks_for_javascript_only():
+    repo = {**REPO, "package.json": '{"name": "shop", "devDependencies": {"jest": "29.0.0"}}', "web/cart.js": "export const a = 1;\n",
+            "web/mail.test.js": "test('sends', () => { expect(( });\n"}
+    script, python = _ask(["web/cart.js", "app/mail.py"], repo=repo)["units"]
+    assert script["state"] == "unknown" and script["reason"].startswith("web/mail.test.js: has syntax")
+    assert python["state"] == "no_tests_found"
+
+
+def test_a_test_with_more_references_than_dia_keeps_is_unknown():
+    many = {f"app/m{n}.py": f"def f{n}():\n    pass\n" for n in range(301)}
+    wide = "".join(f"from app.m{n} import f{n}\n" for n in range(301)) + "\n\ndef test_all():\n    pass\n"
+    row = _ask(["app/mail.py"], repo={**REPO, **many, "tests/test_wide.py": wide})["units"][0]
+    assert row["state"] == "unknown" and row["reason"].startswith("tests/test_wide.py refers to more code")
+    fits = wide.replace("from app.m300 import f300\n", "")
+    assert _states(_ask(["app/mail.py"], repo={**REPO, **many, "tests/test_wide.py": fits})) == {"app/mail.py": "no_tests_found"}
+
+
+def _pest(path, *classes):
+    call = {"kind": "function", "name": "it", "args": [{"value": "works"}], "line": 1, "id": 1}
+    named = {"kind": "function", "name": "expect", "args": [{"value": {"class": name}} for name in classes], "line": 2, "id": 2}
+    return {"path": path, "classes": [], "calls": [call, named]}
+
+
+def test_php_tests_are_read_past_400_files_and_a_broken_or_cut_one_is_unknown(monkeypatch):
+    repo = {"composer.json": '{"require": {"php": "^8.2"}}', "app/Mail.php": "<?php\nnamespace App;\nclass Mail {}\n"}
+    files = [_pest(f"tests/Feature/T{n:03}Test.php", "App\\Cart") for n in range(400)]
+    ask = lambda rows: (_facts_of(monkeypatch, rows), _ask(["app/Mail.php"], repo=repo, impact=_graph()))[1]["units"][0]  # noqa: E731
+    seen = ask([*files, _pest("tests/Feature/ZMailTest.php", "App\\Mail")])
+    assert seen["state"] == "tested" and seen["tests"][0]["file"] == "tests/Feature/ZMailTest.php"
+    broken = ask([{"path": "tests/MailTest.php", "parse_error": {"message": "Syntax error, line 3"}}])
+    assert broken["state"] == "unknown" and "tests/MailTest.php: does not parse: Syntax error" in broken["reason"]
+    cut = ask([_pest("tests/WideTest.php", *(f"App\\C{n}" for n in range(301)))])
+    assert cut["state"] == "unknown" and "tests/WideTest.php refers to more code" in cut["reason"]
+
+
+def test_routes_that_could_not_be_read_are_a_gap_and_a_plugin_without_routes_is_not(monkeypatch):
+    from agent.core import evidence
+    from agent.core.capability import Capability
+
+    collect = evidence.collect_capabilities
+    for kind, state in (("failed", "unknown"), ("not_provided", "no_tests_found")):
+        def with_gap(*args, kind=kind):
+            found = collect(*args)
+            found[Capability.ROUTE_ANALYSIS].gaps.append({"framework": "flask", "kind": kind, "reason": "Flask failed."})
+            return found
+        monkeypatch.setattr(evidence, "collect_capabilities", with_gap)
+        assert _ask(["app/mail.py"])["units"][0]["state"] == state, kind
+
+
 def test_symbols_folders_new_files_and_documents():
     assert _states(_ask(symbols=["total"], impact=_graph({"app.prices.total": ["tests/test_prices.py"]}))) == {"total": "tested"}
     # An import speaks for the file, not for one function of it.
@@ -284,6 +355,10 @@ def test_without_tests_the_first_step_is_to_write_them_against_the_old_version(t
     step = _after(tmp_path / "a", candidate=bare)["next_steps"][0]
     assert step["kind"] == "compare_versions" and "write them against the old version first" in step["detail"]
     assert "bbbbbbbbbbbb" in step["detail"] and "git worktree" in step["detail"]
+    gap = {"state": "done", "findings": [], "gaps": [{"language": "python", "file": "tests/test_x.py", "reason": "does not parse"}]}
+    unread = _after(tmp_path / "d", candidate=bare, section=False, test_changes=gap)["next_steps"][0]["detail"]
+    assert "could not read all of them" in unread and "write them against the old version first" in unread
+    assert "No existing tests" not in unread
     existing = _after(tmp_path / "b")["next_steps"][0]
     assert "tests/test_prices.py" in existing["detail"]
     new = _after(tmp_path / "c", candidate={**CHANGED, "app/coupons.py": "def apply():\n    return 1\n"})

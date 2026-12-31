@@ -97,6 +97,7 @@ class TestRecord:
     methods: tuple[str, ...]
     references: tuple[str, ...] = ()   # symbols or route paths the tests call
     notes: tuple[str, ...] = ()        # e.g. "disables tenant filter"
+    references_cut: bool = False       # it refers to more than ``references`` holds
 
 
 @dataclass(frozen=True)

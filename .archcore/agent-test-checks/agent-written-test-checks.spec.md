@@ -6,6 +6,7 @@ tags:
   - "regression"
   - "release"
   - "agent-tools"
+surface: behavior
 ---
 
 ## Purpose & Scope
@@ -125,8 +126,8 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 5-16: test_testguard.py: one test per signal, with a base and candidate fixture per runner
 - 17-20: test_regression_findings.py -k test_integrity; the web copy of clauses 18-19 (@web/src/components/regression/testChanges.ts): web/tests/testChanges.test.ts
 - 22-26, 29, 31: test_agent_testing_tools.py
-- 27-28: web/tests/ideRoutes.test.ts (test tools)
-- 30, F5: ide/mcp/test/adapter.test.ts
+- 27-28: web/tests/ideTestToolRoutes.test.ts
+- 30, F5: `python3 -m unittest ide/mcp/test_dia_mcp.py`
 - 32-43, F6-F7: test_testguard_crossapp.py: msw, module_mock, mock_adapter, shapes, pairing, addresses_match, drift_against, check_step, stale_mocks, escalation, window, targets, files_no_route
 
 ## Clarifications

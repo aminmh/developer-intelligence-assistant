@@ -1,5 +1,5 @@
 ---
-title: "Front-End Test Mocks Are Checked Against the Back End DIA Indexes, and Fixtures Come From Its Recordings"
+title: "Front-End Test Mocks Are Checked Against the Back End DIA Indexes"
 status: accepted
 tags:
   - "frontend"

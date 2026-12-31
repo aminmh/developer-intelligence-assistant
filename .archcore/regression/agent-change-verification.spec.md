@@ -10,7 +10,7 @@ tags:
 
 Normative for verifying one change a coding agent made: DIA compares a candidate revision with its base, checks it against the agent's declared intent and uploaded test results, and returns one verdict with evidence. It is the regression check (@.archcore/regression/regression-check.spec.md) packaged for agents, per @docs/Agent-Independent Engineering Intelligence Platform.md §3.5, §10 (`validate_changes`) and Phase 8.
 
-Dependents: coding agents through the MCP server (@.archcore/regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md); the web Regression view.
+Dependents: coding agents through the MCP server (@.archcore/regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md); the Tests tab of Code Quality.
 
 Covered: verification requests, intent and predicted impact, verdicts, test results, provenance, the HTTP and MCP surface.
 

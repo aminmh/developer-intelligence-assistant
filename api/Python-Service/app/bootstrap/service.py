@@ -310,6 +310,7 @@ def _outcome(report: dict[str, Any], change: Change, uploaded: list[dict[str, An
         removed=removed_unverified(change.removed, uploaded), replay=report.get("replay"),
         weakened=weakened if section.get("state") == "done" else None,
         tests_to_run=[row["file"] for row in verified["tests_to_run"]],
+        tests_unread=section.get("state") != "done" or bool(section.get("gaps")) or any(t.references_cut for t in change.tests),
         routes_without_test=routes_not_compared(report.get("routes") or [], change.tests, verified["comparison"]["compared"]),
         new_files=change.added, new_lines=bool(lines), changed_code=len(change.code) if change.read else None, base_commit=change.base_commit)
 

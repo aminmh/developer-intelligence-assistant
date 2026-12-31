@@ -70,8 +70,9 @@ def provide_tests(context: RevisionContext, facts: JsFacts) -> list[TestRecord]:
                         references.append(url)
                         break
         imports = [imported.path for imported in module.imports.values() if imported.path]
+        kept = tuple(dict.fromkeys([*references, *imports]))
         if names or references:
             records.append(TestRecord(framework=runner(module), file=module.path, test_class=module.path,
                                       methods=tuple(names),
-                                      references=tuple(dict.fromkeys([*references, *imports]))[:MAX_REFERENCES]))
+                                      references=kept[:MAX_REFERENCES], references_cut=len(kept) > MAX_REFERENCES))
     return records

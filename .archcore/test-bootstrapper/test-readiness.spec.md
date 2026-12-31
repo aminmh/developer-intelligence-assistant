@@ -17,7 +17,7 @@ Covered: the tool `test_readiness`, the comparison of any test across both versi
 
 - @api/Python-Service/app/bootstrap/readiness.py: `before`, `outcome`. @api/Python-Service/app/bootstrap/verify.py: `compare_tests`, `removed_unverified`. @api/Python-Service/app/bootstrap/ranking.py: `names_file`.
 - Tool `test_readiness` (read only) in @api/Python-Service/app/agent_tools/testing.py: `paths`, `symbols`, `reports` before a change; `check_id` or `base_revision_id` after it. The MCP adapter @ide/mcp/dia_mcp.py adds `report_paths`.
-- `GET …/checks/{id}/verification` also returns `comparison`, `result`, `reasons`, `unverified`, `next_steps`.
+- `GET /projects/{id}/regression-checks/{check}/verification` also returns `comparison`, `result`, `reasons`, `unverified`, `next_steps`.
 - @web/src/components/regression/NextSteps.vue on the Tests tab; needs the module `test-checks`.
 - `pre-edit` mode of @ide/mcp/hooks/dia_hooks.py.
 
@@ -39,7 +39,7 @@ After a change:
 9. WHEN the result is `no_difference_found`, the service MUST hold all evidence listed under Constraints.
 10. WHEN neither clause 8 nor clause 9 applies, the result MUST be `not_verified` with the reasons and the unchecked lines.
 11. WHEN a check is read, the service MUST return the next steps in order, each with who does it and whether it is done.
-12. WHEN no existing test reaches the change, the first step MUST tell the agent to write tests against the old version first.
+12. WHEN no existing test reaches the change and no report compares the versions, the step that compares them MUST tell the agent to write tests against the old version first.
 13. WHEN a changed route has no test that ran on both versions, the service MUST suggest replay as an optional developer step.
 
 Hook:
