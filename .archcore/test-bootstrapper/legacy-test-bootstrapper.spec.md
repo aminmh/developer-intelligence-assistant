@@ -6,11 +6,12 @@ tags:
   - "regression"
   - "code-quality"
   - "frontend"
+surface: behavior
 ---
 
 ## Purpose & Scope
 
-Normative for the legacy test bootstrapper: help a developer put tests around an app that has none, so they can change it safely. It extends the regression check (@.archcore/regression/regression-check.spec.md), which records a baseline over HTTP, replays it and writes characterization tests, with three parts: a ranked answer to "where do I test first", characterization support for PHP, Python and JavaScript apps (back ends and front ends), and a check of generated tests from the reports the developer's own run writes. Dependents: the "Tests" tab of Code Quality (where to test first, verify the tests), the "Regression check" tab (test downloads), the `/test-priorities` and `/reports` routes.
+Normative for the legacy test bootstrapper: help a developer put tests around an app that has none, so they can change it safely. It extends the regression check (@.archcore/regression/regression-check.spec.md), which records a baseline over HTTP, replays it and writes characterization tests, with three parts: a ranked answer to "where do I test first", characterization support for PHP, Python and JavaScript apps (back ends and front ends), and a check of generated tests from the reports the developer's own run writes. Dependents: the "Tests" tab of Code Quality (where to test first, test downloads, verify the tests), the `/test-priorities` and `/reports` routes.
 
 Covered: ranking routes, pages and files by risk; framework capabilities for Laravel, Symfony, Django, Flask, FastAPI, Express, NestJS, Next.js and the Angular, React and Vue front ends; Playwright page tests; parsing uploaded JUnit, coverage and mutation reports; per-test verdicts; change coverage; existing tests to run for a change.
 
@@ -84,7 +85,9 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 
 ## Clarifications
 
+- 2026-12-31: verification also returns a comparison of every test across both versions, a result and next steps (@.archcore/test-bootstrapper/test-readiness.spec.md). The match between a test and a file (clauses 1 and 21) now follows PHP class names and Python names imported from a module; before, it missed both.
 - 2026-12-19: the user asked for the whole feature for PHP, JavaScript and Python. Choices: JavaScript covers Express, NestJS, Next.js API routes and front ends; Sentry feeds ranking only; change frequency comes from Git history.
 - 2026-12-24: where to test first and verify the tests moved from the Regression check tab to the Tests tab, at the user's request.
 - 2026-12-25: accepted at the review of the Tests tab. That review found two gaps, fixed with it: changes over 300 files were cut without a note, and the dev server ports sat in the core instead of the front-end plugin.
 - 2026-12-30: the regression check moved onto the Tests tab, at the user's request. Verify the tests now sits next to the test download, under Replay & tests.
+- 2026-12-31: the user found mutation testing missing from the page. Verify the tests now always shows it (@web/src/components/regression/MutationTesting.vue): how to get a report, and the survivors on changed lines. Survivors of a base run are not matched to the change, because their line numbers belong to the base version.

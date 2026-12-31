@@ -235,7 +235,6 @@ modules:
     requires: []
     uses:
       frontend: [api_contracts.store, projects.frontend.service]
-      runtime: [telemetry.runtime]
       test-checks: [testguard.service]
     packages:
       - agent_tools.regression

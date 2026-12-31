@@ -30,4 +30,4 @@ Decided by the user on 2026-12-04 ("MCP over IDE tokens").
 
 - One new client package (the MCP server) to version and distribute, beside the VS Code extension under `ide/`.
 - The IDE API gains write routes for verification and test results, guarded by token kind and the owner's project role.
-- Agents get the same evidence and policy as the web UI and the release gate, so DIA, not the agent, judges the agent's work.
+- Agents get the same evidence and policy as the web UI, so DIA, not the agent, judges the agent's work.

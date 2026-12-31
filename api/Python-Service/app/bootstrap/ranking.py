@@ -91,16 +91,38 @@ def _reaches(route_path: str, reference: str) -> bool:
     return reference.startswith("/") and reaches(route_path, reference)
 
 
+def names_file(reference: str, file: str) -> bool:
+    """Whether what a test refers to (a file, a dotted Python name, a PHP class) is defined in ``file``."""
+    if not file or not reference or reference.startswith("/"):
+        return False
+    if reference == file:
+        return True
+    parts = file.rsplit(".", 1)[0].split("/")
+    if file.endswith(".php") and "/" not in reference:
+        # PSR-4: the first namespace segment stands for a source folder, the rest mirrors the folders below it.
+        name = reference.lstrip("\\").split("\\")
+        below = name[1:]
+        if parts == name or not below or parts[-len(below):] != below:
+            return parts == name
+        root = parts[:-len(below)]
+        return not root or root[-1] == name[0] or root[-1][:1].islower()
+    if file.endswith(".py") and "/" not in reference:
+        # ``app.prices``, or a name in it: ``app.prices.total``, ``app.prices.Cart.total``.
+        name = reference.split(".")
+        package = parts[-1] == "__init__"
+        module = parts[:-1] if package else parts
+        if len(module) > 1 and name[-len(module):] == module:
+            return True
+        for taken in range(len(name), max(0, len(name) - (1 if package else 3)), -1):
+            if module[-taken:] == name[:taken] and (taken > 1 or len(module) == 1 or module[:-1] == ["src"]):
+                return True
+    return False
+
+
 def _tested(path: str, file: str, tests: list[Any]) -> list[str]:
-    """Test files that reach a route by its path, or import its handler's file or module."""
-    module = re.sub(r"\.(py|php|[cm]?[jt]sx?)$", "", file).replace("/", ".")
-    found = []
-    for test in tests:
-        for reference in test.references:
-            if _reaches(path, reference) or reference == file or (module and reference.endswith(module)):
-                found.append(test.file)
-                break
-    return found
+    """Test files that reach a route by its path, or refer to its handler's file, module or class."""
+    return list(dict.fromkeys(test.file for test in tests
+                              if any(_reaches(path, reference) or names_file(reference, file) for reference in test.references)))
 
 
 def _scale(value: float, top: float) -> float:

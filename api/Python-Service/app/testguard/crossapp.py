@@ -6,13 +6,12 @@ Failure 6-7; @.archcore/agent-test-checks/front-end-mocks-are-checked-against-th
 - The consumer window: the consumer revisions that were newest when the provider's base and candidate revisions
   were indexed.
 - Mock drift: each front-end mock's shape against the contract version the consumer attachment resolves to
-  (``confirmed``), or, with no contract, against the provider's newest baseline recording (``probable``).
+  (``confirmed``). Without a contract, mocks are not compared.
 - Escalation of ``expectation_changed`` on a provider route by what the consumer does with it.
 """
 
 from __future__ import annotations
 
-import json
 from typing import Any, Callable
 
 from modules.registry import why_off
@@ -59,42 +58,6 @@ def match_operation(method: str, address: str, operations: list[dict[str, Any]])
                   if (method in ("*", "") or str(op.get("method", "")).upper() in (method, "ANY", "*"))
                   and path_matches(address, str(op.get("path", "")))]
     return max(candidates, key=lambda op: route_fit(address, op["path"]), default=None)
-
-
-# --- what the provider sends: recordings (clause 36) ------------------------------------------------------
-
-def recorded_responses(project_id: str, *, store: Any, recordings: Any) -> list[dict[str, Any]]:
-    """The newest recorded baseline's responses: method, route template, status, content type and body bytes."""
-    for baseline in store.list_baselines(project_id):           # newest first
-        run = store.latest_run(project_id, baseline["baseline_id"], "baseline")
-        if not run:
-            continue
-        out = []
-        for probe in store.get_probes(project_id, baseline["baseline_id"]):
-            record = recordings.load(project_id, baseline["baseline_id"], run["run_id"], probe["probe_id"], 1)
-            if not record or record.get("status") is None:
-                continue
-            headers = {str(k).lower(): v for k, v in (record.get("headers") or {}).items()}
-            out.append({"method": str(probe.get("method") or "GET").upper(),
-                        "path": probe.get("template") or probe.get("path") or "",
-                        "status": record["status"], "content_type": headers.get("content-type", ""),
-                        "body": record.get("body"), "baseline_id": baseline["baseline_id"],
-                        "recorded_at": run.get("finished_at")})
-        return out
-    return []
-
-
-def body_shape(body: bytes | None) -> dict[str, str] | None:
-    """The shape of a recorded JSON body, as mocks record theirs; None when it is not JSON."""
-    from agent.plugins.languages.javascript.mocks import json_shape
-
-    if not body:
-        return None
-    try:
-        value = json.loads(body)
-    except ValueError:
-        return None
-    return dict(json_shape(value).result())
 
 
 # --- mock drift (clauses 35-36, Failure 7) -----------------------------------------------------------------
@@ -164,33 +127,17 @@ def _against_schema(shape: dict[str, str], schema: Any, schemas: dict[str, Any])
     return problems
 
 
-def _against_recording(shape: dict[str, str], recorded: dict[str, str]) -> list[str]:
-    problems = []
-    for path, kind in sorted(shape.items()):
-        if path not in recorded:
-            # Only where the recording shows that object's fields: an empty recorded list tells nothing.
-            parent = path.rsplit(".", 1)[0] if "." in path else ""
-            if not parent or any(other.startswith(parent + ".") for other in recorded):
-                problems.append(f"{path} is not in the recorded response")
-            continue
-        if kind != "unknown" and recorded[path] != kind and "null" not in (kind, recorded[path]):
-            problems.append(f"{path} is {kind}, the recording has {recorded[path]}")
-    return problems
-
-
 def _describe(mock: Any) -> str:
     fields = ", ".join(f"{path}: {kind}" for path, kind in mock.shape[:8])
     return f"{mock.source} {mock.method} {mock.address or mock.client} → {mock.status or '?'} {{{fields}}}"
 
 
 def mock_drift(cases: list[Any], *, calls: list[dict[str, Any]], other: dict[str, Any],
-               model: dict[str, Any] | None = None, recorded: list[dict[str, Any]] | None = None
-               ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(``mock_drift`` findings, unresolved mocks). With ``model`` (the contract version the consumer resolves to)
-    findings are confirmed; with only ``recorded`` responses they are probable."""
+               model: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(``mock_drift`` findings, unresolved mocks) against ``model``, the contract version the consumer resolves to."""
     from api_contracts.conformance import ContractIndex, _status_declared, match_calls, response_schema
 
-    from testguard.compare import CONFIRMED, PROBABLE
+    from testguard.compare import CONFIRMED
 
     resolved: list[tuple[Any, Any, str, str]] = []
     unresolved: list[dict[str, Any]] = []
@@ -204,43 +151,25 @@ def mock_drift(cases: list[Any], *, calls: list[dict[str, Any]], other: dict[str
                 continue
             resolved.append((case, mock, *where))
     findings: list[dict[str, Any]] = []
-    if model is not None:
-        index = ContractIndex(model)
-        pseudo = [{"id": i, "method": method if method != "*" else "GET", "url": address}
-                  for i, (_c, _m, method, address) in enumerate(resolved)]
-        matched, _prefix = match_calls(index, pseudo)
-        for i, (case, mock, method, address) in enumerate(resolved):
-            path, key = matched.get(i, (None, None))
-            if key is None and path is not None and method == "*":
-                key = next(iter(index.paths[path].values()), None)
-            if key is None:
-                continue
-            operation = model["operations"][key]
-            problems = []
-            if mock.status is not None and not _status_declared(operation.get("responses") or {}, mock.status):
-                problems.append(f"status {mock.status} is not a documented response")
-            schema = response_schema(operation) if (mock.status or 200) < 300 else None
-            if schema is not None and mock.shape:
-                problems += _against_schema(dict(mock.shape), schema, model.get("schemas") or {})
-            if problems:
-                findings.append(_drift(case, mock, key, problems, other, CONFIRMED, "contract"))
-    elif recorded:
-        for case, mock, method, address in resolved:
-            matches = [r for r in recorded if path_matches(address, r["path"])
-                       and (method == "*" or r["method"] == method)]
-            if not matches:
-                continue
-            best = max(matches, key=lambda r: (route_fit(address, r["path"]), r["status"] == mock.status))
-            problems = []
-            statuses = {r["status"] for r in matches if r["method"] == best["method"] and r["path"] == best["path"]}
-            if mock.status is not None and 200 <= mock.status < 300 and statuses and not any(200 <= s < 300 for s in statuses):
-                problems.append(f"status {mock.status}, the recording answered {sorted(statuses)}")
-            shape = body_shape(best["body"])
-            if shape is not None and mock.shape and 200 <= (mock.status or 200) < 300:
-                problems += _against_recording(dict(mock.shape), shape)
-            if problems:
-                findings.append(_drift(case, mock, f"{best['method']} {best['path']}", problems, other, PROBABLE,
-                                       "recording"))
+    index = ContractIndex(model)
+    pseudo = [{"id": i, "method": method if method != "*" else "GET", "url": address}
+              for i, (_c, _m, method, address) in enumerate(resolved)]
+    matched, _prefix = match_calls(index, pseudo)
+    for i, (case, mock, method, address) in enumerate(resolved):
+        path, key = matched.get(i, (None, None))
+        if key is None and path is not None and method == "*":
+            key = next(iter(index.paths[path].values()), None)
+        if key is None:
+            continue
+        operation = model["operations"][key]
+        problems = []
+        if mock.status is not None and not _status_declared(operation.get("responses") or {}, mock.status):
+            problems.append(f"status {mock.status} is not a documented response")
+        schema = response_schema(operation) if (mock.status or 200) < 300 else None
+        if schema is not None and mock.shape:
+            problems += _against_schema(dict(mock.shape), schema, model.get("schemas") or {})
+        if problems:
+            findings.append(_drift(case, mock, key, problems, other, CONFIRMED, "contract"))
     return findings, unresolved
 
 
@@ -260,12 +189,11 @@ def _drift(case: Any, mock: Any, operation: str, problems: list[str], other: dic
 # --- the consumer side of a regression check (clauses 33, 35-36, Failure 6) --------------------------------
 
 def consumer_checks(project_id: str, revision_id: str | None, *, contracts: Any = None, registry: Any = None,
-                    regression_store: Any = None, recordings: Any = None,
                     ui_map_loader: Any = None) -> Callable[[list[Any]], tuple[list[dict[str, Any]], dict[str, Any]]]:
     """A step for the weakened-test check of a consumer revision: its test mocks against each provider."""
 
     def run(cases: list[Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        nonlocal contracts, registry, regression_store, recordings, ui_map_loader
+        nonlocal contracts, registry, ui_map_loader
         if off := why_off("frontend"):
             return [], skipped(f"Test mocks were not compared with a back end. {off}")
         if contracts is None:
@@ -308,21 +236,10 @@ def consumer_checks(project_id: str, revision_id: str | None, *, contracts: Any 
                 compared.append({**other, "matched_by": CONTRACT, "state": "done", "against": "contract",
                                  "contract_version_id": version["version_id"]})
             else:
-                if regression_store is None:
-                    from regression.store import RegressionStore
-                    regression_store = RegressionStore()
-                if recordings is None:
-                    from regression.recordings import Recordings
-                    recordings = Recordings()
-                recorded = recorded_responses(partner.project_id, store=regression_store, recordings=recordings)
-                if not recorded:
-                    compared.append({**other, "matched_by": MATCHED_BY_PATH, "state": "skipped",
-                                     "reason": "The provider has no recorded baseline to compare mocks with."})
-                    continue
-                rows, unresolved = mock_drift(cases, calls=calls, recorded=recorded,
-                                              other={**other, "baseline_id": recorded[0]["baseline_id"]})
-                compared.append({**other, "matched_by": MATCHED_BY_PATH, "state": "done", "against": "recording",
-                                 "baseline_id": recorded[0]["baseline_id"]})
+                compared.append({**other, "matched_by": MATCHED_BY_PATH, "state": "skipped",
+                                 "reason": "No API contract links the two projects, so mocks have nothing to be "
+                                           "compared with. Attach the provider's contract to this project."})
+                continue
             findings += rows
         return findings, {"state": "done", "providers": compared, "unresolved_mocks": unresolved[:50],
                           "reason": ""}
@@ -642,5 +559,5 @@ def consumer_tests_to_run(views: list[dict[str, Any]], routes: list[dict[str, An
     return rows
 
 
-__all__ = ["body_shape", "consumer_window", "match_operation",
-           "consumer_checks", "consumer_tests_to_run", "consumer_views", "escalate", "mock_address", "mock_drift", "old_fields", "newest_ready", "provider_checks", "route_usage", "recorded_responses", "skipped"]
+__all__ = ["consumer_window", "match_operation",
+           "consumer_checks", "consumer_tests_to_run", "consumer_views", "escalate", "mock_address", "mock_drift", "old_fields", "newest_ready", "provider_checks", "route_usage", "skipped"]

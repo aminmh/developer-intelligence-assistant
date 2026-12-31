@@ -2,7 +2,9 @@
 
 - ``priorities``: where to test first on one revision (spec clauses 1-6).
 - ``verification``: what uploaded reports say about a regression check's generated tests, the change's coverage,
-  and which existing tests to run for the change (spec clauses 12-22).
+  which existing tests to run for the change (spec clauses 12-22), and the result with its next steps
+  (@.archcore/test-bootstrapper/test-readiness.spec.md).
+- ``readiness``: whether tests cover code that is about to change (the same spec).
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import io
 import zipfile
 from contextlib import ExitStack
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from bootstrap import reports as report_formats
@@ -171,23 +174,57 @@ def list_reports(store: Any, project_id: str, check_id: str) -> list[dict[str, A
     return [_brief(report) for report in store.reports(project_id, check_id)]
 
 
-def _changed(project_id: str, check: dict[str, Any], loader: Callable[[str, str], Any],
-             reports: list[dict[str, Any]]) -> tuple[dict[str, set[int]], list[str], list[Any]]:
-    """Changed candidate lines per file, the changed files past the limit, and the candidate's tests
-    (``test_conventions``). Files the uploaded reports name come first, so the limit drops the least."""
-    from agent.core.capability import Capability
-    from bootstrap.verify import MAX_CHANGED_FILES, MAX_FILE_BYTES, changed_lines, reported_files
-    from agent.core.evidence import archive_context, collect_capabilities
+@dataclass
+class Change:
+    """What differs between a check's two versions."""
 
-    base = loader(project_id, check["base_revision_id"]).archive_loader()
+    lines: dict[str, set[int]] = field(default_factory=dict)      # changed candidate lines per file
+    uncounted: list[str] = field(default_factory=list)            # changed files past the limit
+    tests: list[Any] = field(default_factory=list)                # the candidate's ``test_conventions``
+    files: set[str] = field(default_factory=set)                  # files of both versions
+    code: set[str] = field(default_factory=set)                   # changed files that can change behavior
+    added: list[str] = field(default_factory=list)                # code files the base does not have
+    removed: dict[str, set[int]] = field(default_factory=dict)    # base code lines with nothing in their place
+    base_commit: str | None = None
+    links: Any = None                                             # the candidate's ``bootstrap.links.SourceLinks``
+    links_failed: bool = False                                    # a language's imports could not be read
+    outside: list[str] = field(default_factory=list)              # changed code outside the app DIA reads, from the root
+    app: str = ""                                                 # that app's folder; "" for the whole repository
+    read: bool = False                                            # False when the sources could not be read
+
+
+def _changed(project_id: str, check: dict[str, Any], loader: Callable[[str, str], Any],
+             reports: list[dict[str, Any]]) -> Change:
+    """The change's lines and tests. Files the uploaded reports name come first, so the limit drops the least."""
+    from agent.core.capability import Capability
+    from bootstrap.links import build
+    from bootstrap.readiness import is_code
+    from bootstrap.verify import MAX_CHANGED_FILES, MAX_FILE_BYTES, changed_lines, removed_lines, reported_files
+    from agent.core.evidence import archive_context, collect_capabilities
+    from regression.roles import GENERATED, TEST, role_for
+
+    before_change = loader(project_id, check["base_revision_id"])
+    base = before_change.archive_loader()
     candidate = loader(project_id, check["candidate_revision_id"]).archive_loader()
     changed: dict[str, set[int]] = {}
     uncounted: list[str] = []
     with ExitStack() as stack:
         old = stack.enter_context(archive_context(base, _names(base)))
         new = stack.enter_context(archive_context(candidate, _names(candidate)))
-        tests = list(collect_capabilities(new, {Capability.TEST_CONVENTIONS})[Capability.TEST_CONVENTIONS].records)
+        collected = collect_capabilities(new, {Capability.TEST_CONVENTIONS, Capability.CODE_ROLES, Capability.ROUTE_ANALYSIS,
+                                               Capability.SOURCE_LINKS})
+        tests = list(collected[Capability.TEST_CONVENTIONS].records)
+        roles, prefix = collected[Capability.CODE_ROLES].records, getattr(new, "root_prefix", "")
         old_files = set(old.files)
+        linked = collected[Capability.SOURCE_LINKS]
+        links = build(linked.records, tests, collected[Capability.ROUTE_ANALYSIS].records, set(new.files))
+
+        def code(path: str) -> bool:
+            return is_code(path) and role_for(path, roles, prefix)[0] not in (TEST, GENERATED)
+
+        removed = {path: gone for path in sorted(old_files - set(new.files)) if code(path)
+                   if (gone := removed_lines(old.read_text(path, MAX_FILE_BYTES), None))}
+        outside = [path for path in _changed_outside(base, candidate, prefix) if code(path)]
         named = reported_files(reports, set(new.files))
         for path in sorted(new.files, key=lambda file: (file not in named, file)):
             after = new.read_text(path, MAX_FILE_BYTES)
@@ -200,7 +237,29 @@ def _changed(project_id: str, check: dict[str, Any], loader: Callable[[str, str]
             lines = changed_lines(before, after)
             if lines:
                 changed[path] = lines
-    return changed, uncounted, tests
+            if before is not None and code(path) and (gone := removed_lines(before, after)):
+                removed[path] = gone
+        uncounted += outside
+        touched = {path for path in [*changed, *uncounted] if code(path)}
+    snapshot = getattr(before_change, "snapshot", None) or {}
+    return Change(lines=changed, uncounted=uncounted, tests=tests, files=old_files | set(new.files),
+                  code=touched | set(removed), added=sorted(touched - old_files - (set(outside) & set(_names(base)))), removed=removed,
+                  base_commit=snapshot.get("commit_sha"), links=links,
+                  outside=outside, app=prefix.rstrip("/"),
+                  links_failed=any(gap.get("kind") in ("failed", "wrong_type") for gap in linked.gaps), read=True)
+
+
+def _changed_outside(base: bytes, candidate: bytes, prefix: str) -> list[str]:
+    """Changed files outside the app folder the plugins read: nothing else here sees them."""
+    import io
+    import zipfile
+
+    if not prefix:
+        return []
+    checksums = [{info.filename: info.CRC for info in zipfile.ZipFile(io.BytesIO(archive)).infolist() if not info.is_dir()}
+                 for archive in (base, candidate)]
+    return sorted(path for path in {*checksums[0], *checksums[1]}
+                  if not path.startswith(prefix) and checksums[0].get(path) != checksums[1].get(path))
 
 
 def _survivors_on(changed: dict[str, set[int]], survivors: list[dict[str, Any]]) -> dict[str, Any]:
@@ -218,7 +277,7 @@ def _survivors_on(changed: dict[str, set[int]], survivors: list[dict[str, Any]])
 
 def verification(store: Any, project_id: str, check_id: str, *, loader: Callable[[str, str], Any] | None = None,
                  consumers: Callable[[str, list[str]], list[dict[str, Any]] | None] = _consumers) -> dict[str, Any]:
-    from bootstrap.verify import change_coverage, mutation_summary, tests_to_run, verify_tests
+    from bootstrap.verify import change_coverage, compare_tests, mutation_summary, tests_to_run, verify_tests
 
     if loader is None:
         from regression.service import _load_revision as loader
@@ -227,23 +286,27 @@ def verification(store: Any, project_id: str, check_id: str, *, loader: Callable
         raise BootstrapError("Run the static check first: verification compares against its report.")
     uploaded = store.reports(project_id, check_id)
     notes = []
-    changed: dict[str, set[int]] = {}
-    uncounted: list[str] = []
-    tests: list[Any] = []
+    change = Change()
     try:
-        changed, uncounted, tests = _changed(project_id, check, loader, uploaded)
+        change = _changed(project_id, check, loader, uploaded)
     except Exception:  # noqa: BLE001 — the verdicts still stand without the change's lines
         notes.append("The two revisions' sources could not be read, so change coverage and tests to run are left out.")
-    if uncounted:
-        notes.append(f"{len(changed) + len(uncounted)} files changed. Changed lines are counted for {len(changed)} of "
-                     f"them, files your reports name first; the other {len(uncounted)} are listed without line counts.")
+    changed, uncounted, tests = change.lines, change.uncounted, change.tests
+    if change.outside:
+        notes.append(f"DIA reads one app of a repository, here {change.app}. Tests and changed lines are not known for the "
+                     f"changed code outside it: {', '.join(change.outside[:5])}"
+                     + (f" and {len(change.outside) - 5} more." if len(change.outside) > 5 else "."))
+    if past := len(uncounted) - len(change.outside):
+        notes.append(f"{len(changed) + past} files changed. Changed lines are counted for {len(changed)} of "
+                     f"them, files your reports name first; the other {past} are listed without line counts.")
     views = consumers(project_id, notes) if check["report"].get("routes") else None
     mutation = mutation_summary(uploaded)
     if mutation is not None and changed:
         mutation["changed_lines"] = _survivors_on(changed, mutation.get("survivors") or [])
-    result = {"check_id": check_id, **verify_tests(check_id, uploaded), "mutation": mutation,
+    comparison = compare_tests(uploaded, change.files)
+    result = {"check_id": check_id, **verify_tests(check_id, uploaded), "comparison": comparison, "mutation": mutation,
               "change_coverage": change_coverage(changed, uploaded, uncounted),
-              "tests_to_run": tests_to_run(check["report"], tests, {*changed, *uncounted}, views)
+              "tests_to_run": tests_to_run(check["report"], tests, {*changed, *uncounted}, views, change.links)
               if changed or check["report"].get("tests") or views else [],
               "changed_files": len(changed) + len(uncounted), "reports": [_brief(report) for report in uploaded], "notes": notes}
     if not uploaded:
@@ -252,4 +315,52 @@ def verification(store: Any, project_id: str, check_id: str, *, loader: Callable
     elif result["change_coverage"] is None and changed:
         result["notes"].append("Upload a coverage report from a candidate run (Cobertura, Clover or lcov) to see how "
                                "much of the change the tests run.")
+    result.update(_outcome(check["report"], change, uploaded, result))
+    del comparison["compared"]
     return result
+
+
+def _outcome(report: dict[str, Any], change: Change, uploaded: list[dict[str, Any]],
+             verified: dict[str, Any]) -> dict[str, Any]:
+    """The result of the check and what is left to do. Only code files count: a changed document or test needs no
+    coverage of its own."""
+    from bootstrap.readiness import outcome
+    from bootstrap.verify import change_coverage, removed_unverified, reported_files, routes_not_compared
+    from regression.findings import NEEDS_ACCEPTANCE, test_integrity_effect
+
+    lines = {path: rows for path, rows in change.lines.items() if path in change.code}
+    newest = next((r for r in reversed(uploaded) if r["kind"] == "mutation" and r["role"] == "candidate"), None)
+    section = report.get("test_changes") or {}
+    weakened = sum(1 for finding in section.get("findings") or [] if test_integrity_effect(finding) == NEEDS_ACCEPTANCE)
+    return outcome(
+        comparison=verified["comparison"],
+        coverage=change_coverage(lines, uploaded, [path for path in change.uncounted if path in change.code]),
+        mutation=verified["mutation"], mutated_files=reported_files([newest], set(lines)) if newest else set(),
+        removed=removed_unverified(change.removed, uploaded), replay=report.get("replay"),
+        weakened=weakened if section.get("state") == "done" else None,
+        tests_to_run=[row["file"] for row in verified["tests_to_run"]],
+        tests_loading=sorted({test for path in change.code if change.links for test in change.links.reach(path).loading}),
+        tests_unread=section.get("state") != "done" or bool(section.get("gaps")) or any(t.references_cut for t in change.tests)
+        or change.links_failed or bool(change.outside) or any(change.links and change.links.gap(path) for path in change.code),
+        routes_without_test=routes_not_compared(report.get("routes") or [], change.tests, verified["comparison"]["compared"]),
+        new_files=change.added, new_lines=bool(lines or change.outside), changed_code=len(change.code) if change.read else None,
+        base_commit=change.base_commit)
+
+
+# --- before a change --------------------------------------------------------------------------------------
+
+def readiness(project_id: str, revision_id: str, *, paths: list[str], symbols: list[str], reports: list[dict[str, Any]],
+              loader: Callable[[str, str], Any] | None = None, impact: Callable[..., Any] | None = None) -> dict[str, Any]:
+    """Whether tests cover the code that is about to change. ``reports`` (``content``, optional ``kind``) are read
+    and not stored: before a change there is no check to attach them to."""
+    from bootstrap.readiness import before
+
+    if loader is None:
+        from regression.service import _load_revision as loader
+    parsed = []
+    for report in reports:
+        try:
+            parsed.append(report_formats.parse(report["content"], report.get("kind")))
+        except report_formats.ReportError as exc:
+            raise BootstrapError(str(exc)) from exc
+    return before(project_id, revision_id, paths=paths, symbols=symbols, reports=parsed, loader=loader, impact=impact)

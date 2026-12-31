@@ -97,6 +97,28 @@ class TestRecord:
     methods: tuple[str, ...]
     references: tuple[str, ...] = ()   # symbols or route paths the tests call
     notes: tuple[str, ...] = ()        # e.g. "disables tenant filter"
+    references_cut: bool = False       # it refers to more than ``references`` holds
+
+
+@dataclass(frozen=True)
+class SourceLinkRecord:
+    """Capability ``source_links``: what one source file loads, and what each of its parts uses.
+
+    ``loads`` errs on the side of too many files, ``uses`` on the side of too few names. So a file that no test
+    loads has no test, a part that a test's code leads to has one, and anything between the two is not known.
+    A part is a top-level name (``total``, ``Cart``), a method (``Cart.checkout``), or ``""`` for the other code.
+    """
+
+    language: str
+    file: str
+    names: tuple[str, ...]                              # top-level functions, classes and values
+    loads: tuple[str, ...] = ()                         # project files that reading this one may load
+    uses: tuple[tuple[str, str, str], ...] = ()         # (part here, file, top-level name there)
+    members: tuple[tuple[str, str], ...] = ()           # (part here, member it calls or reads)
+    methods: tuple[tuple[str, str], ...] = ()           # (class, method); constructors run with the class
+    replaces: tuple[tuple[str, str], ...] = ()          # (file, name) a mock takes the place of; "" for the file
+    called: tuple[tuple[int, int], ...] = ()            # lines that run only when a function is called
+    unfollowed: str | None = None                       # why ``loads`` may miss a file
 
 
 @dataclass(frozen=True)
@@ -375,25 +397,6 @@ class PackageRecord:
     repository: str | None = None      # "owner/repo" on GitHub when known
     reference: str | None = None       # source commit
     dev: bool = False
-    # Code namespaces the package declares (``GuzzleHttp\\``), from its lockfile autoload entries; empty when
-    # the ecosystem has none. Lets a check find project code that uses the package (upgrade-baseline spec 16).
-    namespaces: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class PackageUsageRecord:
-    """Capability ``package_usage``: one project symbol that uses a class or function of an installed package.
-
-    ``kind`` is ``new``, ``static``, ``function``, ``extends`` or ``implements``. Calls through a variable
-    whose class is unknown are not seen, so usage is a lower bound (@.archcore/regression/upgrade-baseline.spec.md).
-    """
-
-    package: str                       # "guzzlehttp/guzzle"
-    symbol: str                        # the project symbol that uses it, e.g. "App\\Pay\\Gateway::charge"
-    file: str
-    line: int | None
-    kind: str
-    target: str                        # the package class or function, e.g. "GuzzleHttp\\Client"
 
 
 @dataclass(frozen=True)

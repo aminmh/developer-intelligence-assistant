@@ -13,7 +13,7 @@ The regression check must work across languages, not only PHP. The accepted thre
 ## Decision
 
 1. The regression core reads only normalized records: symbol graph rows, route records, test records, contract versions and HTTP responses.
-2. Three new capabilities are added: `PROBE_HINTS` (parameter sources as `ParamHint` records), `CHARACTERIZATION_TESTS` (runner, layout, golden-master template), `RUN_HINTS` (env, services, migrations to start the app).
+2. Three new capabilities are added: `PROBE_HINTS` (parameter sources as `ParamHintRecord` records), `CHARACTERIZATION_TESTS` (runner, layout, golden-master template), `RUN_HINTS` (env, services, migrations to start the app).
 3. A missing capability makes the affected evidence `partial` with the capability named, never silently clean.
 4. Without `CHARACTERIZATION_TESTS`, route tests are emitted as a runner-neutral HTTP request file.
 5. The first providers are the Laravel and Symfony plugins; the core's tests include one non-PHP fixture project.

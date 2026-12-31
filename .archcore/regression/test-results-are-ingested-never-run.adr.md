@@ -1,6 +1,6 @@
 ---
 title: "Test Results Are Ingested as Evidence; DIA Never Runs Project Tests"
-status: draft
+status: accepted
 tags:
   - "api"
   - "code-quality"

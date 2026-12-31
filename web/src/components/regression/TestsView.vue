@@ -22,7 +22,8 @@ const askAgent = (prompt: string) => emit('askAgent', prompt);
     <section class="rounded-2xl border border-slate-800 bg-slate-900/65 p-5 sm:p-6" aria-label="Tests">
       <h3 class="text-lg font-semibold">Tests</h3>
       <p class="mt-1 text-xs text-slate-500">
-        What to test first, what a change may break, whether it weakened its tests, and what your own test runs show. The app reads
+        What to test first, what a change may break, whether it weakened its tests, and what your own test, coverage and
+        mutation testing reports show. The app reads
         code and reports only; it never runs your tests.
       </p>
       <ModulePartOff module="test-checks" part="Where to test first" />

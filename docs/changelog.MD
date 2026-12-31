@@ -1,7 +1,15 @@
 **Regression check on the Tests tab**
 
-- Code Quality no longer has a separate **Regression check** tab. The whole check, with **Before an upgrade**, is now on the **Tests** tab, below **Where to test first**. Old links open the Tests tab, and earlier checks are kept.
+- Code Quality no longer has a separate **Regression check** tab. The whole check is now on the **Tests** tab, below **Where to test first**. Old links open the Tests tab, and earlier checks are kept.
 - Weakened tests are the first section of the report, **Test changes**. You upload your test reports under **Replay & tests**, next to the test download.
+- **Before an upgrade** is removed. To compare an upgrade, run a regression check between the old and the new version, and record the old one under **Replay & tests**.
+- The coding-agent tool `api_fixtures`, which made front-end fixtures from those recordings, is removed too. Front-end mocks are now compared with an API contract only. Without one, the report says that the comparison was skipped.
+- **Before a change**, coding agents can ask Developer Assistant whether tests cover the code, with the new tool `test_readiness`. If it finds none, the agent asks you whether to write tests first. If it finds some, it shows which lines they do not run and which mistakes they do not notice, from the agent's coverage and mutation reports. It also finds tests that reach Python and JavaScript code through other files, and names those files. When it cannot tell, it says so instead of "no tests".
+- **After a change**, the same tool and the Tests tab show a result: **Behavior changed**, **No difference found** or **Not verified**, with the next steps and who does each one. It compares every test you ran on both versions, not only the downloaded ones.
+- An optional Claude Code hook pauses the first code edit of a session once when nobody asked about tests. See `ide/mcp/README.md`.
+- **Replay & tests** now reminds you to use your project's fixtures instead of real users' data, and says what a recording and an imported HAR keep.
+- **Where to test first** and **Existing tests to run** now find tests that use a PHP class or import a name from a Python file. Before, they missed many of them.
+- **Mutation testing** now has its own part under **Verify the tests**. It says how to get a report from Stryker, Infection or mutmut, and lists the surviving mutants on the lines you changed (not for mutmut, whose report has totals only). Upload a report from the changed version to see them.
 
 **Linked repositories**
 

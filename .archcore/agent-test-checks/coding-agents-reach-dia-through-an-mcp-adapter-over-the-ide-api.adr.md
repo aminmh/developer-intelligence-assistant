@@ -12,7 +12,7 @@ Developers now write much of their code with external agents (Claude Code, Curso
 
 ## Decision
 
-1. Five tools: `test_targets`, `test_changes`, `test_verification`, `api_fixtures` (read only) and `upload_test_report` (changes data). `api_fixtures` comes from @.archcore/agent-test-checks/front-end-mocks-are-checked-against-the-back-end-dia-indexes.adr.md. One handler module serves both DIA's chat and the IDE routes, so answers match.
+1. Four tools: `test_targets`, `test_changes`, `test_verification` (read only) and `upload_test_report` (changes data). One handler module serves both DIA's chat and the IDE routes, so answers match.
 2. DIA's chat gets them as built-in tools in the `chat` and `code_refactor` workflows; `upload_test_report` waits for the user's approval like every side-effecting tool.
 3. External agents get them from a small stdio MCP server in `ide/mcp`, run on the developer's machine with `DIA_URL` and `DIA_TOKEN`. It forwards each call to an `/api/ide` route and adds nothing of its own.
 4. Uploads through `/api/ide` need a personal token of a project operator, as contract drafts do.
@@ -32,3 +32,5 @@ Developers now write much of their code with external agents (Claude Code, Curso
 - Accepted by the user 2026-12-19.
 - 2026-12-19: the bootstrapper branch already registered `test_verification` and `test_priorities` in @api/Python-Service/app/agent_tools/regression.py. `test_verification` moves into the shared handler module, and `test_targets` replaces `test_priorities`, so each name is defined once.
 - 2026-12-20, amending decisions 2 and 3 (confirmed by the user at the branch review): `api_fixtures` is not offered to DIA's chat. It returns recorded response values, Python has no project access model, and only the web server can check read access to the back end the fixtures come from, so it runs through the IDE route only (`IDE_ONLY_TOOLS` in @api/Python-Service/app/agent_tools/testing.py). The adapter's one addition of its own is `write_to` on `api_fixtures`: it writes the returned files into the agent's folder and refuses paths outside it.
+- 2026-12-30: `api_fixtures`, `IDE_ONLY_TOOLS` and `write_to` are removed (@.archcore/regression/upgrade-baselines-and-recorded-fixtures-are-removed.adr.md), so the amendment of 2026-12-20 no longer applies.
+- 2026-12-31: a fifth tool, `test_readiness` (read only), follows the same pattern (@.archcore/test-bootstrapper/test-readiness.spec.md). The adapter's own field `report_paths` reads report files on the agent's machine. `validate_changes` now returns its `check_id`, so an agent can continue with it.

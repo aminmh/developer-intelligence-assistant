@@ -48,13 +48,14 @@ def provide_tests(context: RevisionContext, facts: JsFacts) -> list[TestRecord]:
     for module in facts.files():
         if not is_test_file(module.path):
             continue
-        names, references = [], []
+        names, references, tests = [], [], False
         for item in module.nodes():
             node, source = item.node, item.parsed.source
             if node.type != "call_expression":
                 continue
             target, function = call_name(node, source)
             args = call_arguments(node)
+            tests = tests or function in ("it", "test") or target in ("test", "it")
             if function in ("it", "test") and not target and args:
                 title = string_value(args[0], source)
                 if title:
@@ -70,8 +71,9 @@ def provide_tests(context: RevisionContext, facts: JsFacts) -> list[TestRecord]:
                         references.append(url)
                         break
         imports = [imported.path for imported in module.imports.values() if imported.path]
-        if names or references:
+        kept = tuple(dict.fromkeys([*references, *imports]))
+        if names or references or tests:        # also a file whose test titles are all computed
             records.append(TestRecord(framework=runner(module), file=module.path, test_class=module.path,
                                       methods=tuple(names),
-                                      references=tuple(dict.fromkeys([*references, *imports]))[:MAX_REFERENCES]))
+                                      references=kept[:MAX_REFERENCES], references_cut=len(kept) > MAX_REFERENCES))
     return records

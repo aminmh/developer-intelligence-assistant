@@ -52,7 +52,7 @@ MARKERS = ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfi
 class PythonLanguagePlugin(SourceLanguagePlugin):
     capabilities = (Capability.LANGUAGE_FACTS, Capability.CODE_METRICS, Capability.DESIGN_VOCABULARY,
                     Capability.TOOLCHAIN, Capability.TEST_CONVENTIONS, Capability.INSTALLED_PACKAGES,
-                    Capability.TEST_ASSERTIONS)
+                    Capability.TEST_ASSERTIONS, Capability.SOURCE_LINKS)
 
     def __init__(self) -> None:
         super().__init__("python", PYTHON_EXTENSIONS, [python_ast_spec()])
@@ -91,6 +91,13 @@ class PythonLanguagePlugin(SourceLanguagePlugin):
                 raise CapabilityUnavailable("No Python file of this revision could be parsed, so test assertions "
                                             "cannot be read.")
             return provide_assertions(context, facts)
+        if capability == Capability.SOURCE_LINKS:  # what each file loads and what its names use
+            from agent.plugins.languages.python.links import provide_links
+
+            facts = context.facts("python")
+            if facts is None:
+                raise CapabilityUnavailable("No Python file of this revision could be parsed, so its imports cannot be followed.")
+            return provide_links(context, facts)
 
         if capability == Capability.CODE_METRICS:
             return [MetricProfileRecord(

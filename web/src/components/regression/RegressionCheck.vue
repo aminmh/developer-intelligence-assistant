@@ -2,12 +2,12 @@
 /**
  * Regression check between a base and the selected candidate revision
  * (@.archcore/regression/regression-check.spec.md, laid out per @.archcore/regression/regression-report-triage.spec.md):
- * a verdict header and attention list first, detail in paged tabs. "Before an upgrade" records a baseline of the
- * current version first (@.archcore/regression/upgrade-baseline.spec.md). Shown on the Tests tab (TestsView.vue).
+ * a verdict header and attention list first, detail in paged tabs. Shown on the Tests tab (TestsView.vue).
  */
 import { computed, ref, watch } from 'vue';
 import type { ProjectRevision } from '../../code-quality/projectRevisions';
 import CheckPicker from './CheckPicker.vue';
+import NextSteps from './NextSteps.vue';
 import RegressionAttention from './RegressionAttention.vue';
 import RegressionChangedCode from './RegressionChangedCode.vue';
 import RegressionDependencies from './RegressionDependencies.vue';
@@ -16,7 +16,6 @@ import RegressionReplayTests from './RegressionReplayTests.vue';
 import RegressionRoutes from './RegressionRoutes.vue';
 import RegressionStaticRules, { type RuleSummary } from './RegressionStaticRules.vue';
 import TestChanges from './TestChanges.vue';
-import UpgradeBaseline from './UpgradeBaseline.vue';
 import { attentionTarget, shortRevision, type AttentionItem, type FrameworkVersion, type Summary, type Tab, type Verdict } from './regressionView';
 import { useRevisionChecks, type CheckHead } from './useRevisionChecks';
 import { useModules } from '../../composables/useModules';
@@ -35,9 +34,9 @@ const props = defineProps<{ projectId: string; candidateRevisionId: string; revi
 const emit = defineEmits<{ askAgent: [prompt: string] }>();
 
 const { base, bases, busy, current, error, loaded, open, pairChecks, root, running, start } = useRevisionChecks<Check>(props);
-const mode = ref<'compare' | 'upgrade'>('compare');
 const tab = ref<Tab>('tests');
 const reportVersion = ref(0);
+const evidenceVersion = ref(0);   // an uploaded report or a finished replay changes the result and the next steps
 const focus = ref<Record<Tab, { query: string; nonce: number; section?: string } | null>>({ tests: null, routes: null, symbols: null, packages: null, rules: null, replay: null });
 const done = computed(() => (current.value?.state === 'done' && current.value.report && current.value.summary ? current.value : null));
 const checkUrl = computed(() => (done.value ? `${root()}/${encodeURIComponent(done.value.check_id)}` : ''));
@@ -59,7 +58,11 @@ const tabs = computed(() => {
 const activeTab = computed<Tab>(() => (tabs.value.some((item) => item.id === tab.value) ? tab.value : 'routes'));
 
 // A finished replay can turn a rewritten expected value into a behavior change, so the test changes are read again.
-async function reportChanged(checkId: string) { await open(checkId); reportVersion.value += 1; }
+async function reportChanged(checkId: string) { await open(checkId); reportVersion.value += 1; evidenceVersion.value += 1; }
+function openTab(target: Tab) {
+  tab.value = target;
+  document.getElementById(`regression-tab-${target}`)?.focus();
+}
 function openItem(item: AttentionItem) {
   const target = attentionTarget(item);
   tab.value = target.tab;
@@ -72,19 +75,7 @@ watch(() => [props.projectId, props.candidateRevisionId], () => { tab.value = 't
 
 <template>
   <section class="rounded-2xl border border-slate-800 bg-slate-900/65 p-5 sm:p-6" aria-label="Regression check">
-    <div class="flex flex-wrap items-center gap-3">
-      <h3 class="mr-auto text-lg font-semibold">Regression check</h3>
-      <div class="inline-flex rounded-lg border border-slate-700 p-0.5 text-sm" role="group" aria-label="Regression mode">
-        <button type="button" class="min-h-9 rounded-md px-3" :class="mode === 'compare' ? 'bg-slate-700 text-white' : 'text-slate-400'"
-                :aria-pressed="mode === 'compare'" @click="mode = 'compare'">Compare revisions</button>
-        <button type="button" class="min-h-9 rounded-md px-3" :class="mode === 'upgrade' ? 'bg-slate-700 text-white' : 'text-slate-400'"
-                :aria-pressed="mode === 'upgrade'" @click="mode = 'upgrade'">Before an upgrade</button>
-      </div>
-    </div>
-    <div v-if="mode === 'upgrade'" class="mt-4">
-      <UpgradeBaseline :project-id="projectId" :revision-id="candidateRevisionId" :revisions="revisions" />
-    </div>
-    <template v-else>
+    <h3 class="text-lg font-semibold">Regression check</h3>
     <p class="mt-1 text-xs text-slate-500">
       Compares the selected revision with a base revision: what changed, which routes depend on it, and what no test or runtime data
       covers. The app reads code only; it never runs your project.
@@ -103,6 +94,7 @@ watch(() => [props.projectId, props.candidateRevisionId], () => { tab.value = 't
     <template v-if="done && done.report && done.summary">
       <p class="mt-4 font-mono text-xs text-slate-500">base {{ shortRevision(done.base_revision_id) }} → candidate {{ shortRevision(done.candidate_revision_id) }} · {{ new Date(done.created_at).toLocaleString() }}</p>
       <RegressionHeader :summary="done.summary" :tier="done.report.tier" :partial="done.report.partial" :notes="done.report.notes" :framework-versions="done.report.framework_versions ?? []" />
+      <NextSteps v-if="modules.on('test-checks')" :check-url="checkUrl" :version="evidenceVersion" @open="openTab" />
       <RegressionAttention :items="done.summary.attention" :total="done.summary.attention_total" @open="openItem" />
       <ModulePartOff module="test-checks" part="Tests in this change" />
 
@@ -125,11 +117,10 @@ watch(() => [props.projectId, props.candidateRevisionId], () => { tab.value = 't
                                   :contract-changes="done.report.contract_changes" :focus="focus.packages" @ask-agent="(prompt: string) => emit('askAgent', prompt)" />
           <RegressionStaticRules v-else-if="activeTab === 'rules'" :key="`rules-${checkUrl}`" :check-url="checkUrl" :rules="done.report.static_rule_changes" :focus="focus.rules" />
           <RegressionReplayTests v-else :key="`replay-${checkUrl}`" :project-id="projectId" :check-id="done.check_id" :check-url="checkUrl"
-                                 :checklist="done.report.baseline_checklist" @report-changed="reportChanged(done.check_id)" />
+                                 :checklist="done.report.baseline_checklist" @report-changed="reportChanged(done.check_id)" @evidence-changed="evidenceVersion += 1" />
         </KeepAlive>
       </div>
 
-    </template>
     </template>
   </section>
 </template>

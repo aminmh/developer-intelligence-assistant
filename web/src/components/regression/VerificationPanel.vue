@@ -5,17 +5,21 @@
  */
 import { onMounted, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
+import MutationTesting, { type Mutation } from './MutationTesting.vue';
+import { notable, OUTCOME, type Comparison } from './nextSteps';
 
 type Report = { report_id: string; kind: string; role: string; label: string | null; created_at: string;
   counts?: Record<string, number>; rate?: number | null; score?: number | null };
 type TestRow = { kind: string; name: string; verdict: string; base_runs: number; candidate: string | null; behavior_changed: boolean };
 type CoverageRow = { file: string; changed: number | null; executable: number | null; covered: number | null; missed_lines: number[]; note?: string };
 type Verification = { bundle: string; tests: TestRow[]; counts: Record<string, number>; runs: Record<string, number>;
-  mutation: { tool: string; score: number | null; totals: Record<string, number>; files: Array<{ file: string; killed: number; survived: number }> } | null;
+  comparison: Comparison;
+  mutation: Mutation | null;
   change_coverage: { rate: number | null; executable: number; covered: number; files: CoverageRow[]; not_in_report: number } | null;
   tests_to_run: Array<{ file: string; why: string[] }>; changed_files: number; reports: Report[]; notes: string[] };
 
 const props = defineProps<{ projectId: string; checkId: string }>();
+const emit = defineEmits<{ changed: [] }>();
 const data = ref<Verification | null>(null);
 const role = ref<'base' | 'candidate'>('base');
 const busy = ref(false);
@@ -50,6 +54,7 @@ async function upload(event: Event) {
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'The report could not be uploaded.');
     await load();
+    emit('changed');
   } catch (cause: any) { error.value = cause.message; } finally { busy.value = false; input.value = ''; }
 }
 async function remove(reportId: string) {
@@ -57,6 +62,7 @@ async function remove(reportId: string) {
   try {
     await makeRequest(`${base()}/reports/${encodeURIComponent(reportId)}`, { method: 'DELETE' });
     await load();
+    emit('changed');
   } finally { busy.value = false; }
 }
 onMounted(load);
@@ -67,9 +73,9 @@ watch(() => props.checkId, load);
   <section class="rounded-xl border border-slate-800 p-4" aria-label="Verify the tests">
     <h4 class="text-sm font-semibold">Verify the tests</h4>
     <p class="mt-1 text-xs text-slate-500">
-      Download the tests above, run them yourself and upload the reports your runner writes: JUnit XML for results (run on the base version twice to
-      check stability), a coverage report from a candidate run (Cobertura, Clover or lcov), and optionally a mutation report
-      (Stryker, Infection or mutmut). The tests are matched by their name, {{ data?.bundle || 'RegressionCheck…' }}.
+      Run the same tests on both versions and upload the reports your runner writes: JUnit XML for results, a coverage report from
+      the changed version (Cobertura, Clover or lcov), and a mutation report (Stryker, Infection or mutmut). Any test counts: your
+      own, or the ones you download above ({{ data?.bundle || 'RegressionCheck…' }}); run those on the base version twice to check stability.
     </p>
     <div class="mt-3 flex flex-wrap items-center gap-2 text-xs">
       <label>Ran on
@@ -118,14 +124,22 @@ watch(() => props.checkId, load);
           </li>
         </ul>
       </template>
-      <template v-if="data.mutation">
-        <h5 class="mt-4 text-xs font-semibold">Mutation testing ({{ data.mutation.tool }}): score {{ percent(data.mutation.score) }}</h5>
-        <ul class="mt-1 space-y-1 text-xs"><li v-for="row in data.mutation.files.slice(0, 10)" :key="row.file"><span class="font-mono">{{ row.file }}</span> — {{ row.survived }} survived, {{ row.killed }} killed</li></ul>
+      <template v-if="notable(data.comparison).length || data.comparison.counts.pass_pass">
+        <h5 class="mt-4 text-xs font-semibold">The same tests on both versions</h5>
+        <p class="mt-1 text-xs text-slate-400">{{ data.comparison.counts.pass_pass }} pass on both.</p>
+        <ul v-if="notable(data.comparison).length" class="mt-1 space-y-1 text-xs">
+          <li v-for="row in notable(data.comparison).slice(0, 50)" :key="`${row.owner} ${row.name}`" class="break-words">
+            <span class="font-mono">{{ row.owner }} › {{ row.name }}</span>
+            <span :class="['pass_fail', 'fail_pass'].includes(row.outcome) ? 'text-rose-300' : 'text-amber-200'"> — {{ OUTCOME[row.outcome] }}</span>
+          </li>
+        </ul>
+        <p v-if="notable(data.comparison).length > 50 || data.comparison.more" class="mt-1 text-xs text-slate-500">Not every test is listed.</p>
       </template>
       <template v-if="data.tests_to_run.length">
         <h5 class="mt-4 text-xs font-semibold">Existing tests to run for this change ({{ data.tests_to_run.length }})</h5>
         <ul class="mt-1 space-y-1 text-xs"><li v-for="row in data.tests_to_run.slice(0, 30)" :key="row.file"><span class="font-mono">{{ row.file }}</span> <span class="text-slate-500">— {{ row.why.join('; ') }}</span></li></ul>
       </template>
+      <MutationTesting :mutation="data.mutation" />
     </template>
   </section>
 </template>

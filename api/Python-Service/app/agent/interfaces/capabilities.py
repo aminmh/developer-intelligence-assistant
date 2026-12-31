@@ -23,13 +23,13 @@ from agent.core.records import (
     GuardRecord,
     MetricProfileRecord,
     PackageRecord,
-    PackageUsageRecord,
     PageRecord,
     ParamHintRecord,
     ProducerRecord,
     ReachabilityModelRecord,
     RouteRecord,
     RunHintRecord,
+    SourceLinkRecord,
     TaintStubRecord,
     TemplateRecord,
     TestCaseRecord,
@@ -56,7 +56,6 @@ RECORD_TYPES: dict[Capability, tuple[type, ...]] = {
     Capability.CODE_ROLES: (CodeRoleRecord,),
     Capability.MODULE_BOUNDARIES: (ModuleRecord,),
     Capability.INSTALLED_PACKAGES: (PackageRecord,),
-    Capability.PACKAGE_USAGE: (PackageUsageRecord,),
     Capability.DOC_SOURCES: (DocSourceRecord,),
     Capability.LANGUAGE_FACTS: (ProducerRecord,),
     Capability.CODE_METRICS: (MetricProfileRecord,),
@@ -65,6 +64,7 @@ RECORD_TYPES: dict[Capability, tuple[type, ...]] = {
     Capability.TOOLCHAIN: (ToolchainRecord,),
     Capability.PAGE_ROUTES: (PageRecord,),
     Capability.TEST_ASSERTIONS: (TestCaseRecord, TestFileGapRecord, CoverageIgnoreRecord),
+    Capability.SOURCE_LINKS: (SourceLinkRecord,),
 }
 
 

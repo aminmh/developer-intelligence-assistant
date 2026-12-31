@@ -6,6 +6,8 @@ One handler module serves DIA's chat and the IDE routes, so their answers match
 - ``test_targets``: what to test in a revision, ranked with reasons; with a check, the changed lines no test ran,
   the surviving mutants and the existing tests to run. Replaces the bootstrapper's ``test_priorities``.
 - ``test_changes``: the weakened-test findings of a check.
+- ``test_readiness``: whether tests cover code before it changes, and what is left to check after a change
+  (@.archcore/test-bootstrapper/test-readiness.spec.md).
 - ``test_verification``: the verdicts on uploaded reports (moved here from ``agent_tools/regression.py``).
 - ``upload_test_report``: stores a report from the agent's own run; side-effecting, so the user approves each call.
 
@@ -23,6 +25,8 @@ WORKFLOWS = frozenset({"chat", "code_refactor"})
 MAX_TARGETS = 25
 MAX_ITEMS = 80
 MAX_SURVIVORS = 40
+MAX_PLANNED = 50
+MAX_READINESS_REPORTS = 5
 MAX_REPORT_CHARS = 10 * 1024 * 1024
 CHAT_UPLOADER = "dia-chat"
 
@@ -45,14 +49,10 @@ def _verify(store: Any, project_id: str, check_id: str) -> dict[str, Any]:
     return verification(store, project_id, check_id)
 
 
-def _baselines(store: Any, project_id: str) -> list[dict[str, Any]]:
-    """Recorded baselines with their routes: where characterization tests can be downloaded (clause 23)."""
-    out = []
-    for baseline in store.list_baselines(project_id):
-        if store.latest_run(project_id, baseline["baseline_id"], "baseline"):
-            out.append({"baseline_id": baseline["baseline_id"], "routes": {
-                (str(r.get("method") or "").upper(), str(r.get("path") or "")) for r in baseline.get("routes") or []}})
-    return out
+def _ready(project_id: str, revision_id: str, **what: Any) -> dict[str, Any]:
+    from bootstrap.service import readiness
+
+    return readiness(project_id, revision_id, **what)
 
 
 def _who(context: ToolContext, check_id: str | None = None, revision_id: str | None = None) -> dict[str, Any]:
@@ -97,23 +97,17 @@ def _find_check(store: Any, context: ToolContext, args: dict[str, Any], *, finis
 
 # --- test_targets (clauses 22-23, Failure 4) ------------------------------------------------------------
 
-def _unit(unit: dict[str, Any], downloads: dict[tuple[str, str], str], project_id: str) -> dict[str, Any]:
+def _unit(unit: dict[str, Any]) -> dict[str, Any]:
     row = {key: unit.get(key) for key in ("rank", "kind", "method", "path", "handler", "file", "function",
                                           "priority", "risk", "reasons", "tested_by")}
     if unit.get("consumers"):      # front-end components, pages and fields that depend on the route
         row["consumers"] = [{key: usage.get(key) for key in ("project_id", "revision_id", "components", "pages",
                                                              "fields", "models")} for usage in unit["consumers"]]
-    baseline = downloads.get((str(unit.get("method") or "").upper(), str(unit.get("path") or "")))
-    if baseline:
-        row["characterization_tests"] = {
-            "baseline_id": baseline,
-            "where": f"Code Quality > Regression > Baselines > {baseline} > Download tests",
-            "request": f"POST /projects/{project_id}/baselines/{baseline}/tests?format=zip"}
     return row
 
 
 def test_targets(args: dict[str, Any], context: ToolContext, *, rank: Any = _priorities, store: Any = None,
-                 verify: Any = _verify, baselines: Any = _baselines) -> dict[str, Any]:
+                 verify: Any = _verify) -> dict[str, Any]:
     from bootstrap.service import BootstrapError
     from regression.service import RegressionUnavailable
     from regression.store import CheckNotFound
@@ -131,13 +125,9 @@ def test_targets(args: dict[str, Any], context: ToolContext, *, rank: Any = _pri
     except (BootstrapError, RegressionUnavailable) as exc:
         return {"state": "unavailable", **_who(context, check_id), "routes": [], "detail": str(exc)}
     notes = list(ranked.get("notes", []))
-    downloads: dict[tuple[str, str], str] = {}
-    for baseline in baselines(store, context.project_id):        # newest first: the newest recording wins
-        for key in baseline["routes"]:
-            downloads.setdefault(key, baseline["baseline_id"])
     out = {"state": "done", **_who(context, check_id),
-           "routes": [_unit(u, downloads, context.project_id) for u in ranked.get("routes", [])[:limit]],
-           "pages": [_unit(u, {}, context.project_id) for u in ranked.get("pages", [])[:limit]],
+           "routes": [_unit(u) for u in ranked.get("routes", [])[:limit]],
+           "pages": [_unit(u) for u in ranked.get("pages", [])[:limit]],
            "files": [{key: row.get(key) for key in ("file", "priority", "risk", "reasons")}
                      for row in ranked.get("files", [])[:limit]],
            "counts": ranked.get("counts"), "factors": ranked.get("factors"),
@@ -250,6 +240,64 @@ def test_verification(args: dict[str, Any], context: ToolContext, *, store: Any 
                        "counts surviving mutants on the change's lines."}
 
 
+# --- test_readiness (test-readiness spec) ---------------------------------------------------------------
+
+def test_readiness(args: dict[str, Any], context: ToolContext, *, store: Any = None, verify: Any = _verify,
+                   ready: Any = _ready) -> dict[str, Any]:
+    """Before a change (``paths``, ``symbols``) or after it (``check_id``, ``base_revision_id``)."""
+    planned = {key: list(args.get(key) or []) for key in ("paths", "symbols")}
+    after = bool(args.get("check_id") or args.get("base_revision_id"))
+    if after == any(planned.values()):
+        raise ToolCallRejected("invalid_arguments", "Before a change give paths or symbols; after it give check_id or "
+                                                    "base_revision_id.")
+    if after and args.get("reports"):
+        raise ToolCallRejected("invalid_arguments", "After a change, store reports with upload_test_report.")
+    return _after_change(args, context, store, verify) if after else _before_change(planned, args, context, ready)
+
+
+def _before_change(planned: dict[str, list[str]], args: dict[str, Any], context: ToolContext, ready: Any) -> dict[str, Any]:
+    from bootstrap.service import BootstrapError
+    from regression.service import RegressionUnavailable
+
+    look = "Look for tests yourself; if you find none, ask the developer whether to write tests first."
+    refused = _not_indexed(context)
+    if refused:
+        return {**refused, "when": "before", "answer": "unknown", "next": look}
+    try:
+        found = ready(context.project_id, context.revision_id, **planned, reports=args.get("reports") or [])
+    except BootstrapError as exc:
+        raise ToolCallRejected("invalid_arguments", str(exc)) from exc
+    except RegressionUnavailable as exc:
+        return {"state": "unavailable", **_who(context), "when": "before", "answer": "unknown", "detail": str(exc), "next": look}
+    return {"state": "done", **_who(context), "when": "before", **found,
+            "meaning": "tested means a test reaches the code, not that it checks what the code does: only coverage and "
+                       "mutation reports show that. unknown is not 'no tests'. Ask the developer; do not decide for them."}
+
+
+def _after_change(args: dict[str, Any], context: ToolContext, store: Any, verify: Any) -> dict[str, Any]:
+    verified = {}
+
+    def keep(*call: Any) -> dict[str, Any]:
+        verified.update(verify(*call))
+        return verified
+
+    head = test_verification({key: args[key] for key in ("check_id", "base_revision_id") if args.get(key)}, context,
+                             store=store, verify=keep)
+    who = {key: head[key] for key in ("state", "project_id", "revision_id", "commit_sha", "check_id")}
+    if head["state"] != "done":
+        return {**who, "when": "after", "result": "not_verified", "detail": head.get("detail")}
+    comparison = verified["comparison"]
+    return {**who, "when": "after", "result": verified["result"], "reasons": verified["reasons"],
+            "next_steps": verified["next_steps"], "unverified": verified["unverified"],
+            "comparison": {"counts": comparison["counts"],
+                           "tests": [row for row in comparison["tests"] if row["outcome"] != "pass_pass"][:MAX_ITEMS]},
+            "notes": verified.get("notes", []),
+            "meaning": "behavior_changed: something differs between the versions; ask the developer whether it was intended. "
+                       "no_difference_found: the tests found no difference on the changed lines; it does not prove there is "
+                       "no regression. not_verified: the reasons say what is missing. Do the agent steps; bring the "
+                       "developer steps to the developer."}
+
+
 # --- upload_test_report (clause 26) ---------------------------------------------------------------------
 
 def _upload(store: Any, project_id: str, check_id: str, body: dict[str, Any], user_id: str) -> dict[str, Any]:
@@ -285,31 +333,6 @@ def upload_test_report(args: dict[str, Any], context: ToolContext, *, store: Any
             "next": "Call test_verification for the verdicts that include this report."}
 
 
-# --- api_fixtures (clauses 44-46) ---------------------------------------------------------------------
-
-def api_fixtures(args: dict[str, Any], context: ToolContext, *, build: Any = None) -> dict[str, Any]:
-    """Only through the IDE route: the web server checks read access to the back end project it names before the
-    result leaves it, which DIA's chat cannot (clause 45)."""
-    from modules.registry import why_off
-
-    refused = _not_indexed(context)
-    if refused:
-        return {**refused, "files": [], "operations": [], "missing": []}
-    if off := why_off("frontend"):
-        return {"state": "unavailable", "project_id": context.project_id, "revision_id": context.revision_id,
-                "files": [], "operations": [], "missing": [], "detail": off}
-    from projects.frontend.service import UiMapUnavailable
-    from testguard.fixtures import FixturesUnavailable
-    from testguard.fixtures import api_fixtures as build_default
-
-    try:
-        return {"state": "done", **(build or build_default)(context.project_id, context.revision_id,
-                                                             provider_project_id=args.get("provider_project_id"))}
-    except (FixturesUnavailable, UiMapUnavailable) as exc:
-        return {"state": "unavailable", "project_id": context.project_id, "revision_id": context.revision_id,
-                "files": [], "operations": [], "missing": [], "detail": str(exc)}
-
-
 _ID = {"type": "string", "minLength": 1, "maxLength": 200}
 
 TESTING_TOOLS = [
@@ -319,8 +342,7 @@ TESTING_TOOLS = [
             "What to test in this revision, ranked with reasons: routes, pages and files by risk (Git churn, "
             "complexity, production errors) with routes an existing test reaches cut down. With a regression check "
             "(check_id, or base_revision_id for this revision's pair) it adds the changed lines no uploaded coverage "
-            "run reached, surviving mutants (file, line, mutator) and the existing tests to run. A route with a "
-            "recorded baseline says where its characterization tests can be downloaded."),
+            "run reached, surviving mutants (file, line, mutator) and the existing tests to run."),
         input_schema={"type": "object", "properties": {
             "check_id": _ID, "base_revision_id": _ID,
             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_TARGETS, "default": 15,
@@ -341,6 +363,31 @@ TESTING_TOOLS = [
                       "additionalProperties": False},
         effect=EFFECT_READ_ONLY, source=SOURCE_BUILTIN, workflows=WORKFLOWS, handler=test_changes,
         timeout_seconds=30,
+    ),
+    ToolDefinition(
+        name="test_readiness",
+        description=(
+            "Ask this before you change code, and again after. Before: give the paths or symbols you plan to change; "
+            "it answers tested, no_tests_found or unknown for each, with the tests, and what to do next, such as "
+            "asking the developer whether to write tests first. Pass coverage or mutation reports of those tests to "
+            "see lines no test runs and mistakes no test notices; they are read, not stored. After: give check_id (or "
+            "base_revision_id for this revision's check) for the result (behavior_changed, no_difference_found, "
+            "not_verified), what nobody checked and the next steps, each with who does it. DIA never runs tests."),
+        input_schema={"type": "object", "properties": {
+            "paths": {"type": "array", "maxItems": MAX_PLANNED, "items": {"type": "string", "minLength": 1, "maxLength": 500},
+                      "description": "Files or folders you plan to change."},
+            "symbols": {"type": "array", "maxItems": MAX_PLANNED, "items": {"type": "string", "minLength": 1, "maxLength": 300},
+                        "description": "Functions, methods or classes you plan to change."},
+            "reports": {"type": "array", "maxItems": MAX_READINESS_REPORTS, "items": {
+                "type": "object", "properties": {
+                    "kind": {"type": "string", "enum": ["junit", "cobertura", "clover", "lcov", "mutation"]},
+                    "content": {"type": "string", "minLength": 1, "maxLength": MAX_REPORT_CHARS}},
+                "required": ["content"], "additionalProperties": False},
+                "description": "Before a change only: reports of the existing tests, 10 MB in all."},
+            "check_id": _ID, "base_revision_id": _ID},
+            "additionalProperties": False},
+        effect=EFFECT_READ_ONLY, source=SOURCE_BUILTIN, workflows=WORKFLOWS, handler=test_readiness,
+        timeout_seconds=120,
     ),
     ToolDefinition(
         name="test_verification",
@@ -370,21 +417,5 @@ TESTING_TOOLS = [
             "required": ["check_id", "role", "content"], "additionalProperties": False},
         effect=EFFECT_SIDE_EFFECTING, source=SOURCE_BUILTIN, workflows=WORKFLOWS, handler=upload_test_report,
         timeout_seconds=60,
-    ),
-]
-
-# Offered to coding agents through the IDE route only (see ``api_fixtures``), never to DIA's chat.
-IDE_ONLY_TOOLS = [
-    ToolDefinition(
-        name="api_fixtures",
-        description=(
-            "Fixtures recorded from the real back end for this front end's tests: an MSW handler file "
-            "(mocks/handlers.ts) and JSON fixtures, built from the back end's newest recorded baseline for the "
-            "requests this revision makes. Only Content-Type is kept from recorded headers. Requests with no "
-            "recording are listed in missing, never invented. Needs read access to both projects. Give "
-            "provider_project_id when more than one back end is linked."),
-        input_schema={"type": "object", "properties": {"provider_project_id": _ID}, "additionalProperties": False},
-        effect=EFFECT_READ_ONLY, source=SOURCE_BUILTIN, workflows=frozenset({"chat"}), handler=api_fixtures,
-        timeout_seconds=120,
     ),
 ]

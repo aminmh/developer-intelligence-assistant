@@ -377,9 +377,8 @@ def test_uses_of_a_disabled_module_is_reported_off_in_plans_and_priorities(core_
     from bootstrap import service as bootstrap
     from checkins import http as checkins_http, plan_evidence, plan_outcomes
     from checkins.store import CheckInStore
-    from regression import ranking
     from telemetry.sentry import spans
-    from testguard import crossapp, fixtures
+    from testguard import crossapp
 
     for reader in ("check-ins", "regression", "test-checks"):
         core_only(reader)
@@ -400,7 +399,6 @@ def test_uses_of_a_disabled_module_is_reported_off_in_plans_and_priorities(core_
     with pytest.raises(registry.ModuleOff, match="Runtime is switched off"):
         spans.SpanWriter()
 
-    assert ranking._traffic("shop", "rev_1") == {"available": False, "reason": _off("runtime")}
     assert bootstrap._sentry_issues("shop") is None
     notes: list[str] = []
     assert crossapp.consumer_views("shop", notes=notes) == [] and notes == [f"The front ends that call this project are left out. {_off('frontend')}"]
@@ -409,8 +407,6 @@ def test_uses_of_a_disabled_module_is_reported_off_in_plans_and_priorities(core_
     report = {"test_changes": {"state": "done", "findings": [{"signal": "expectation_changed"}]}}
     crossapp.provider_checks("shop")(report)
     assert _off("frontend") in report["test_changes"]["cross_app"]["consumers_reason"]
-    with pytest.raises(fixtures.FixturesUnavailable, match="UI map and API contracts is switched off"):
-        fixtures.api_fixtures("shop", "rev_1")
 
 
 def test_uses_of_a_disabled_module_is_reported_off_in_a_handoff(core_only, tmp_path):
@@ -453,8 +449,6 @@ def test_uses_of_a_disabled_module_is_reported_off_in_a_handoff(core_only, tmp_p
 
 
 def test_uses_of_a_disabled_module_is_reported_off_in_answers_and_reports(core_only, monkeypatch):
-    from agent_tools.testing import api_fixtures
-    from agent_tools.types import ToolContext
     from api_contracts.service import contract_service
     from code_quality import business_rules_http, http as code_quality_http, rule_assist, service as code_quality
     from data_checks import draft
@@ -477,8 +471,6 @@ def test_uses_of_a_disabled_module_is_reported_off_in_answers_and_reports(core_o
     assert contract_service._stale_mocks({"kind": "contract", "to_version_id": "v2"}, {}, "shop", "rev_1", set(), stale_notes) == []
     assert stale_notes == [f"Mocks this change made stale are not listed. {_off('test-checks')}"]
     assert draft._rules("shop", [], {}) == ({}, [f"Linked business rules were left out. {_off('business-rules')}"])
-    tool = api_fixtures({}, ToolContext(workflow="chat", project_id="shop", revision_id="rev_1", commit_sha="c"))
-    assert (tool["state"], tool["detail"]) == ("unavailable", _off("frontend"))
     assert code_quality._browser_context("shop", "rev_1") == {"ui_map_routes": [], "screen_views": [],
                                                               "page_sources_off": [_off("frontend"), _off("runtime")]}
 

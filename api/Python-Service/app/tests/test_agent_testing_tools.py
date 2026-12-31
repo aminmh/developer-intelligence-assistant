@@ -48,7 +48,7 @@ def _verified(*, mutation=None):
 # --- test_targets ---------------------------------------------------------------------------------------
 
 def test_targets_rank_with_reasons_and_name_what_they_answer_for(store):
-    out = tools.test_targets({"limit": 5}, CONTEXT, rank=_rank, store=store, baselines=lambda *_: [])
+    out = tools.test_targets({"limit": 5}, CONTEXT, rank=_rank, store=store)
     assert out["state"] == "done" and [row["rank"] for row in out["routes"]] == [1, 2, 3, 4, 5]
     assert "factors" not in out["routes"][0] and out["routes"][0]["reasons"] == ["changed in 12 commits"]
     # Clause 29: the project, the commit or revision, and the check.
@@ -64,7 +64,7 @@ def test_targets_add_uncovered_changes_survivors_and_tests_to_run_from_a_check(s
                 "survivors": [{"file": "src/Order.php", "line": 9, "mutator": "GreaterThan", "replacement": "a >= b",
                                "extra": "dropped"}]}
     out = tools.test_targets({"base_revision_id": "rev_a"}, CONTEXT, rank=_rank, store=store,
-                             verify=lambda *_: _verified(mutation=mutation), baselines=lambda *_: [])
+                             verify=lambda *_: _verified(mutation=mutation))
     assert out["check_id"] == check_id
     assert out["uncovered_changes"] == [{"file": "src/Order.php", "lines": [4, 9, 12],
                                          "reason": "3 changed lines no uploaded coverage run reached"}]
@@ -72,24 +72,12 @@ def test_targets_add_uncovered_changes_survivors_and_tests_to_run_from_a_check(s
     assert out["tests_to_run"] == [{"file": "tests/OrderTest.php", "why": ["calls Order::total"]}]
     # Failure clause 4: totals-only reports say survivors are not available.
     note = "mutmut's statistics hold totals only, so survivors are not available from this tool."
-    mutmut = tools.test_targets({"check_id": check_id}, CONTEXT, rank=_rank, store=store, baselines=lambda *_: [],
+    mutmut = tools.test_targets({"check_id": check_id}, CONTEXT, rank=_rank, store=store,
                                 verify=lambda *_: _verified(mutation={"tool": "mutmut", "survivors": [], "survivors_note": note}))
     assert mutmut["survivors"] == [] and note in mutmut["notes"]
-    none = tools.test_targets({"check_id": check_id}, CONTEXT, rank=_rank, store=store, baselines=lambda *_: [],
+    none = tools.test_targets({"check_id": check_id}, CONTEXT, rank=_rank, store=store,
                               verify=lambda *_: _verified())
     assert any("No mutation report" in n for n in none["notes"])
-
-
-def test_targets_point_routes_with_a_recorded_baseline_at_their_characterization_tests(store):
-    """Clause 23: a download location, never the recorded responses."""
-    recorded = [{"baseline_id": "bl_new", "routes": {("GET", "/orders/1")}},
-                {"baseline_id": "bl_old", "routes": {("GET", "/orders/1"), ("GET", "/orders/2")}}]
-    out = tools.test_targets({}, CONTEXT, rank=_rank, store=store, baselines=lambda *_: recorded)
-    first, second, third = out["routes"][:3]
-    assert first["characterization_tests"]["baseline_id"] == "bl_new"
-    assert first["characterization_tests"]["request"] == "POST /projects/pizza/baselines/bl_new/tests?format=zip"
-    assert second["characterization_tests"]["baseline_id"] == "bl_old" and "characterization_tests" not in third
-    assert "body" not in str(out) and "response" not in str(first)
 
 
 def test_every_tool_answers_not_indexed_with_the_commit(store):

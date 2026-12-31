@@ -92,14 +92,14 @@ def _references(facts: Any, calls_by_class: dict[str, list[dict[str, Any]]], fqn
                         found.append(value["class"].lstrip("\\"))
                     elif _path_like(text := literal_str(value, facts)):
                         found.append(text)
-    return tuple(dict.fromkeys(found))[:300]
+    return tuple(dict.fromkeys(found))
 
 
 _PEST_TEST_FUNCTIONS = {"it", "test"}
 _PEST_REQUESTS = {"get", "post", "put", "patch", "delete", "options", "getJson", "postJson", "putJson",
                   "patchJson", "deleteJson", "json"}
 _HTTP_VERBS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
-MAX_PEST_FILES = 400
+MAX_REFERENCES = 300
 
 
 def _class_references(value: Any) -> list[str]:
@@ -137,7 +137,7 @@ def provide_pest_tests(facts: Any, known: set[str]) -> list[TestRecord]:
     candidates = [file for file in sorted(facts.files(), key=lambda f: str(f.get("path") or ""))
                   if (path := str(file.get("path") or "")).endswith(".php") and path.startswith(_TEST_DIRS)
                   and path not in known and PurePosixPath(path).name not in ("Pest.php", "TestCase.php", "bootstrap.php")]
-    for file in candidates[:MAX_PEST_FILES]:
+    for file in candidates:
         calls = sorted(file.get("calls") or [], key=lambda c: (c.get("line") or 0, c.get("id") or 0))
         names = tuple(name for call in calls if call.get("kind") == "function" and call.get("name") in _PEST_TEST_FUNCTIONS
                       and (name := literal_str(argument(call.get("args") or [], 0))))
@@ -153,8 +153,9 @@ def provide_pest_tests(facts: Any, known: set[str]) -> list[TestRecord]:
                     path = _request_path(args)
                     if _path_like(path):
                         paths.append(path)
+        kept = tuple(dict.fromkeys([*classes, *paths]))
         records.append(TestRecord(framework="pest", file=str(file["path"]), test_class=str(file["path"]), methods=names,
-                                  references=tuple(dict.fromkeys([*classes, *paths]))[:300]))
+                                  references=kept[:MAX_REFERENCES], references_cut=len(kept) > MAX_REFERENCES))
     return records
 
 
@@ -173,8 +174,9 @@ def provide_tests(context: RevisionContext, facts: Any) -> list[TestRecord]:
                 continue
             fqn = cls.get("fqn") or cls.get("name", "")
             methods = tuple(m["name"] for m in cls.get("methods") or [] if _is_test_method(m))
+            kept = _references(facts, calls_by_class, fqn)
             records.append(TestRecord(framework=LANGUAGE, file=path, test_class=fqn, methods=methods,
-                                      references=_references(facts, calls_by_class, fqn)))
+                                      references=kept[:MAX_REFERENCES], references_cut=len(kept) > MAX_REFERENCES))
     return [*records, *provide_pest_tests(facts, {r.file for r in records})]
 
 

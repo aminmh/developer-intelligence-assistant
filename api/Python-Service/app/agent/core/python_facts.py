@@ -162,6 +162,16 @@ class PythonFacts:
         return [single] if single is not None else []
 
 
+def import_base(node: ast.ImportFrom, package: str) -> str:
+    """The dotted module a ``from … import`` reads, with a relative one made absolute."""
+    base = node.module or ""
+    if node.level:
+        parts = package.split(".") if package else []
+        parts = parts[: len(parts) - (node.level - 1)] if node.level > 1 else parts
+        base = ".".join([*parts, *([base] if base else [])])
+    return base
+
+
 def _imports(tree: ast.Module, module: str, is_package: bool) -> dict[str, str]:
     package = module if is_package else module.rpartition(".")[0]
     mapping: dict[str, str] = {}
@@ -174,11 +184,7 @@ def _imports(tree: ast.Module, module: str, is_package: bool) -> dict[str, str]:
                     head = alias.name.split(".", 1)[0]
                     mapping.setdefault(head, head)
         elif isinstance(node, ast.ImportFrom):
-            base = node.module or ""
-            if node.level:
-                parts = package.split(".") if package else []
-                parts = parts[: len(parts) - (node.level - 1)] if node.level > 1 else parts
-                base = ".".join([*parts, *([base] if base else [])])
+            base = import_base(node, package)
             for alias in node.names:
                 if alias.name != "*":
                     mapping[alias.asname or alias.name] = f"{base}.{alias.name}" if base else alias.name
@@ -250,5 +256,5 @@ def build_facts(context: Any) -> PythonFacts | None:
     return PythonFacts(modules=modules, errors=errors, truncated=len(paths) > MAX_FILES)
 
 
-__all__ = ["PythonFacts", "PythonModule", "argument", "build_facts", "call_name", "dotted", "keyword", "module_name",
+__all__ = ["PythonFacts", "PythonModule", "argument", "build_facts", "call_name", "dotted", "import_base", "keyword", "module_name",
            "parse_module", "python_paths", "symbol_path", "top_level_imports"]

@@ -2,7 +2,7 @@
 
 Decision: @.archcore/regression/replay-recordings-stay-out-of-telemetry.adr.md. One JSON file per
 probe and pass under ``<snapshot root>/regression_recordings/<project>/<owner>/<run>/``, where the owner is a
-check or a saved upgrade baseline (@.archcore/regression/replay-baselines-are-saved-per-base-revision.adr.md). A body over
+check. A body over
 ``MAX_BODY_BYTES``, or one that would push the check past ``MAX_CHECK_BYTES``, is kept as its
 SHA-256 only (spec failure clause 6). Recordings older than ``RETENTION_DAYS`` are purged, and a
 check's recordings are deleted with the check.
