@@ -239,6 +239,53 @@ def test_locations_outside_root_and_outside_methods_are_dropped(tmp_path):
     assert not any(r["line"] == 5 for r in result["references"])
 
 
+ROUTES = """<?php
+
+use App\\Actions\\GreetAction;
+
+Route::get('/', function () {
+    return (new GreetAction())->execute('x');
+});
+$kind = GreetAction::class;
+"""
+
+
+def test_calls_outside_functions_belong_to_the_file(tmp_path):
+    _write_project(tmp_path)
+    (tmp_path / "routes").mkdir()
+    (tmp_path / "routes/web.php").write_text(ROUTES)
+    routes = (tmp_path / "routes/web.php").as_uri()
+    refs = _default_refs(tmp_path)
+    refs[("GreetAction.php", 6)].append({"uri": routes, "range": _rng(5, 32, 39)})
+    refs[("GreetAction.php", 4)] += [{"uri": routes, "range": _rng(2, 16, 27)}, {"uri": routes, "range": _rng(7, 8, 19)}]
+    result = _run(tmp_path, references=refs)
+    outside = [(r["scope"], r["kind"], r["to_fqn"], r["to_member"], r["line"]) for r in result["references"] if r["file"] == "routes/web.php"]
+    assert outside == [("file:routes/web.php", "method_call", "App\\Actions\\GreetAction", "execute", 6)]   # no import, no ::class
+    assert not any(d["file"] == "routes/web.php" for d in result["definitions"])
+
+
+def test_the_import_of_a_function_is_no_call(tmp_path):
+    _write_project(tmp_path)
+    (tmp_path / "helpers.php").write_text("<?php\nnamespace App;\nfunction greet() {}\n")
+    (tmp_path / "main.php").write_text("<?php\nuse function App\\greet;\ngreet();\n")
+    main = (tmp_path / "main.php").as_uri()
+    result = _run(tmp_path, symbols={"helpers.php": [_sym("greet", 12, 2, 9, 14, 2, 2)]},
+                  references={("helpers.php", 2): [{"uri": main, "range": _rng(1, 17, 22)}, {"uri": main, "range": _rng(2, 0, 5)}]})
+    assert [(r["scope"], r["kind"], r["line"]) for r in result["references"]] == [("file:main.php", "function_call", 3)]
+
+
+def test_the_reference_limit_is_a_setting(monkeypatch):
+    from lsp.registry import LspRegistry, resolve_env
+
+    config = Path(__file__).resolve().parents[1] / "config" / "lsps.yml"
+    for value, expected in ((None, 100_000), ("250000", 250_000)):
+        monkeypatch.delenv("LSP_INDEX_PHP_MAX_REFERENCES", raising=False)
+        if value:
+            monkeypatch.setenv("LSP_INDEX_PHP_MAX_REFERENCES", value)
+        index = LspRegistry(str(config)).index_config("php")
+        assert IndexLimits.from_config({key: resolve_env(item) for key, item in index.items()}).max_references == expected
+
+
 def test_vendor_is_never_read(tmp_path):
     _write_project(tmp_path)
     files, truncated = source_files(tmp_path, [".php"], 100)

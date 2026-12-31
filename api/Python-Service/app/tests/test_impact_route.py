@@ -125,6 +125,19 @@ def test_service_paths_outside_the_revision_are_dropped(deps):
     assert report["impacted"][0]["path"] == ""
 
 
+def test_impact_names_graph_gaps(deps, monkeypatch, tmp_path):
+    from index import graph_gaps
+
+    monkeypatch.setenv("REPO_MAP_DIR", str(tmp_path))
+    monkeypatch.setitem(ROW, "source_archive_sha256", "d" * 64)
+    ask = lambda: run_impact("pizza", "rev_1", {"symbols": ["App\\Repo::find"]})  # noqa: E731
+    before = ask()["coverage_reasons"]                                          # indexed before there were gap reports
+    graph_gaps.store("d" * 64, {"version": graph_gaps.VERSION, "languages": {
+        "php": {"warnings": ["limit_near", "limit_reached"]}, "python": {"warnings": ["few_cross_file_calls"]}}})
+    report = ask()
+    assert report["coverage"] == "partial" and report["coverage_reasons"] == [*before, "graph_gap:php:limit_reached"]
+
+
 @pytest.mark.parametrize("gap", ["pending", "failed", "stopped"])
 def test_references_pending_is_partial(deps, monkeypatch, gap):
     monkeypatch.setattr(Registry, "gap", gap)

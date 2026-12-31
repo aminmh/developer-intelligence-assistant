@@ -42,6 +42,7 @@ Not covered: building the graph (@.archcore/agent-tools/language-servers-feed-th
 9. WHEN an impacted symbol is a method of a class, the impact service MUST also walk callers of that method on subclasses that do not override it.
 10. WHEN a reached symbol handles a runtime or static route, the impact service MUST add that route to `routes`.
 11. WHEN a reached symbol lies in a test file, the impact service MUST add it to `tests` and stop walking past it.
+11a. WHEN the walk reaches a file that calls the symbol outside every function (kind `file`), the impact service MUST report the file with the line of the call and stop walking past it.
 12. WHEN the revision has runtime data, the impact service MUST mark each static edge confirmed or unconfirmed per @.archcore/agent-tools/source-code-navigation-tools.spec.md clauses 11b–11d.
 13. WHEN the report is returned, the impact service MUST order `impacted` by depth, then confirmed first, then path and line.
 14. WHEN the agent tool returns the report, the tool runner MUST cite each impacted symbol and route with path and line.

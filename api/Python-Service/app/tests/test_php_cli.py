@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
+
 import pytest
 
 from infra.php_cli import PhpCli, PhpCliError, _decode_json_array, producer_spec
+from infra.settings import settings
 from producers.runner import RunnerError, RunResult
 
 
@@ -91,3 +95,31 @@ def test_producer_spec_declares_the_php_cli():
     assert (spec.producer, spec.kind, spec.tier, spec.language) == ("php-cli", "native-process", "semantic", "php")
     assert "php-facts-5" in spec.schemas and spec.metric_profile == "php-1"
     assert spec.reads("app/Models/User.php") and not spec.reads("resources/js/app.ts")
+
+
+def _php_ready() -> bool:
+    return shutil.which("php") is not None and Path(settings.php_cli_root, "bin", "code-parse").is_file()
+
+
+@pytest.mark.skipif(not _php_ready(), reason="needs the PHP CLI")
+def test_code_parse_replaces_invalid_utf8(tmp_path):
+    """One binary string must not cost the project all its PHP (spec graph-gaps, clauses 1-2)."""
+    (tmp_path / "Good.php").write_text(
+        "<?php\nnamespace App;\nclass Good { public function greet(): string { return 'سلام'; } }\n", encoding="utf-8")
+    # The source is plain ASCII; the parsed value of the string is not UTF-8.
+    (tmp_path / "Escaped.php").write_text(
+        '<?php\nnamespace App;\nclass Escaped { public function bytes(): string { return "\\xa3\\xff"; } }\n',
+        encoding="utf-8")
+    # The file itself is Latin-1.
+    (tmp_path / "Latin.php").write_bytes(
+        b"<?php\nnamespace App;\nclass Latin { public function price(): string { return 'caf\xe9'; } }\n")
+
+    result = PhpCli().run("code-parse", ["--path", str(tmp_path), "--output", "json"], timeout=60)
+
+    assert result.returncode == 0, result.diagnostics      # 2 would report the files as malformed
+    methods = {chunk["method_name"]: chunk for chunk in _decode_json_array(result.stdout)
+               if chunk["node_type"] == "method"}
+    assert set(methods) == {"greet", "bytes", "price"}
+    assert "سلام" in methods["greet"]["code"]              # valid text is untouched
+    assert '"\\xa3\\xff"' in methods["bytes"]["code"]
+    assert "caf\ufffd" in methods["price"]["code"]

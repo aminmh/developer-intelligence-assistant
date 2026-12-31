@@ -25,7 +25,10 @@ final class CodeParseRenderer
     private function json(array $chunks): string
     {
         $data = array_map(static fn(CodeChunk $chunk): array => $chunk->toMetadata(), $chunks);
-        return json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+        // Source may hold bytes that are not UTF-8, such as "\xa3" in a test: replace them, never lose the whole run.
+        $flags = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+            | JSON_THROW_ON_ERROR;
+        return json_encode($data, $flags) . "\n";
     }
 
     /** @param CodeChunk[] $chunks */

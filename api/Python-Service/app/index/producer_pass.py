@@ -20,6 +20,8 @@ from producers.contract import OutputRejected, ProducerSpec, ProducerUnavailable
 logger = logging.getLogger("download_jobs")
 
 # Folders no producer indexes; matches the producers' own skip lists.
+# What a producer calls a limit of its own; it left files out.
+_LIMITS = frozenset({"file_count_limit"})
 _SKIP_PARTS = frozenset({".git", "node_modules", "vendor", "__pycache__"})
 
 
@@ -30,11 +32,19 @@ class ProducerPassResult:
     references: list[dict[str, Any]] = field(default_factory=list)
     languages: dict[str, dict[str, Any]] = field(default_factory=dict)
     producers: list[dict[str, Any]] = field(default_factory=list)
+    imports: dict[str, dict[str, int]] = field(default_factory=dict)      # language -> imports of project files, and those not found
     error: str | None = None
 
     def index(self) -> dict[str, Any]:
         """The symbol export plus per-language status, in the shape the indexers pass along."""
-        return {"definitions": self.definitions, "references": self.references, "languages": self.languages}
+        from index.graph_gaps import measure
+
+        try:
+            gaps = measure(self)
+        except Exception:  # noqa: BLE001 — a report about the graph never costs the index
+            logger.warning("Graph gaps were not counted", exc_info=True)
+            gaps = None
+        return {"definitions": self.definitions, "references": self.references, "languages": self.languages, "graph_gaps": gaps}
 
 
 def chunk_producers(registry: Any | None = None) -> list[ProducerSpec]:
@@ -180,6 +190,7 @@ def run_producers(workdir: str, *, strict: bool = False, registry: Any | None = 
         definitions = list(exported.get("definitions") or []) or definitions_from_chunks(kept)
         result.definitions.extend(definitions)
         result.references.extend(exported.get("references") or [])
+        result.imports.update(output.get("local_imports") or {})
         languages = sorted({spec.language for spec in group} & set(present))
         files_by_language: dict[str, set[str]] = {}
         for chunk in kept:
@@ -199,6 +210,7 @@ def run_producers(workdir: str, *, strict: bool = False, registry: Any | None = 
                 "chunked": len(files_by_language.get(language, ())), "failed": failed,
                 "unsupported": sum(1 for item in unsupported if not isinstance(item, dict) or not item.get("file")
                                    or _EXT_TO_LANG.get(PurePosixPath(str(item["file"])).suffix.lower()) == language),
+                "limits": sorted({str(item.get("construct") or item.get("reason")) for item in unsupported if isinstance(item, dict)} & _LIMITS),
                 "status": "failed" if output.get("error") and not kept
                 else "partial" if failed or output.get("coverage") == "partial" else "complete",
                 **({"reason": str(output["error"])[:300]} if output.get("error")

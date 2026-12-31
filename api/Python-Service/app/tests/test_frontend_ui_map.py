@@ -707,6 +707,26 @@ def test_ui_map_resolver_survives_missing_tsconfig_reference(tmp_path):
     assert set(ui_map["imports"]["src/main.ts"]) == {"src/store/user.ts", "src/other.ts"}
 
 
+def test_ui_map_uses_nearest_config(tmp_path):
+    alias = '{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["%s/*"] } } }'
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(vue="^3.5.0", axios="^1.0.0"),
+        "resources/assets/tsconfig.json": alias % "js",
+        "resources/assets/js/services/http.ts": "import axios from 'axios';\nexport const http = axios.create({});\n",
+        "resources/assets/js/deep/songs.ts": "import { http } from '@/services/http';\nexport const songs = () => http.get('songs');\n",
+        "resources/assets/js/broken/tsconfig.json": "{ not json",
+        "resources/assets/js/broken/albums.ts": "import { http } from '@/services/http';\nexport const albums = () => http.get('albums');\n",
+        # the root's rules still hold where the nearest config has no answer
+        "resources/assets/js/deep/main.ts": "import { shared } from '~~/lib/shared';\nexport const all = [shared];\n",
+        "lib/shared.ts": "export const shared = 1;\n",
+    }))
+    imports = ui_map["imports"]
+    assert imports["resources/assets/js/deep/songs.ts"] == imports["resources/assets/js/broken/albums.ts"] == ["resources/assets/js/services/http.ts"]
+    assert imports["resources/assets/js/deep/main.ts"] == ["lib/shared.ts"]
+    assert {call["url"] for call in ui_map["http_calls"]} == {"/songs", "/albums"}
+    assert any("broken/tsconfig.json could not be read" in note for note in ui_map["notes"])
+
+
 def test_ui_map_optional_url_suffix(tmp_path):
     ui_map = build_ui_map(write(tmp_path, {
         "package.json": package(react="^19.0.0", axios="^1.0.0"),

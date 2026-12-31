@@ -30,6 +30,7 @@ from inspection.graph import (
     node_key,
     node_properties,
 )
+from lsp.file_symbols import file_path, file_records, with_callers
 from telemetry.snapshot import Snapshot, storage_id
 from inspection.queries import SymbolGraphQuery
 
@@ -102,7 +103,11 @@ class InspectionService:
                     "references": php_cli.inspect_references(project_dir, exclude),
                 }
         defs = payload.get("definitions", [])
-        refs = payload.get("references", [])
+        refs = with_callers(defs, payload.get("references", []))
+        # A file is a symbol only where it calls something that the project defines.
+        by_fqn = _def_index(defs)
+        targets = {_node_key_for_record(d) for d in defs}
+        defs = [*defs, *file_records([r for r in refs if file_path(r.get("scope")) and self._target_key(r, by_fqn) in targets])]
 
         nodes = [self._def_node(d, collection) for d in defs]
         node_rows = [n for n in nodes if n is not None]
@@ -146,7 +151,6 @@ class InspectionService:
 
         # Declared relationships (extends/implements/uses_trait) — link only
         # when both endpoints were defined in this project.
-        by_fqn = _def_index(defs)
         decl_rows = []
         for d in defs:
             src = _node_key_for_record(d)
@@ -322,7 +326,7 @@ class InspectionService:
         kind = record.get("kind")
         if kind not in (
             "class", "interface", "trait", "enum", "method", "property",
-            "class_const", "function", "const",
+            "class_const", "function", "const", "file",
         ):
             return None
         if kind in ("class", "interface", "trait", "enum") and not str(record.get("fqn") or "").strip():
@@ -349,10 +353,13 @@ class InspectionService:
         }
 
     def _source_key(self, ref: dict[str, Any]) -> str | None:
-        """Scope string → owning def key (method/function)."""
+        """Scope string → owning def key (method/function/file)."""
         scope = ref.get("scope")
         if not scope:
             return None
+        path = file_path(scope)
+        if path is not None:
+            return node_key("file", scope, path)
         if "::" in scope:
             _owner, _, member = scope.rpartition("::")
             return node_key("method", scope, member)

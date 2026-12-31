@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional, Set, Tuple
 
-EXPORT_VERSION = 1
+EXPORT_VERSION = 2          # 2: calls outside functions are kept, with the file as their caller
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 

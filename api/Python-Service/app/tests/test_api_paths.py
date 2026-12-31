@@ -116,6 +116,7 @@ POST /code-quality/projects/{project_id}/revisions/{revision_id}/assessment-run/
 POST /code-quality/projects/{project_id}/revisions/{revision_id}/cancel-index
 POST /code-quality/projects/{project_id}/revisions/{revision_id}/continue-index
 GET /code-quality/projects/{project_id}/revisions/{revision_id}/directories
+GET /code-quality/projects/{project_id}/revisions/{revision_id}/graph-gaps
 GET /code-quality/projects/{project_id}/revisions/{revision_id}/index-progress
 GET /code-quality/projects/{project_id}/revisions/{revision_id}/performance/routes
 GET /code-quality/projects/{project_id}/revisions/{revision_id}/precheck

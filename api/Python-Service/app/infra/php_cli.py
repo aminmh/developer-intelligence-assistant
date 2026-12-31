@@ -15,7 +15,7 @@ from producers.runner import Limits, RunnerError, run_native
 # Producer identity of the PHP CLI (@.archcore/code-quality/language-fact-producers.spec.md, rule 5).
 # Bump PHP_CLI_VERSION whenever any output of the CLI changes, so worker and API outputs stay comparable.
 PHP_CLI_PRODUCER = "php-cli"
-PHP_CLI_VERSION = "php-cli-4"
+PHP_CLI_VERSION = "php-cli-5"
 PHP_FACTS_SCHEMA = "php-facts-5"
 PHP_CHUNK_SCHEMA = "ast-chunk-v1"
 CODE_METRICS_SCHEMA = "code-metrics-1"

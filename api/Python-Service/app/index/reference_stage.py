@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from index import graph_gaps
 from infra.php_tools import extract_zip_safely
 from lsp import jobs as lsp_jobs
 from telemetry.snapshot import Snapshot
@@ -237,6 +238,7 @@ class _Run:
         if replaces_parser:
             producers["lsp"]["replaced_parser"] = ["php"]
         InspectionService().add_references(self.snapshot, export, producers, replaces_parser=replaces_parser)
+        graph_gaps.add_references(self.snapshot.source_archive_sha256, export)
         self.found_some = self.found_some or bool(export.get("references"))
 
     def _save(self) -> None:

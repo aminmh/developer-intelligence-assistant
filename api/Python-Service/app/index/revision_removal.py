@@ -221,9 +221,10 @@ def _remove_archive_caches(archive_sha256: str) -> None:
 
     from agent_tools.repo_map import remove_repo_map
     from agent_tools.source import drop_cached_revision
+    from index.graph_gaps import remove as remove_gaps
     from lsp.export_store import remove_export
 
-    for cleanup in (remove_repo_map, drop_cached_revision, remove_export):
+    for cleanup in (remove_repo_map, remove_gaps, drop_cached_revision, remove_export):
         try:
             cleanup(archive_sha256)
         except OSError as exc:  # derived data; a leftover costs disk, not correctness

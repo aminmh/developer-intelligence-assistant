@@ -157,5 +157,5 @@ def test_worker_advertises_ts_facts_with_its_version(monkeypatch):
         pytest.skip(f"worker module not importable here: {exc}")
     monkeypatch.setattr(ts_facts, "installed", lambda: True)
     producers = module._producer_capabilities()
-    assert producers["ts-facts"] == {"version": "ts-facts-1", "languages": ["javascript", "typescript", "vue"],
+    assert producers["ts-facts"] == {"version": "ts-facts-2", "languages": ["javascript", "typescript", "vue"],
                                      "status": "ready", "reason": None}

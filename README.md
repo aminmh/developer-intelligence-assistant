@@ -152,7 +152,8 @@ callers, references, implementations, callers through subclasses that inherit th
 seen at runtime. The report lists each affected symbol with its distance from the change and the
 producer of the edge (SCIP, language server, parser, or runtime), the routes that reach it, and the
 tests that cover it. Coverage is reported as partial when a limit stops the walk or when language-server
-or SCIP indexing did not finish. The model uses it through the read-only `code_impact` tool; the same
+or SCIP indexing did not finish. Files that call the changed code outside every function, such as route files,
+configuration and Pest tests, are listed as files. The model uses it through the read-only `code_impact` tool; the same
 report is available from `POST /api/code/impact`. Business-rule impact checks also review rules linked
 to code up to two calls away from the change. Diff and revision comparisons need revisions with a commit.
 
@@ -169,7 +170,8 @@ and the next revision of the project builds on it:
 Slow lookups are asked with a 3-second timeout first and retried with 15 seconds at the end of the run;
 `retry_share` (default 25%) is the part of the run kept for those retries. The API container runs one
 PHP language server; the analyzer worker runs three (`LSP_INDEX_PHP_SERVERS`). Raise it only with the
-container's memory: each server uses about 400 MiB. A stored run is deleted with the last revision that
+container's memory: each server uses about 400 MiB. A project keeps up to 100,000 references
+(`LSP_INDEX_PHP_MAX_REFERENCES`); a larger one is indexed in part and says so. A stored run is deleted with the last revision that
 shares its source archive.
 
 ### Intent & entity extraction
@@ -228,7 +230,7 @@ Explore Angular, React, and Vue projects alongside their back-end APIs:
   **Settings → Browser extension** offers it as a download and walks you through installing and connecting it (Chrome, Edge, Brave, Firefox 140+).
   Requests and stores are recognized by where their client or factory is imported from (Angular `HttpClient`,
   axios and its instances, generated `request({ path, method })` clients, Pinia, Redux, zustand, `QueryClient`),
-  with URLs and route paths followed through constants in other files and tsconfig `extends`/`references`.
+  with URLs and route paths followed through constants in other files and tsconfig `extends`/`references`, with the tsconfig nearest to each file.
   Each request and store shows its `origin`; `name` marks one found only by a name pattern.
 - **Front-end checks in ESLint:** accessibility (alt text, click handlers without keys, positive tabindex), `eval` and `new Function`, `v-html` and `dangerouslySetInnerHTML`, missing or index list keys, and `*ngFor` without `trackBy` run in a bundled, pinned ESLint with its React, JSX a11y, Vue, Vue a11y and Angular template plugins, under the app's own configuration. The project's ESLint configuration and inline `/* eslint */` comments are never used. Findings under an `eslint-disable` comment are counted as suppressed, not reported. Checks without a bundled ESLint rule (accessible names, form labels, `[innerHTML]`, tokens in web storage, intervals and listeners never cleared, deprecated APIs) still run in the app. Without Node, the ESLint checks are reported as not measured, never as clean.
 - **API contracts:** upload a Swagger/OpenAPI document, load it from a repository path or URL, and attach its versions to consumer and provider projects.
@@ -239,7 +241,7 @@ Explore Angular, React, and Vue projects alongside their back-end APIs:
   - **Impact:** the regression check's **Routes** tab and the coding-agent tool `get_impact` show which components and screens call a changed route. If the live front end calls the route, a breaking change reaches users now; if only the newest code does, it reaches them at the next release. Name each repository's live branch or environment for this, otherwise the live version is reported as unknown.
   - **Chat:** an answer can follow a request from a screen to the controller, or from a route to its screens, with citations from both repositories. It reads only projects you can open and whose source may go to the external model.
   - **Stack:** the external model decides what each repository holds, and parsers then read its routes and requests. Stacks without a parser are read by the model, and those results are marked. An operator can correct a wrong answer.
-  - **Limits:** "could not check" never means "not used", and requests whose address is built at run time can only be counted.
+  - **Limits:** "could not check" never means "not used", and requests whose address is built at run time can only be counted. When a Laravel project builds the path of a route file at run time, the routes under `routes/` that nothing else loads are read as written and marked as possible matches, because a prefix or middleware added where the file is loaded is not known. Requests that only fit a route with a prefix the front end's code does not show, such as `/api`, are marked the same way.
 - **API change alerts in VS Code and JetBrains IDEs:** see the next section.
 
 To get started, upload or sync and index a front-end project in **Knowledge Base**, add and attach its
@@ -314,7 +316,15 @@ On the Database Schema page, **Data checks** finds rows that break a rule your c
 
 ### Indexing and revisions
 
-- **Every language is indexed:** a revision's PHP, Python, JavaScript/TypeScript (including Vue and Angular templates), Go, Java, C#, Ruby and Rust are all indexed, not only the most common language, so a Laravel app with a Vue frontend is searchable on both sides. Each language is read by its own parser: the PHP CLI and `ts-facts` for JavaScript, TypeScript and Vue script blocks (semantic: resolve names and types across files), Python's `ast`, and Tree-sitter for Vue and Angular templates and the other languages (syntax: one file at a time; also the fallback for JavaScript and TypeScript when Node is missing). Every chunk records its language, parser, parser version and tier. The index status lists, per language, the parser used and the files chunked, failed and unsupported; a language with no parser (C, C++) is reported as unsupported rather than skipped silently.
+- **Every language is indexed:** a revision's PHP, Python, JavaScript/TypeScript (including Vue and Angular templates), Go, Java, C#, Ruby and Rust are all indexed, not only the most common language, so a Laravel app with a Vue frontend is searchable on both sides. Each language is read by its own parser: the PHP CLI and `ts-facts` for JavaScript, TypeScript and Vue script blocks (semantic: resolve names and types across files), Python's `ast` (follows imports, base classes, annotations and constructors between files, without running anything), and Tree-sitter for Vue and Angular templates and the other languages (syntax: one file at a time; also the fallback for JavaScript and TypeScript when Node is missing). Every chunk records its language, parser, parser version and tier. The index status lists, per language, the parser used and the files chunked, failed and unsupported; a language with no parser (C, C++) is reported as unsupported rather than skipped silently. A front-end import is followed with the `tsconfig.json` nearest to the file. In PHP source, bytes that are not valid UTF-8 are shown as `�`, and the rest of the file is indexed as usual.
+- **What the code graph can miss:** a revision in the Knowledge Base lists, per language, where its graph of calls is thin. No warning is not proof of a complete graph.
+  - *None of its files could be read:* search, chat and impact know nothing about that language.
+  - *Few calls lead to another file:* callers in other files can be missing.
+  - *Imports lead nowhere:* an alias or generated code was not found, so calls behind it are missing.
+  - *Routes are loaded in a way that could not be followed:* a prefix or middleware can be missing from them.
+  - *Reading stopped at a limit,* or *is close to one:* callers can be missing, or will be when the project grows.
+  - Opening the list also shows calls that Runtime saw and the graph does not have. They are leads, not errors.
+  - An impact report whose languages have such a gap reads *partial* and says why.
 - **Cancel:** an indexing run shows live progress and a **Cancel** button; a cancelled revision reads "Cancelled".
 - **One revision per update:** a Git webhook or hook re-indexes the project and replaces the old revision only when the new one finishes successfully. Failed or cancelled revisions that a newer revision replaced are removed automatically.
 - **Long-running work stays running** when you leave a page or reload: assessments, data deletion, the Runtime helper and embedding rebuilds report their state when you return.
@@ -354,6 +364,12 @@ Code Quality, regression checks and the knowledge layer read Laravel, Symfony, V
 - **Outside the verified range, nothing is hidden:** the plugin's findings are kept, the coverage reads *partial*, and its errors are shown as warnings with the reason.
 - **New releases:** **Settings → Framework support** shows each framework's newest release against what is verified, with the upgrade notes that mention what the plugins rely on. A global administrator presses **Update now** or schedules the check daily, weekly or monthly. It is off by default; when it runs it contacts Packagist, npm and GitHub, and it never changes what is verified.
 - **For maintainers:** framework names, file locations and other lists live in each plugin's `knowledge.yml`. `just framework-fixtures <framework> <version>` builds a fixture from the official skeleton, `just framework-fixtures-expected <framework>` writes its expected records, and `just framework-watch` builds and compares every new release and writes a report (`--open-issues` opens GitHub issues). Widening a range takes a passing fixture and a reviewed commit; the PHP parser's supported PHP versions are declared the same way.
+- **Finding gaps in the code graph (maintainers):** `just graph-gaps <folder>` compares the calls that Developer Assistant finds in a project with those of [Graphify](https://pypi.org/project/graphifyy/) and lists, per language and kind of call, what only Graphify has.
+  1. Read about 20 calls of the largest group in the source, and record what you find: `just graph-gaps --verdict <id> dia_gap`, `graphify_wrong` or `by_design`. A recorded call is not shown again.
+  2. Fix the cause, not the call, and add a small fixture that fails without the fix.
+  3. Run `just graph-gaps --samples`: it fails when Developer Assistant loses a call on one of nine public projects. `--accept` stores the new state.
+
+  Graphify is a second opinion, not the truth, and never part of the app. Both tools run on a copy of the folder in containers without a network, so a private project stays on your computer; so do your verdicts on it.
 
 ### Planning
 

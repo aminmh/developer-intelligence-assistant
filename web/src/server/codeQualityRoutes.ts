@@ -1264,6 +1264,15 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Index progress is unavailable.' }); }
   });
 
+  // Where a revision's code graph is thin, and calls seen running that it does not have.
+  app.get('/api/code-quality/projects/:projectId/revisions/:revisionId/graph-gaps', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/graph-gaps`;
+      return await reply(res, await forward(path, user), 'The graph report is unavailable.');
+    } catch { return res.status(502).json({ detail: 'The graph report is unavailable.' }); }
+  });
+
   // Rebuild a Git revision's index (vectors and graph) from its stored source. It re-embeds every chunk,
   // so it needs the same authority as removing the revision.
   app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/reindex', async (req, res) => {

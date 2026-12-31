@@ -15,6 +15,7 @@ import { validateUploadIdentity } from '../services/uploadIdentity';
 import { useProjectScope, type ScopeRevision } from '../composables/useProjectScope';
 import { describeRevision, relativeAge } from '../utils/chatRevisions';
 import { fileIndexStatus } from '../utils/fileIndexStatus';
+import { describeGaps, describeLead, SHOWN_LEADS, type RuntimeLead } from '../utils/graphGaps';
 import { canAddEmbeddings, describeStage, readyNote, stagePercent, stagesMayChange, unfinishedStage, wasStopped, type IndexStage } from '../utils/indexStages';
 import { toastMessage } from '../composables/useToasts';
 
@@ -78,6 +79,18 @@ const stagesOf = (rev: ScopeRevision): IndexStage[] =>
   rev.state === 'ready' ? progressByRevision.value[rev.revision_id]?.stages ?? rev.stages ?? [] : [];
 const improvingStage = (rev: ScopeRevision) => unfinishedStage(stagesOf(rev));
 const stageNote = (rev: ScopeRevision) => stagesOf(rev).map(describeStage).filter(Boolean).join(' · ');
+// Calls that Runtime saw and the code graph does not have, read when someone opens the warnings of a revision.
+const leadsByRevision = ref<Record<string, RuntimeLead[]>>({});
+const loadLeads = async (rev: ScopeRevision, open: boolean) => {
+  const project = props.projectId.trim();
+  if (!open || !project || leadsByRevision.value[rev.revision_id]) return;
+  try {
+    const response = await makeRequest(`/api/code-quality/projects/${encodeURIComponent(project)}/revisions/${encodeURIComponent(rev.revision_id)}/graph-gaps`);
+    if (!response.ok) return;   // the warnings stand without them
+    const data = await response.json();
+    leadsByRevision.value = { ...leadsByRevision.value, [rev.revision_id]: data.runtime_leads ?? [] };
+  } catch { /* the warnings stand without them */ }
+};
 const reindexRevision = async (rev: ScopeRevision) => {
   const project = props.projectId.trim();
   if (!project || reindexing.value) return;
@@ -313,6 +326,14 @@ const tabs = computed(() => [
                 <span v-if="readyNote(stagesOf(rev))" class="kb-progress-label">{{ readyNote(stagesOf(rev)) }}</span>
                 <span class="kb-progress-label"><template v-if="improvingStage(rev)">Background step · </template>{{ stageNote(rev) }}</span>
               </div>
+              <details v-if="!isIndexing(rev) && describeGaps(rev.graph_gaps).length" class="kb-progress-row kb-gaps" @toggle="loadLeads(rev, ($event.target as HTMLDetailsElement).open)">
+                <summary>What the code graph can miss ({{ describeGaps(rev.graph_gaps).length }})</summary>
+                <ul><li v-for="gap in describeGaps(rev.graph_gaps)" :key="gap">{{ gap }}</li></ul>
+                <template v-if="leadsByRevision[rev.revision_id]?.length">
+                  <p>Runtime saw these calls and the code graph does not have them. They are leads, not errors: a framework calls handlers and listeners itself.</p>
+                  <ul><li v-for="lead in leadsByRevision[rev.revision_id].slice(0, SHOWN_LEADS)" :key="describeLead(lead)">{{ describeLead(lead) }}</li></ul>
+                </template>
+              </details>
             </li>
           </ul>
         </section>

@@ -457,6 +457,17 @@ def test_tests_collected_and_walk_stops():
     assert not any(is_test_path(p) for p in ("app/Testimonial.php", "app/Contest.php", "src/latest.py"))
 
 
+def test_impact_stops_at_file():
+    target = _node("App\\Repo::find", path="app/Repo.php")
+    routes = {**_node("file:routes/web.php", path="routes/web.php"), "kind": "file", "name": "routes/web.php"}
+    pest = {**_node("file:tests/RepoTest.php", path="tests/RepoTest.php"), "kind": "file", "name": "tests/RepoTest.php"}
+    graph = FakeGraph([target, routes, pest], [_edge("App\\Repo::find", routes, line=12), _edge("App\\Repo::find", pest, line=4)])
+    report = analyze_symbols(_query(graph), REVISION, ["App\\Repo::find"])
+    assert [(i["fqn"], i["kind"], i["path"], i["edge"]["line"]) for i in report["impacted"]] == [
+        ("file:routes/web.php", "file", "routes/web.php", 12), ("file:tests/RepoTest.php", "file", "tests/RepoTest.php", 4)]
+    assert [t["path"] for t in report["tests"]] == ["tests/RepoTest.php"] and report["coverage"] == "complete"
+
+
 def test_runtime_confirmation_marks():
     target = _node("App\\Svc::run")
     seen = _node("App\\A::seen", path="app/A.php")

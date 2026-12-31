@@ -23,7 +23,7 @@ def _with_role(context: ToolContext, role: str) -> list[str]:
 
 
 def _handler(args: dict[str, Any], context: ToolContext) -> dict[str, Any]:
-    from projects.frontend.handlers import handler_source, match_handlers
+    from projects.frontend.handlers import assumed_prefix, handler_source, match_handlers, ui_map_requests
     from projects.frontend.linked_code import FOUND_BY_AI, LinkedCode, LinkedCodeUnavailable
 
     # From a front end the answer is in the linked back ends; from a back end it is in this project.
@@ -40,9 +40,15 @@ def _handler(args: dict[str, Any], context: ToolContext) -> dict[str, Any]:
             rows.append({"project": project_id, "could_not_check": str(exc)})
             continue
         found = match_handlers(str(args["method"]), str(args["path"]), routes["routes"], with_span=True)
+        if not found and project_id != context.project_id:              # this project is the front end: its other requests tell the prefix
+            try:
+                prefix = assumed_prefix(ui_map_requests(code.ui_maps(context.project_id, context.revision_id)["maps"]), routes["routes"])
+                found = match_handlers(str(args["method"]), str(args["path"]), routes["routes"], with_span=True, prefix=prefix)
+            except LinkedCodeUnavailable:
+                pass                                                    # without them the answer stays "no route"
         by_ai = {(route["file"], route["line"]) for route in routes["routes"] if route["found_by"] == FOUND_BY_AI}
         rows.append({"project": project_id, "handlers": [
-            {**{key: item[key] for key in ("route", "handler", "file", "line", "declared", "possible") if item.get(key)},
+            {**{key: item[key] for key in ("route", "handler", "file", "line", "declared", "possible", "reason") if item.get(key)},
              **_cite(context, project_id, item["file"], item["line"]),
              **({"found_by": "AI, not a parser"} if (item["file"], item["line"]) in by_ai else {}),
              **handler_source(root, item["file"], item["span"])} for item in found],

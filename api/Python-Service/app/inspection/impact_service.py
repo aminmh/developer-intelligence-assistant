@@ -80,6 +80,14 @@ def _load_revision(project_id: str, revision_id: str) -> Any:
         raise ImpactUnavailable(str(exc)) from exc
 
 
+def _graph_gaps(row: dict[str, Any], report: dict[str, Any]) -> list[str]:
+    """Why callers can be missing in the languages of this report, from the revision's gap report."""
+    from index.graph_gaps import coverage_reasons, language_of, load
+
+    gaps = load(row.get("source_archive_sha256"))
+    return coverage_reasons(gaps, {language_of(item.get("path")) for item in [*report["changed"], *report["impacted"]]}) if gaps else []
+
+
 # --- request ------------------------------------------------------------------------------------------
 
 def _validate(project_id: Any, args: dict[str, Any]) -> tuple[str, Any, dict[str, int]]:
@@ -154,6 +162,10 @@ def run_impact(project_id: str, revision_id: str | None, args: dict[str, Any]) -
         if report["coverage"] == "complete":
             report["coverage"] = "partial"
     _relativize(report, _source_root(project_id, head.revision_id))
+    for reason in _graph_gaps(row, report):
+        report["coverage_reasons"].append(reason)
+        if report["coverage"] == "complete":
+            report["coverage"] = "partial"
     _add_sentry_errors(report, _sentry_errors(project_id, [
         row.get("canonical_symbol_id") for row in [*report.get("changed", []), *report.get("impacted", [])]]))
     return {"project_id": project_id, **report}

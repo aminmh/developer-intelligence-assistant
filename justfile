@@ -53,6 +53,12 @@ test:
     cd "{{web_dir}}"
     npm test
 
+# Usage: just graph-gaps <folder> | --samples [--accept] | --verdict <id> <verdict> [note]
+# For maintainers: compare the calls that DIA finds in a project with those of Graphify.
+[positional-arguments]
+graph-gaps *args:
+    @python3 "{{root_dir}}/scripts/graph-gaps.py" "$@"
+
 # Run the Neo4j integration checks against the local Docker service.
 test-integration:
     #!/usr/bin/env bash
