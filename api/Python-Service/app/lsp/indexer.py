@@ -11,8 +11,9 @@ symbol graph already loads (`definitions`, `references`; see
 
 Call edges come from each reference and the method or function that encloses it,
 as the SCIP conversion does, because not every server offers call hierarchy
-(phpactor 2025.12 does not). References outside any method or function (imports,
-route files, property defaults) have no source node and are dropped.
+(phpactor 2025.12 does not). A call or ``new`` outside every method and function (a route
+file, a config file, a Pest test) has the file as its caller, ``file:<path>``. Other
+references there (imports, class names, constants) have no source node and are dropped.
 
 Isolation: the server runs with its own empty HOME and XDG directories, so neither
 the operator's nor the project's configuration is loaded (phpactor reads a
@@ -37,6 +38,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from lsp.client import LspClient, LspConnectionError, LspTimeoutError
+from lsp.file_symbols import FILE_CALL_KINDS, file_symbol
 
 ORIGIN = "lsp"
 
@@ -274,7 +276,7 @@ def _definition(symbol: _Symbol) -> Dict[str, Any]:
     return record
 
 
-def _reference(target: _Symbol, scope: _Symbol, file: str, line: int) -> Optional[Dict[str, Any]]:
+def _reference(target: _Symbol, scope: Optional[_Symbol], file: str, line: int) -> Optional[Dict[str, Any]]:
     if target.kind == "method" and target.name == "__construct":
         kind, to_fqn, member = "new", target.owner, None
     elif target.kind == "method":
@@ -289,8 +291,16 @@ def _reference(target: _Symbol, scope: _Symbol, file: str, line: int) -> Optiona
         kind, to_fqn, member = "class_reference", target.fqn, None
     else:
         return None
-    return {"scope": scope.fqn, "kind": kind, "to_fqn": to_fqn, "to_member": member,
+    if scope is None and kind not in FILE_CALL_KINDS:
+        return None
+    return {"scope": scope.fqn if scope else file_symbol(file), "kind": kind, "to_fqn": to_fqn, "to_member": member,
             "file": file, "line": line, "origin": ORIGIN}
+
+
+def _is_import(run: _Run, file: str, line: int) -> bool:
+    """True for a line of `use` statements: it names a class or function without calling it."""
+    lines = run.lines.get(file) or []
+    return 0 < line <= len(lines) and lines[line - 1].lstrip().startswith("use ")
 
 
 def _names_target(token: str, target: _Symbol) -> bool:
@@ -725,7 +735,9 @@ def _collect_call_sites(clients: List[Any], sites: List[_Site], definitions: Lis
                 scope = _enclosing(scopes.get(site.file, []), line)
                 if scope is None:
                     run.stats["unscoped"] += 1
-                    continue
+                    run.token(site.file, {})                         # reads the file's lines
+                    if _is_import(run, site.file, line):
+                        continue
                 targets = [target]
                 if site.after_new and target.fqn in constructors:
                     targets.append(constructors[target.fqn])
@@ -985,7 +997,8 @@ def _query_references(client: Any, target: _Symbol, scopes: Dict[str, List[_Symb
             scope = _enclosing(scopes.get(relpath, []), line)
             if scope is None:
                 run.stats["unscoped"] += 1
-                continue
+                if _is_import(run, relpath, line):
+                    continue
             record = _reference(target, scope, relpath, line)
             if record is None:
                 continue

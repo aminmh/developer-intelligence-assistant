@@ -14,6 +14,7 @@ Id scheme (deterministic, disjoint from the chunk graph's sha1(class::name))::
 
     node_id = sha1(f"{kind}|{fqn}|{name}")
 
+A file that calls something outside every function is a node of kind ``file``, named ``file:<path>``; nothing points at it.
 Members carry ``owner`` (class fqn). Method call edges materialize only when
 the target definition exists in the same indexed set — no dangling nodes.
 """
@@ -73,7 +74,7 @@ LIMIT 50000
 # calls only, with the producer that found each one.
 _CALL_EDGES_CYPHER = """
 MATCH (caller:Symbol {collection: $collection})-[r:REFERENCES]->(callee:Symbol {collection: $collection})
-WHERE r.kind IN ['method_call', 'static_call', 'function_call']
+WHERE r.kind IN ['method_call', 'static_call', 'function_call'] AND caller.kind <> 'file'
 RETURN caller.fqn AS caller, callee.fqn AS callee, r.kind AS kind, r.origin AS origin,
        r.file AS file, r.line AS line
 ORDER BY caller, callee, line
@@ -86,7 +87,7 @@ LIMIT $limit
 _DEPENDENCY_EDGES_CYPHER = """
 MATCH (s:Symbol {collection: $collection})-[r:REFERENCES|DECLARES]->(t:Symbol {collection: $collection})
 WHERE (type(r) = 'REFERENCES' OR r.kind IN ['implements', 'extends'])
-  AND s.file IS NOT NULL AND t.file IS NOT NULL AND s.file <> t.file
+  AND s.file IS NOT NULL AND t.file IS NOT NULL AND s.file <> t.file AND s.kind <> 'file'
 RETURN s.fqn AS source, s.file AS source_file, t.fqn AS target, t.file AS target_file, r.kind AS kind
 LIMIT $limit
 """

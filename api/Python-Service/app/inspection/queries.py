@@ -175,7 +175,7 @@ RETURN count(r) AS routes
 
 _LIST_PROJECTS = """
 MATCH (s:Symbol)
-WHERE s.collection STARTS WITH 'sym_'
+WHERE s.collection STARTS WITH 'sym_' AND s.kind <> 'file'
 WITH s.collection AS collection, count(s) AS definitions,
      collect(DISTINCT s.project_id) AS project_ids,
      collect(DISTINCT s.commit_sha) AS commit_shas
@@ -191,7 +191,7 @@ WHERE ($search = '' OR toLower(coalesce(s.name, '')) CONTAINS $search
        OR toLower(coalesce(s.fqn, '')) CONTAINS $search
        OR toLower(coalesce(s.owner, '')) CONTAINS $search
        OR toLower(coalesce(s.file, '')) CONTAINS $search)
-  AND ($kind = '' OR s.kind = $kind)
+  AND CASE WHEN $kind = '' THEN s.kind <> 'file' ELSE s.kind = $kind END
   AND ($file = '' OR toLower(coalesce(s.file, '')) CONTAINS $file)
 RETURN count(s) AS total
 """
@@ -202,7 +202,7 @@ WHERE ($search = '' OR toLower(coalesce(s.name, '')) CONTAINS $search
        OR toLower(coalesce(s.fqn, '')) CONTAINS $search
        OR toLower(coalesce(s.owner, '')) CONTAINS $search
        OR toLower(coalesce(s.file, '')) CONTAINS $search)
-  AND ($kind = '' OR s.kind = $kind)
+  AND CASE WHEN $kind = '' THEN s.kind <> 'file' ELSE s.kind = $kind END
   AND ($file = '' OR toLower(coalesce(s.file, '')) CONTAINS $file)
 RETURN s AS n
 ORDER BY s.file, s.line,

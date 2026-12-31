@@ -247,3 +247,33 @@ def test_removing_a_revision_deletes_its_ui_maps_and_no_other():
         assert nodes() == dict.fromkeys(kept, 3)
     finally:
         store.structured_query("MATCH (n) WHERE n.collection IN $names DETACH DELETE n", param_map={"names": gone + kept})
+
+
+def test_a_file_that_calls_a_method_is_its_caller_and_no_definition(monkeypatch):
+    from types import SimpleNamespace
+
+    from inspection.graph import InspectionGraph
+    from inspection.queries import SymbolGraphQuery
+    from inspection.service import InspectionService
+    from telemetry.snapshot import Snapshot
+
+    monkeypatch.setattr("telemetry.registry.default_registry", lambda: SimpleNamespace(is_ready_collection=lambda _name: True))
+    graph = InspectionGraph()
+    snapshot = Snapshot(project_id=f"file_{uuid4().hex}", commit_sha=None, source_archive_sha256="c" * 64)
+    collection = "sym_" + snapshot.collection
+    definitions = [{"kind": "class", "name": "Cart", "fqn": "App\\Cart", "file": "app/Cart.php", "line": 1, "end_line": 9},
+                   {"kind": "method", "name": "total", "fqn": "App\\Cart::total", "owner": "App\\Cart", "file": "app/Cart.php", "line": 3, "end_line": 5}]
+    call = {"kind": "method_call", "to_fqn": "App\\Cart", "to_member": "total", "file": "routes/web.php", "line": 7, "scope": "file:routes/web.php"}
+    try:
+        out = InspectionService(graph=graph).index("", "x", exported={"definitions": definitions, "references": [
+            call, {**call, "to_fqn": "App\\Unknown", "file": "routes/api.php", "scope": "file:routes/api.php"}]}, snapshot=snapshot)
+        assert (out["indexed"], out["links"], out["nodes"]) == (True, 1, 3)          # routes/api.php calls nothing of the project
+        query = SymbolGraphQuery(graph)
+        [target] = query.resolve_by_fqn(collection, "App\\Cart::total")
+        [caller] = query.upstream(collection, [target["id"]])
+        assert (caller["fqn"], caller["kind"], caller["ref"]["line"]) == ("file:routes/web.php", "file", 7)
+        assert query.upstream(collection, [caller["id"]]) == []
+        assert {row["kind"] for row in query.list_definitions(collection)["items"]} == {"class", "method"}
+        assert graph.call_edges(collection) == [] and graph.dependency_edges(collection) == []
+    finally:
+        graph._get_store().structured_query("MATCH (n:Symbol {collection: $c}) DETACH DELETE n", param_map={"c": collection})

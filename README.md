@@ -152,7 +152,8 @@ callers, references, implementations, callers through subclasses that inherit th
 seen at runtime. The report lists each affected symbol with its distance from the change and the
 producer of the edge (SCIP, language server, parser, or runtime), the routes that reach it, and the
 tests that cover it. Coverage is reported as partial when a limit stops the walk or when language-server
-or SCIP indexing did not finish. The model uses it through the read-only `code_impact` tool; the same
+or SCIP indexing did not finish. Files that call the changed code outside every function, such as route files,
+configuration and Pest tests, are listed as files. The model uses it through the read-only `code_impact` tool; the same
 report is available from `POST /api/code/impact`. Business-rule impact checks also review rules linked
 to code up to two calls away from the change. Diff and revision comparisons need revisions with a commit.
 
