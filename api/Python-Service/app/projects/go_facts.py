@@ -337,12 +337,12 @@ class GoFacts:
         return out
 
 
-def facts_for_workspace(root: Any, archive_sha256: str | None = None) -> GoFacts | None:
+def facts_for_workspace(root: Any, archive_sha256: str | None = None, within: frozenset[str] | None = None) -> GoFacts | None:
     """Go call facts for an extracted revision: stored ones when present, else produced (and stored)."""
     from agent.core.facts import has_language_files, load_facts, store_facts
     from projects import ts_index
 
-    stored = load_facts(archive_sha256, "go") if archive_sha256 else None
+    stored = load_facts(archive_sha256, "go", within) if archive_sha256 else None
     if stored is not None and stored.get("schema") != FACTS_SCHEMA:
         stored = None
     if stored is None:

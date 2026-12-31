@@ -217,14 +217,19 @@ def store_facts(archive_sha256: str | None, language: str, payload: dict[str, An
         return False
 
 
-def load_facts(archive_sha256: str | None, language: str) -> dict[str, Any] | None:
+def load_facts(archive_sha256: str | None, language: str, within: frozenset[str] | None = None) -> dict[str, Any] | None:
+    """Stored facts. ``within`` holds the revision's file names: facts that name another file were exported for a folder
+    of it that was once taken for the application, and are not used."""
     path = _facts_path(archive_sha256 or "", language)
     if path is None or not path.is_file():
         return None
     try:
-        return json.loads(gzip.decompress(path.read_bytes()))
+        stored = json.loads(gzip.decompress(path.read_bytes()))
     except (OSError, ValueError):
         return None
+    if within and any(item.get("path") not in within for item in stored.get("files") or []):
+        return None
+    return stored
 
 
 def has_language_files(root: str | Path, suffixes: tuple[str, ...] = (".php",)) -> bool:
@@ -247,9 +252,10 @@ def export_php_facts(root: str | Path) -> dict[str, Any] | None:
         return None
 
 
-def facts_for_workspace(root: str | Path, archive_sha256: str | None = None) -> PhpFacts | None:
+def facts_for_workspace(root: str | Path, archive_sha256: str | None = None,
+                        within: frozenset[str] | None = None) -> PhpFacts | None:
     """PHP facts for an extracted revision: stored ones when present, else exported (and stored)."""
-    stored = load_facts(archive_sha256, "php") if archive_sha256 else None
+    stored = load_facts(archive_sha256, "php", within) if archive_sha256 else None
     if stored is not None and stored.get("schema") != PHP_FACTS_SCHEMA:
         stored = None  # exported by an older exporter: export again and replace it
     if stored is None:

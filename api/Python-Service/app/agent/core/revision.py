@@ -21,6 +21,9 @@ _MANIFESTS = {"composer.json", "package.json", "pyproject.toml", "go.mod"}
 # Python projects without pyproject.toml often have only these. They count only when no manifest above
 # exists, so a PHP or JavaScript project with a tooling requirements.txt keeps its root.
 _PYTHON_MARKERS = {"requirements.txt", "setup.py", "Pipfile", "manage.py"}
+# Folders beside an application: a manifest in them belongs to a fixture, an example or the documentation's tooling.
+_SUPPORT_DIRS = {"test", "tests", "__tests__", "spec", "specs", "e2e", "fixtures", "__fixtures__", "testdata",
+                 "example", "examples", "docs"}
 
 
 def is_secret_path(relative: str) -> bool:
@@ -31,13 +34,16 @@ def is_secret_path(relative: str) -> bool:
 
 
 def application_root(root: str | Path) -> Path:
-    """The shallowest directory holding a dependency manifest (archives often wrap the project in one folder)."""
+    """The shallowest directory holding a dependency manifest, folders of tests, examples and docs left out.
+    An archive that wraps the project in one folder may give that folder any name."""
     base = Path(root)
     best: tuple[int, Path] | None = None
     fallback: tuple[int, Path] | None = None
     for directory, dirnames, filenames in os.walk(base):
         dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
         depth = len(Path(directory).relative_to(base).parts)
+        if depth > 0 or filenames or len(dirnames) > 1:
+            dirnames[:] = [d for d in dirnames if d.lower() not in _SUPPORT_DIRS]
         if depth > 3:
             dirnames[:] = []
             continue
@@ -116,15 +122,18 @@ class RevisionContext:
 
 
 def _default_loader(context: RevisionContext) -> Callable[[str], Any]:
+    # Facts are stored per archive. For the whole archive, its file names tell whether they were exported for it.
+    within = context.archive_files if not context.root_prefix else None
+
     def load(language: str) -> Any:
         if language == "go":
             from projects.go_facts import facts_for_workspace as go_facts_for_workspace
 
-            return go_facts_for_workspace(context.root, context.archive_sha256)
+            return go_facts_for_workspace(context.root, context.archive_sha256, within)
         if language == "typescript":
             from infra.ts_facts import facts_for_workspace as ts_facts_for_workspace
 
-            return ts_facts_for_workspace(context.root, context.archive_sha256)
+            return ts_facts_for_workspace(context.root, context.archive_sha256, within)
         if language == "python":  # Python's own ast parser, in process; nothing is imported or run
             from agent.core.python_facts import build_facts
 
@@ -137,5 +146,5 @@ def _default_loader(context: RevisionContext) -> Callable[[str], Any]:
             return None
         from agent.core.facts import facts_for_workspace
 
-        return facts_for_workspace(context.root, context.archive_sha256)
+        return facts_for_workspace(context.root, context.archive_sha256, within)
     return load
