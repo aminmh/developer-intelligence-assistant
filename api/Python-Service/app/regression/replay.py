@@ -143,8 +143,6 @@ def execute(run: dict[str, Any], target: dict[str, Any], probes: list[dict[str, 
             recordings.load(project_id, check_id, run_id, probe["probe_id"], 2) or {}) for probe in sent}
         return summary
     summary["baseline_run_id"] = baseline["run_id"] if baseline else None
-    if baseline and baseline.get("check_id") not in (None, check_id):
-        summary["saved_baseline_id"] = baseline["check_id"]
     run = {**run, "target_origin": origin}
     summary["results"] = compare_with_baseline(project_id, run, sent, baseline, settings, recordings)
     return summary
@@ -159,9 +157,7 @@ def compare_with_baseline(project_id: str, run: dict[str, Any], probes: list[dic
     for probe in probes:
         row = {"probe_id": probe["probe_id"], "method": probe["method"], "path": probe["path"],
                "template": probe.get("template") or probe["path"]}
-        # A saved upgrade baseline keeps its recordings under its own id, not the check's.
-        before = recordings.load(project_id, baseline.get("check_id") or run["check_id"], baseline["run_id"],
-                                 probe["probe_id"], 1) if baseline else None
+        before = recordings.load(project_id, run["check_id"], baseline["run_id"], probe["probe_id"], 1) if baseline else None
         after = recordings.load(project_id, run["check_id"], run["run_id"], probe["probe_id"], 1)
         if before is None or after is None:
             results.append({**row, "equal": None, "reason": "no baseline recording for this probe"})
@@ -172,48 +168,17 @@ def compare_with_baseline(project_id: str, run: dict[str, Any], probes: list[dic
     return results
 
 
-def saved_baseline(store: Any, project_id: str, check_id: str) -> dict[str, Any] | None:
-    """The recorded upgrade baseline of a check's base revision, when the check has no baseline run of its own.
-
-    Clauses 13-14 of @.archcore/regression/upgrade-baseline.spec.md: a check's own baseline run wins; otherwise
-    the candidate replays the saved baseline's probes against its newest recording.
-    """
-    if check_id.startswith("bl_") or store.latest_run(project_id, check_id, "baseline") is not None:
-        return None
-    check = store.get(project_id, check_id)
-    baseline = store.baseline_for(project_id, check["base_revision_id"])
-    run = store.latest_run(project_id, baseline["baseline_id"], "baseline") if baseline else None
-    if run is None:
-        return None
-    return {"baseline_id": baseline["baseline_id"], "run": run,
-            "probes": store.get_probes(project_id, baseline["baseline_id"]),
-            "settings": store.get_settings(project_id, baseline["baseline_id"])}
-
-
-def _settings_with(own: dict[str, Any], saved: dict[str, Any]) -> dict[str, Any]:
-    """The check's settings, else the baseline's; ignore rules of both apply."""
-    merged = dict(own or saved)
-    merged["ignore"] = list(dict.fromkeys([*(saved.get("ignore") or []), *(own.get("ignore") or [])]))
-    return merged
-
-
 def start(store: Any, project_id: str, check_id: str, kind: str, target: dict[str, Any], *, token: str | None = None,
           recordings: Recordings | None = None, sender: Callable[..., dict[str, Any]] = send,
           background: bool = True, on_done: Callable[[str, str], Any] | None = None,
-          on_failed: Callable[[str, str, str], Any] | None = None, user_id: str | None = None) -> dict[str, Any]:
+          user_id: str | None = None) -> dict[str, Any]:
     """Claim and run a replay; raises ReplayError before claiming when it cannot start.
 
-    ``on_done(project, owner)`` runs after a completed run; ``on_failed(project, owner, run_id)`` after a failed one.
+    ``on_done(project, check)`` runs after a completed run.
     """
     probes = store.get_probes(project_id, check_id)
     settings = store.get_settings(project_id, check_id)
-    baseline = None
-    if kind == "candidate":
-        saved = saved_baseline(store, project_id, check_id)
-        if saved:
-            baseline, probes, settings = saved["run"], saved["probes"], _settings_with(settings, saved["settings"])
-        else:
-            baseline = store.latest_run(project_id, check_id, "baseline")
+    baseline = store.latest_run(project_id, check_id, "baseline") if kind == "candidate" else None
     if not probes:
         raise ReplayError("Add probes before recording or replaying.")
     prepare_target(target)  # refuse a bad target before claiming a run
@@ -234,13 +199,9 @@ def start(store: Any, project_id: str, check_id: str, kind: str, target: dict[st
                 on_done(project_id, check_id)
         except ReplayError as exc:
             store.finish_run(project_id, run["run_id"], "failed", error=str(exc))
-            if on_failed:
-                on_failed(project_id, check_id, run["run_id"])
         except Exception as exc:  # noqa: BLE001 — never leave a run "running"
             logger.error("regression_replay_failed project=%s error_type=%s", project_id, type(exc).__name__)
             store.finish_run(project_id, run["run_id"], "failed", error="The replay failed unexpectedly. Check the API logs.")
-            if on_failed:
-                on_failed(project_id, check_id, run["run_id"])
 
     if background:
         threading.Thread(target=work, name=f"regression-replay-{run['run_id'][:8]}", daemon=True).start()
@@ -390,7 +351,6 @@ def merge(report: dict[str, Any], candidate: dict[str, Any] | None, deltas: dict
         report["tier"] = TIER_TELEMETRY if deltas else TIER_REPLAY
         report["replay"] = {"candidate_run_id": candidate["run_id"],
                             "baseline_run_id": candidate["summary"].get("baseline_run_id"),
-                            "saved_baseline_id": candidate["summary"].get("saved_baseline_id"),
                             "probes": len(results), "differing": sum(1 for r in results if r.get("equal") is False),
                             "skipped": candidate["summary"].get("skipped", [])}
     return report

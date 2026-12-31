@@ -53,7 +53,7 @@ class PhpLanguagePlugin(LanguagePlugin):
     # Language tooling the framework-neutral Code Quality checks read (PHPUnit is PHP's test runner,
     # whatever the framework): test classes, and test configuration against the installed PHPUnit.
     capabilities = (Capability.TEST_CONVENTIONS, Capability.CONFIG_RISKS, Capability.INSTALLED_PACKAGES,
-                    Capability.PACKAGE_USAGE, Capability.LANGUAGE_FACTS, Capability.CODE_METRICS,
+                    Capability.LANGUAGE_FACTS, Capability.CODE_METRICS,
                     Capability.DESIGN_VOCABULARY, Capability.REACHABILITY_MODEL, Capability.TOOLCHAIN,
                     Capability.TEST_ASSERTIONS)
 
@@ -88,10 +88,6 @@ class PhpLanguagePlugin(LanguagePlugin):
             return (models.design_vocabulary() if capability == Capability.DESIGN_VOCABULARY
                     else models.reachability_models())
 
-        if capability == Capability.PACKAGE_USAGE:  # composer.lock namespaces + PHP facts
-            from agent.plugins.languages.php.package_usage import provide_package_usage
-
-            return provide_package_usage(context)
         if capability == Capability.INSTALLED_PACKAGES:  # composer.lock, read as data
             from agent.plugins.languages.php.packages import provide_installed_packages
 

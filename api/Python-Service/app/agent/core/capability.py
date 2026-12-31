@@ -41,8 +41,6 @@ class Capability(str, Enum):
     CODE_ROLES = "code_roles"
     # Which folders form which module and layer (@.archcore/regression/dependency-and-boundary-diff.spec.md).
     MODULE_BOUNDARIES = "module_boundaries"
-    # Which project symbols use which installed package (@.archcore/regression/upgrade-baseline.spec.md).
-    PACKAGE_USAGE = "package_usage"
     # Legacy test bootstrapper (@.archcore/test-bootstrapper/legacy-test-bootstrapper.spec.md): client-side pages.
     PAGE_ROUTES = "page_routes"
     # Checks for agent-written tests (@.archcore/agent-test-checks/agent-written-test-checks.spec.md):

@@ -45,16 +45,6 @@ def _verify(store: Any, project_id: str, check_id: str) -> dict[str, Any]:
     return verification(store, project_id, check_id)
 
 
-def _baselines(store: Any, project_id: str) -> list[dict[str, Any]]:
-    """Recorded baselines with their routes: where characterization tests can be downloaded (clause 23)."""
-    out = []
-    for baseline in store.list_baselines(project_id):
-        if store.latest_run(project_id, baseline["baseline_id"], "baseline"):
-            out.append({"baseline_id": baseline["baseline_id"], "routes": {
-                (str(r.get("method") or "").upper(), str(r.get("path") or "")) for r in baseline.get("routes") or []}})
-    return out
-
-
 def _who(context: ToolContext, check_id: str | None = None, revision_id: str | None = None) -> dict[str, Any]:
     return {"project_id": context.project_id, "revision_id": revision_id or context.revision_id,
             "commit_sha": context.commit_sha, "check_id": check_id}
@@ -97,23 +87,17 @@ def _find_check(store: Any, context: ToolContext, args: dict[str, Any], *, finis
 
 # --- test_targets (clauses 22-23, Failure 4) ------------------------------------------------------------
 
-def _unit(unit: dict[str, Any], downloads: dict[tuple[str, str], str], project_id: str) -> dict[str, Any]:
+def _unit(unit: dict[str, Any]) -> dict[str, Any]:
     row = {key: unit.get(key) for key in ("rank", "kind", "method", "path", "handler", "file", "function",
                                           "priority", "risk", "reasons", "tested_by")}
     if unit.get("consumers"):      # front-end components, pages and fields that depend on the route
         row["consumers"] = [{key: usage.get(key) for key in ("project_id", "revision_id", "components", "pages",
                                                              "fields", "models")} for usage in unit["consumers"]]
-    baseline = downloads.get((str(unit.get("method") or "").upper(), str(unit.get("path") or "")))
-    if baseline:
-        row["characterization_tests"] = {
-            "baseline_id": baseline,
-            "where": f"Code Quality > Regression > Baselines > {baseline} > Download tests",
-            "request": f"POST /projects/{project_id}/baselines/{baseline}/tests?format=zip"}
     return row
 
 
 def test_targets(args: dict[str, Any], context: ToolContext, *, rank: Any = _priorities, store: Any = None,
-                 verify: Any = _verify, baselines: Any = _baselines) -> dict[str, Any]:
+                 verify: Any = _verify) -> dict[str, Any]:
     from bootstrap.service import BootstrapError
     from regression.service import RegressionUnavailable
     from regression.store import CheckNotFound
@@ -131,13 +115,9 @@ def test_targets(args: dict[str, Any], context: ToolContext, *, rank: Any = _pri
     except (BootstrapError, RegressionUnavailable) as exc:
         return {"state": "unavailable", **_who(context, check_id), "routes": [], "detail": str(exc)}
     notes = list(ranked.get("notes", []))
-    downloads: dict[tuple[str, str], str] = {}
-    for baseline in baselines(store, context.project_id):        # newest first: the newest recording wins
-        for key in baseline["routes"]:
-            downloads.setdefault(key, baseline["baseline_id"])
     out = {"state": "done", **_who(context, check_id),
-           "routes": [_unit(u, downloads, context.project_id) for u in ranked.get("routes", [])[:limit]],
-           "pages": [_unit(u, {}, context.project_id) for u in ranked.get("pages", [])[:limit]],
+           "routes": [_unit(u) for u in ranked.get("routes", [])[:limit]],
+           "pages": [_unit(u) for u in ranked.get("pages", [])[:limit]],
            "files": [{key: row.get(key) for key in ("file", "priority", "risk", "reasons")}
                      for row in ranked.get("files", [])[:limit]],
            "counts": ranked.get("counts"), "factors": ranked.get("factors"),
@@ -285,31 +265,6 @@ def upload_test_report(args: dict[str, Any], context: ToolContext, *, store: Any
             "next": "Call test_verification for the verdicts that include this report."}
 
 
-# --- api_fixtures (clauses 44-46) ---------------------------------------------------------------------
-
-def api_fixtures(args: dict[str, Any], context: ToolContext, *, build: Any = None) -> dict[str, Any]:
-    """Only through the IDE route: the web server checks read access to the back end project it names before the
-    result leaves it, which DIA's chat cannot (clause 45)."""
-    from modules.registry import why_off
-
-    refused = _not_indexed(context)
-    if refused:
-        return {**refused, "files": [], "operations": [], "missing": []}
-    if off := why_off("frontend"):
-        return {"state": "unavailable", "project_id": context.project_id, "revision_id": context.revision_id,
-                "files": [], "operations": [], "missing": [], "detail": off}
-    from projects.frontend.service import UiMapUnavailable
-    from testguard.fixtures import FixturesUnavailable
-    from testguard.fixtures import api_fixtures as build_default
-
-    try:
-        return {"state": "done", **(build or build_default)(context.project_id, context.revision_id,
-                                                             provider_project_id=args.get("provider_project_id"))}
-    except (FixturesUnavailable, UiMapUnavailable) as exc:
-        return {"state": "unavailable", "project_id": context.project_id, "revision_id": context.revision_id,
-                "files": [], "operations": [], "missing": [], "detail": str(exc)}
-
-
 _ID = {"type": "string", "minLength": 1, "maxLength": 200}
 
 TESTING_TOOLS = [
@@ -319,8 +274,7 @@ TESTING_TOOLS = [
             "What to test in this revision, ranked with reasons: routes, pages and files by risk (Git churn, "
             "complexity, production errors) with routes an existing test reaches cut down. With a regression check "
             "(check_id, or base_revision_id for this revision's pair) it adds the changed lines no uploaded coverage "
-            "run reached, surviving mutants (file, line, mutator) and the existing tests to run. A route with a "
-            "recorded baseline says where its characterization tests can be downloaded."),
+            "run reached, surviving mutants (file, line, mutator) and the existing tests to run."),
         input_schema={"type": "object", "properties": {
             "check_id": _ID, "base_revision_id": _ID,
             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_TARGETS, "default": 15,
@@ -370,21 +324,5 @@ TESTING_TOOLS = [
             "required": ["check_id", "role", "content"], "additionalProperties": False},
         effect=EFFECT_SIDE_EFFECTING, source=SOURCE_BUILTIN, workflows=WORKFLOWS, handler=upload_test_report,
         timeout_seconds=60,
-    ),
-]
-
-# Offered to coding agents through the IDE route only (see ``api_fixtures``), never to DIA's chat.
-IDE_ONLY_TOOLS = [
-    ToolDefinition(
-        name="api_fixtures",
-        description=(
-            "Fixtures recorded from the real back end for this front end's tests: an MSW handler file "
-            "(mocks/handlers.ts) and JSON fixtures, built from the back end's newest recorded baseline for the "
-            "requests this revision makes. Only Content-Type is kept from recorded headers. Requests with no "
-            "recording are listed in missing, never invented. Needs read access to both projects. Give "
-            "provider_project_id when more than one back end is linked."),
-        input_schema={"type": "object", "properties": {"provider_project_id": _ID}, "additionalProperties": False},
-        effect=EFFECT_READ_ONLY, source=SOURCE_BUILTIN, workflows=frozenset({"chat"}), handler=api_fixtures,
-        timeout_seconds=120,
     ),
 ]

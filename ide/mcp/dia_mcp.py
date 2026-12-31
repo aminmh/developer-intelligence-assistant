@@ -1010,8 +1010,7 @@ TEST_TOOLS: list[dict[str, Any]] = [
      "description": ("What to test in this commit, ranked with reasons: routes, pages and files by risk (Git churn, "
                      "complexity, production errors), with routes an existing test reaches cut down. With a regression "
                      "check (check_id, or base_revision_id) it adds changed lines no uploaded coverage run reached, "
-                     "surviving mutants (file, line, mutator) and the existing tests to run. A route with a recorded "
-                     "baseline says where its characterization tests can be downloaded."),
+                     "surviving mutants (file, line, mutator) and the existing tests to run."),
      "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
          "project": PROJECT, "commit": COMMIT, "check_id": _ID, "base_revision_id": _ID,
          "limit": {"type": "integer", "minimum": 1, "maximum": 25, "default": 15,
@@ -1041,32 +1040,8 @@ TEST_TOOLS: list[dict[str, Any]] = [
          "label": {"type": "string", "maxLength": 120},
          "content": {"type": "string", "minLength": 1, "maxLength": MAX_TEST_REPORT_BYTES},
          "report_path": {"type": "string", "description": "Path to the report file."}}}},
-    {"name": "api_fixtures",
-     "description": ("Fixtures recorded from the real back end for this front end's tests: an MSW handler file "
-                     "(mocks/handlers.ts) and JSON fixtures, from the back end's newest recorded baseline for the "
-                     "requests this commit makes. Requests with no recording are listed in missing, never invented. "
-                     "Needs read access to both projects. Pass write_to (a folder, e.g. src) to have the files "
-                     "written there; otherwise their content is returned."),
-     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
-         "project": PROJECT, "commit": COMMIT, "provider_project_id": _ID,
-         "write_to": {"type": "string", "description": "Folder to write the files into, e.g. src."}}}},
 ]
-ADAPTER_FIELDS = {"project", "commit", "report_path", "write_to"}
-
-
-def _write_fixtures(result: dict[str, Any], folder: str) -> dict[str, Any]:
-    """Write the returned files under ``folder``; a path that would leave it is refused."""
-    root = os.path.realpath(folder)
-    written = []
-    for item in result.get("files") or []:
-        target = os.path.realpath(os.path.join(root, str(item.get("path") or "")))
-        if not target.startswith(root + os.sep):
-            raise ToolError(f"Refusing to write outside {folder}: {item.get('path')}")
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        with open(target, "w", encoding="utf-8") as handle:
-            handle.write(str(item.get("content") or ""))
-        written.append(os.path.relpath(target))
-    return {**{k: v for k, v in result.items() if k != "files"}, "written": written}
+ADAPTER_FIELDS = {"project", "commit", "report_path"}
 
 
 def _test_tool(name: str, args: dict[str, Any], client: Client, project: str,
@@ -1092,8 +1067,6 @@ def _test_tool(name: str, args: dict[str, Any], client: Client, project: str,
     elif commit:
         body["commit_sha"] = commit
     result = client.request("POST", f"/api/ide/projects/{_segment(project)}/test-tools/{name}", body, timeout=150)
-    if name == "api_fixtures" and args.get("write_to") and isinstance(result, dict):
-        return _write_fixtures(result, str(args["write_to"]))
     return result
 
 

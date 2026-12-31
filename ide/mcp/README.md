@@ -92,11 +92,10 @@ They take the same arguments as the tools in Developer Assistant's chat, plus `p
 
 | Tool | What it does |
 |---|---|
-| `test_targets` | What to test in this commit, ranked with reasons: routes, pages and files by risk, with routes an existing test reaches cut down. With a check, it adds changed lines no uploaded coverage run reached, surviving mutants (file, line, mutator) and the existing tests to run. A route with a recorded baseline says where its characterization tests download. |
+| `test_targets` | What to test in this commit, ranked with reasons: routes, pages and files by risk, with routes an existing test reaches cut down. With a check, it adds changed lines no uploaded coverage run reached, surviving mutants (file, line, mutator) and the existing tests to run. |
 | `test_changes` | The tests a check found weakened: removed, skipped or focused tests, dropped or loosened assertions, rewritten expected values, new mocks of changed code, rewritten snapshots, coverage exclusions and lowered thresholds, each with file, test, line, before and after. Found by comparing parsed tests, not by a model. While the check runs, it answers with its state. |
 | `test_verification` | The verdicts on uploaded reports: per test, whether it holds on the base version and whether behavior changed on the candidate; how much of the change the tests ran; the mutation score and the survivors on changed lines. |
 | `upload_test_report` | Uploads a report from your run (`report_path`, or `content`): JUnit XML, Cobertura, Clover or lcov, or a Stryker, Infection or mutmut JSON, with `role` `base` or `candidate`. Needs a personal IDE token of a project operator. Developer Assistant never runs tests itself. |
-| `api_fixtures` | For a front end: an MSW handler file (`mocks/handlers.ts`) and JSON fixtures built from the linked back end's newest recorded baseline, for the requests this commit makes. Only `Content-Type` is kept from recorded headers; requests with no recording are listed in `missing`. Pass `write_to` (for example `src`) to have the files written there. Needs read access to both projects; give `provider_project_id` when more than one back end is linked. |
 
 Weakened tests show on **Code Quality → Tests**. A person should look at each confirmed one before the change is merged.
 

@@ -1,7 +1,9 @@
 **Regression check on the Tests tab**
 
-- Code Quality no longer has a separate **Regression check** tab. The whole check, with **Before an upgrade**, is now on the **Tests** tab, below **Where to test first**. Old links open the Tests tab, and earlier checks are kept.
+- Code Quality no longer has a separate **Regression check** tab. The whole check is now on the **Tests** tab, below **Where to test first**. Old links open the Tests tab, and earlier checks are kept.
 - Weakened tests are the first section of the report, **Test changes**. You upload your test reports under **Replay & tests**, next to the test download.
+- **Before an upgrade** is removed. To compare an upgrade, run a regression check between the old and the new version, and record the old one under **Replay & tests**.
+- The coding-agent tool `api_fixtures`, which made front-end fixtures from those recordings, is removed too. Front-end mocks are now compared with an API contract only. Without one, the report says that the comparison was skipped.
 - **Mutation testing** now has its own part under **Verify the tests**. It says how to get a report from Stryker, Infection or mutmut, and lists the surviving mutants on the lines you changed (not for mutmut, whose report has totals only). Upload a report from the changed version to see them.
 
 **Linked repositories**
