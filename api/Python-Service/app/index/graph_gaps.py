@@ -76,9 +76,11 @@ def measure(produced: Any) -> dict[str, Any]:
     """The report of one producer pass (``index.producer_pass.ProducerPassResult``)."""
     calls = _calls_of(produced.definitions, produced.references, produced.chunks)
     read: dict[str, set[str]] = {}
+    sources: dict[str, Any] = {}                    # a language without a status of its own, such as Vue
     for chunk in produced.chunks:
         path = chunk.get("file_path") or chunk.get("file")
         if language_of(path):
+            sources.setdefault(language_of(path), chunk.get("producer"))
             read.setdefault(language_of(path), set()).add(path)
     # Only the PHP parser says which calls it saw and could not link.
     unresolved: dict[str, int] = {}
@@ -91,7 +93,7 @@ def measure(produced: Any) -> dict[str, Any]:
         imports = produced.imports.get(language) or {}
         languages[language] = {
             "files": status.get("files") or len(read.get(language, ())), "files_read": len(read.get(language, ())),
-            "source": status.get("producer"), "status": status.get("status"), "calls_unresolved": unresolved.get(language), **_counted(calls.get(language, {})),
+            "source": status.get("producer") or sources.get(language), "status": status.get("status"), "calls_unresolved": unresolved.get(language), **_counted(calls.get(language, {})),
             "imports": imports.get("total"), "imports_unresolved": imports.get("unresolved"),
             "routes_assumed": 0 if language == "php" else None, "references": None, "max_references": None,
             "limits": list(status.get("limits") or [])}

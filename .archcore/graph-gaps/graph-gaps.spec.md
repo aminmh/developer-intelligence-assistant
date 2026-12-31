@@ -130,6 +130,7 @@ Excluded: new parsers or language servers for Python, Java, C#, Ruby, Go and Rus
 - Given koel at f832b95, When it is indexed, Then PHP reads 1,785 files (0 before), 399 resolved front-end calls cross files (47 before), and 233 routes are found (2 before).
 - Given koel's front end, When its requests are matched, Then 33 have an address (0 before) and each has a possible handler; `DELETE lastfm/disconnect` gives `DELETE /api/lastfm/disconnect` with `assumed_prefix`.
 - Given BookStack, monica and firefly-iii, whose loaders can all be followed, When routes are read, Then nothing changes and no route is assumed.
+- Given koel, When it is indexed through the real pipeline with Neo4j and Qdrant in a container of 1,536 MiB, Then it is ready (34 s), its references are complete (56 s), and the impact of `EmbedController::getPayload` names `routes/api.base.php`. Checked on 2026-12-31.
 - Given Flask at 49943b5, When it is indexed, Then Python carries `few_cross_file_calls`.
 
 Check map (`python -m pytest app/tests/<file>` in the API image unless noted):
