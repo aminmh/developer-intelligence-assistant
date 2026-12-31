@@ -64,7 +64,7 @@ This document amends:
 
 10. WHEN a `native-process` producer runs, the runner MUST use fixed application-owned arguments, an application-owned working root holding only the inventoried source and the producer's own installation, an empty HOME and XDG folders, and time, memory and output limits enforced with a process-group kill.
 11. WHEN any producer runs, it MUST NOT load the project's dependency installs or autoloaders (`vendor/`, `node_modules/`), the project's tool or compiler plugins, or configuration that can name executable code, and MUST NOT run project scripts or download anything.
-12. WHEN a producer reads compiler settings from a project file, it MUST read only an allowlist of data-only keys declared by the language plugin. For TypeScript: `baseUrl`, `paths`, `rootDirs`, `jsx`, `jsxImportSource`, `target`, `module`, `moduleResolution`, `allowJs`, `checkJs`, `experimentalDecorators`, `emitDecoratorMetadata`, `useDefineForClassFields`, `strict` and its member flags. `extends` MAY follow files inside the revision only, and `plugins` MUST be ignored.
+12. WHEN a producer reads compiler settings from a project file, it MUST read only an allowlist of data-only keys declared by the language plugin. For TypeScript: `baseUrl`, `paths`, `rootDirs`, `jsx`, `jsxImportSource`, `target`, `module`, `moduleResolution`, `allowJs`, `checkJs`, `experimentalDecorators`, `emitDecoratorMetadata`, `useDefineForClassFields`, `strict` and its member flags. `extends` MAY follow files inside the revision only, and `plugins` MUST be ignored. The settings for the imports of a file are those of the `tsconfig.json`, else `jsconfig.json`, in its own folder, else in the nearest folder above it inside the revision; one that cannot be parsed is noted and passed over.
 13. WHEN the Node runtime runs a producer, it SHOULD run under Node's permission model with file reads limited to the working root and child processes and workers denied, where the pinned Node version supports it.
 14. WHEN a project's remote worker advertises a producer with the same name and version as the API's, the API SHOULD run it on the worker. Otherwise the API MUST run it locally when installed, and otherwise report it unavailable.
 15. WHEN a producer runs on the worker or in the API, its output for the same input MUST be identical. The report MUST record where it ran, and that location MUST NOT enter any score hash.
@@ -82,7 +82,7 @@ This document amends:
 
 22. WHEN a revision contains JavaScript or TypeScript, the `ts-facts` producer MUST build one TypeScript program from the inventoried `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts` and `.tsx` files and the `<script>` blocks of `.vue` files. It MUST use compiler options from rule 12 over application defaults, and MUST NOT resolve modules from `node_modules`.
 23. WHEN `ts-facts` reads a `.vue` file, it MUST report every location in the `.vue` file's own line numbers.
-24. WHEN `ts-facts` cannot resolve an imported module or type, it MUST record the import as unresolved and MUST NOT guess a declaration.
+24. WHEN `ts-facts` cannot resolve an imported module or type, it MUST record the import as unresolved and MUST NOT guess a declaration. It MUST count relative and alias imports that name a source file (`local_imports`) apart from package imports and assets.
 
 ### Design metrics
 

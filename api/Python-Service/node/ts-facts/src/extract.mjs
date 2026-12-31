@@ -19,6 +19,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import ts from "typescript";
+import { namesProjectFile } from "./inventory.mjs";
 
 export const METRIC_SCHEMA = "code-metrics-1";
 const MAX_CODE_CHARS = 3000;
@@ -74,7 +75,7 @@ function walk(node, visit) {
 }
 
 export class Extractor {
-  constructor(program, files, realPath) {
+  constructor(program, files, realPath, { resolutions = new Map(), optionsFor = () => ({}) } = {}) {
     this.program = program;
     this.checker = program.getTypeChecker();
     this.files = files;            // [{ relative, fileName }]
@@ -84,6 +85,11 @@ export class Extractor {
     this.unsupportedCount = 0;
     this.unresolvedImports = [];
     this.unresolvedImportCount = 0;
+    this.resolutions = resolutions; // virtual file name -> module -> resolved virtual file name or null
+    this.optionsFor = optionsFor;   // virtual file name -> compiler options of its imports
+    this.localImportCount = 0;
+    this.unresolvedLocalImports = [];
+    this.unresolvedLocalImportCount = 0;
   }
 
   note(list, countKey, item) {
@@ -518,6 +524,13 @@ export class Extractor {
     for (const statement of file.sourceFile.statements) {
       if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
       const module = statement.moduleSpecifier.text;
+      // A file without exports has no module symbol, so the resolution itself says whether a file was found.
+      const place = this.resolutions.get(file.sourceFile.fileName)?.get(module);
+      if (place || namesProjectFile(module, this.optionsFor(file.sourceFile.fileName))) {
+        this.localImportCount += 1;
+        if (!place) this.note(this.unresolvedLocalImports, "unresolvedLocalImportCount",
+          { file: relative, line: this.line(file.sourceFile, statement.getStart(file.sourceFile)), module: module.slice(0, 160) });
+      }
       const resolved = this.checker.getSymbolAtLocation(statement.moduleSpecifier);
       if (!resolved) {
         this.note(this.unresolvedImports, "unresolvedImportCount",

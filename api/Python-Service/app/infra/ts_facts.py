@@ -19,7 +19,7 @@ from producers.runner import Limits, RunnerError, run_native
 
 # Bump TS_FACTS_VERSION (and the package's VERSION) whenever any output changes.
 TS_FACTS_PRODUCER = "ts-facts"
-TS_FACTS_VERSION = "ts-facts-1"
+TS_FACTS_VERSION = "ts-facts-2"
 TS_FACTS_SCHEMA = "ts-facts-1"
 TS_FACTS_FACTS_SCHEMA = "ts-facts-facts-1"
 CODE_METRICS_SCHEMA = "code-metrics-1"

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -80,4 +81,53 @@ test("sites: platform reads, DOM writes and eval carry receiver types for the pl
   assert.ok(main.calls.some((item) => item.kind === "property_write" && item.name === "innerHTML"
     && item.receiver_type === "HTMLElement"));
   assert.ok(main.inputs.some((item) => item.name === "Document.cookie"));
+});
+
+/** A throwaway project from `{ path: text }`. */
+function project(sources) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ts-facts-"));
+  for (const [file, text] of Object.entries(sources)) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  }
+  return root;
+}
+
+const paths = (target, extra = {}) => JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "#/*": [target] }, ...extra } });
+
+test("nearest config wins, and an unreadable one is passed over (rule 12)", () => {
+  const root = project({
+    "tsconfig.json": paths("shared/*"),
+    "shared/tool.ts": "export function rootTool() {}\n",
+    "main.ts": "import { rootTool } from '#/tool'\nexport function main() { rootTool() }\n",
+    "web/tsconfig.json": paths("js/*"),
+    "web/jsconfig.json": paths("nowhere/*"),
+    "web/js/tool.ts": "export function webTool() {}\n",
+    "web/js/deep/app.ts": "import { webTool } from '#/tool'\nexport function app() { webTool() }\n",
+    "web/broken/tsconfig.json": "{ not json",
+    "web/broken/page.ts": "import { webTool } from '#/tool'\nexport function page() { webTool() }\n",
+  });
+  const found = produce(root);
+  const calls = Object.fromEntries(found.chunks.map((item) => [item.fq_symbol_name, item.calls]));
+  assert.deepEqual(calls[`${moduleName("main.ts")}\\main`], [`${moduleName("shared/tool.ts")}\\rootTool`]);
+  assert.deepEqual(calls[`${moduleName("web/js/deep/app.ts")}\\app`], [`${moduleName("web/js/tool.ts")}\\webTool`]);
+  assert.deepEqual(calls[`${moduleName("web/broken/page.ts")}\\page`], [`${moduleName("web/js/tool.ts")}\\webTool`]);
+  assert.equal(found.config.file, "tsconfig.json");
+  assert.deepEqual(found.config.files, ["tsconfig.json", "web/tsconfig.json"]);
+  assert.deepEqual(found.config.notes, [{ file: "web/broken/tsconfig.json", reason: "unreadable_config" }]);
+  fs.rmSync(root, { recursive: true });
+});
+
+test("an import of a project file that is missing is counted apart from packages and assets", () => {
+  const root = project({
+    "tsconfig.json": paths("src/*", {}),
+    "src/setup.ts": "console.log(1)\n",
+    "src/Row.vue": "<template><p>row</p></template>\n",
+    "src/main.ts": ["import './setup'", "import Row from './Row.vue'", "import './gone'", "import x from '#/gone'", "import y from '@/gone'", "import vue from 'vue'",
+      "import '@vue/test-utils'", "import './style.scss'", "import logo from '#/logo.svg?raw'", "export const z = [x, y, vue, logo, Row]"].join("\n"),
+  });
+  const found = produce(root).local_imports;
+  assert.deepEqual([found.total, found.unresolved], [5, 3]);          // './setup' has no exports and Row.vue no script: both are found
+  assert.deepEqual(found.examples.map((item) => item.module), ["./gone", "#/gone", "@/gone"]);
+  fs.rmSync(root, { recursive: true });
 });
