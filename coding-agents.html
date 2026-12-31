@@ -140,15 +140,27 @@ Then look at the code behind GET /orders/{orderId} to see when
 
 <h2 id="test-tools">Test tools</h2>
 <div class="callout"><strong>Release 1.7.0 and later</strong> (<a href="https://github.com/aminmh/developer-intelligence-assistant/pull/135">pull request #135</a>). In the app, the same results are under <strong>Code Quality → Tests</strong> since Release 1.9.0.</div>
-<p>The same server offers five test tools: <code>test_targets</code> (what to test first in this commit), <code>test_changes</code> (the tests a change weakened), <code>test_verification</code> (what the uploaded test, coverage and mutation reports show), <code>upload_test_report</code> (send a report from a test run; needs a personal token with operator access) and <code>api_fixtures</code> (MSW handlers and JSON fixtures recorded from the real back end; <code>write_to</code> writes them into a folder). They take <code>project</code> and <code>commit</code>, defaulting to the folder's <code>HEAD</code>. None of them can accept a finding. How to use them: <a href="agent-tests.html#tools">Tests written by agents</a>.</p>
+<p>The same server offers five test tools: <code>test_targets</code> (what to test first in this commit), <code>test_changes</code> (the tests a change weakened), <code>test_verification</code> (what the uploaded test, coverage and mutation reports show), <code>upload_test_report</code> (send a report from a test run; needs a personal token with operator access) and, since Release 1.13.0, <code>test_readiness</code> (whether tests cover code before you change it, and what is left to check after). That release also removed <code>api_fixtures</code>. They take <code>project</code> and <code>commit</code>, defaulting to the folder's <code>HEAD</code>. None of them can accept a finding. How to use them: <a href="agent-tests.html#tools">Tests written by agents</a>.</p>
 
 <h2 id="handoff-tools">Catch up and record work</h2>
 <div class="callout"><strong>Release 1.8.0 and later</strong> (<a href="https://github.com/aminmh/developer-intelligence-assistant/pull/143">pull request #143</a>).</div>
 <p>Six more tools come with <a href="project-handoff.html">Project handoff</a>: <code>get_reentry_brief</code> answers "catch me up" with your own brief, <code>get_project_context</code> gives a newcomer the project's stack, busiest routes, rules, contracts, priorities and owners, <code>get_handoff_notes</code> reads notes and <code>save_handoff_draft</code> saves a draft you publish in the app. When a task that changed code is finished, <code>record_work_log</code> records one entry (needs a personal token with operator access), and <code>get_work_log</code> reads them. See <a href="project-handoff.html#agents">With a coding agent</a> for a <code>CLAUDE.md</code> snippet.</p>
 <h3 id="handoff-hooks">Optional: remind Claude Code with hooks</h3>
-<p>Instead of the <code>CLAUDE.md</code> snippet, Claude Code can be reminded by two hooks in <code>ide/mcp/hooks/dia_hooks.py</code> (Python 3, nothing else to install). Copy the file into your project, for example to <code>.claude/hooks/dia_hooks.py</code>, and add this to the project's <code>.claude/settings.json</code>:</p>
+<p>Instead of the <code>CLAUDE.md</code> snippet, Claude Code can be reminded by the hooks in <code>ide/mcp/hooks/dia_hooks.py</code> (Python 3, nothing else to install). Copy the file into your project, for example to <code>.claude/hooks/dia_hooks.py</code>, and add this to the project's <code>.claude/settings.json</code>:</p>
 <pre><code>{
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/dia_hooks.py pre-edit",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "SessionStart": [
       {
         "matcher": "startup|resume|clear|compact",
@@ -175,10 +187,11 @@ Then look at the code behind GET /orders/{orderId} to see when
   }
 }</code></pre>
 <ul>
+<li><strong>Before the first code edit</strong> (since Release 1.13.0) the hook pauses once per session when <code>test_readiness</code> was not called, and tells Claude to <a href="agent-tests.html#before-change">check for tests</a> first. Tests, documents and configuration files are not paused, and a second try always goes through. Leave out the <code>PreToolUse</code> block if you do not want this.</li>
 <li><strong>At session start</strong> Claude is told that <code>get_reentry_brief</code>, <code>record_work_log</code> and, since Release 1.10.0, <code>get_api_changes</code> are available. Copy the file again after an update.</li>
 <li><strong>When Claude stops</strong>, the hook reads the session transcript. If files were edited after the last <code>record_work_log</code> call of the session, it asks Claude to record one entry before finishing. It asks only once in a row, and Claude may decline when the work is unfinished or you asked it not to record.</li>
 <li>The hook never breaks a session: on any error it does nothing.</li>
-<li>It expects the server registered as <code>developer-assistant</code>, as in <a href="#step-2-connect-the-agent">Step 2</a>. If you used another name, put <code>DIA_MCP_SERVER=&lt;name&gt;</code> before <code>python3</code> in both commands.</li>
+<li>It expects the server registered as <code>developer-assistant</code>, as in <a href="#step-2-connect-the-agent">Step 2</a>. If you used another name, put <code>DIA_MCP_SERVER=&lt;name&gt;</code> before <code>python3</code> in each command.</li>
 <li>Type <code>/hooks</code> in Claude Code to check that they loaded. The format follows the <a href="https://code.claude.com/docs/en/hooks">Claude Code hooks reference</a>.</li>
 </ul>
 <h2 id="troubleshooting">When the agent gets no answer</h2>

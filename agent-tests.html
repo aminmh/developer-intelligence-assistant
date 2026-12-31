@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Check the tests coding agents write, on both sides of the API — Developer Intelligence Assistant guide"><title>Tests written by agents · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Tests written by agents</h1><p class="lede">Find test changes that make a failure go away instead of fixing it, check front-end test mocks against the back end they stand in for, and give coding agents tools that say what to test and check what they wrote.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="git-sign-in.html">Sign in with Git</a><a href="workflows.html">Index and Chat</a><a href="indexing-without-gpu.html">Index without a GPU</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="jetbrains-plugin.html">JetBrains plugin</a><a href="schema.html">Database schema</a><a href="data-checks.html">Data checks</a><a href="quality.html">Code Quality</a><a href="live-checks.html">Live checks</a><a href="regression-tracker.html">Regression tracker</a><a href="coding-agents.html">Coding agents (MCP)</a><a href="agent-tests.html">Tests written by agents</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="planning.html">Planning</a><a href="project-handoff.html">Project handoff</a><a href="runtime.html">Runtime telemetry</a><a href="live-screens.html">Live screens</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#why">Why check agent-written tests</a><a href="#before">Before you start</a><a href="#step-1-run-a-check">Step 1: Run a regression check</a><a href="#step-2-read-test-changes">Step 2: Read the Test changes panel</a><a href="#signals">What counts as a weakened test</a><a href="#step-3-review">Step 3: Fix or confirm each weakened test</a><a href="#both-sides">Front end and back end together</a><a href="#link-projects">Pair a front end with its back end</a><a href="#mock-drift">Mocks that differ from the back end</a><a href="#escalation">Back-end changes a front end still relies on</a><a href="#fixtures">Recorded fixtures for front-end tests</a><a href="#tools">Test tools for coding agents</a><a href="#agent-loop">A coding agent's test loop</a><a href="#runners">Supported runners and files</a><a href="#troubleshooting">When something is missing</a><a href="#limits">Limits</a></nav></details></header><main>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Check the tests coding agents write, on both sides of the API — Developer Intelligence Assistant guide"><title>Tests written by agents · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Tests written by agents</h1><p class="lede">Find test changes that make a failure go away instead of fixing it, check front-end test mocks against the back end they stand in for, and give coding agents tools that say what to test and check what they wrote.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="git-sign-in.html">Sign in with Git</a><a href="workflows.html">Index and Chat</a><a href="indexing-without-gpu.html">Index without a GPU</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="jetbrains-plugin.html">JetBrains plugin</a><a href="schema.html">Database schema</a><a href="data-checks.html">Data checks</a><a href="quality.html">Code Quality</a><a href="live-checks.html">Live checks</a><a href="regression-tracker.html">Regression tracker</a><a href="coding-agents.html">Coding agents (MCP)</a><a href="agent-tests.html">Tests written by agents</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="planning.html">Planning</a><a href="project-handoff.html">Project handoff</a><a href="runtime.html">Runtime telemetry</a><a href="live-screens.html">Live screens</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#why">Why check agent-written tests</a><a href="#before">Before you start</a><a href="#before-change">Before you change code</a><a href="#after-change">Code that is already changed</a><a href="#test-data">Which data to use</a><a href="#step-1-run-a-check">Step 1: Run a regression check</a><a href="#step-2-read-test-changes">Step 2: Read the Test changes panel</a><a href="#signals">What counts as a weakened test</a><a href="#step-3-review">Step 3: Fix or confirm each weakened test</a><a href="#mutation-testing">Mutation testing</a><a href="#both-sides">Front end and back end together</a><a href="#link-projects">Pair a front end with its back end</a><a href="#mock-drift">Mocks that differ from the back end</a><a href="#escalation">Back-end changes a front end still relies on</a><a href="#tools">Test tools for coding agents</a><a href="#agent-loop">A coding agent's test loop</a><a href="#runners">Supported runners and files</a><a href="#troubleshooting">When something is missing</a><a href="#limits">Limits</a></nav></details></header><main>
 <div class="callout"><strong>Release 1.7.0 and later.</strong> The checks are in <code>release.1.7.0</code> (<a href="https://github.com/aminmh/developer-intelligence-assistant/pull/135">pull request #135</a>, built on <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/134">pull request #134</a>). The separate <strong>Tests</strong> tab in Code Quality is in <code>release.1.9.0</code> (<a href="https://github.com/aminmh/developer-intelligence-assistant/pull/155">pull request #155</a>). In Releases 1.7.0 and 1.8.0 the same panels are on the <strong>Regression check</strong> tab. From <code>release.1.13.0</code> (<a href="https://github.com/aminmh/developer-intelligence-assistant/pull/230">pull request #230</a>) the Tests tab holds the whole regression check and the separate Regression check tab is gone; this page describes that layout.</div>
 
 <h2 id="why">Why check agent-written tests</h2>
@@ -15,6 +15,47 @@
 <li><strong>For the front-end checks:</strong> the front end and the back end indexed as separate projects, and paired through an API contract or a link (<a href="#link-projects">Pair a front end with its back end</a>).</li>
 </ul>
 
+<h2 id="before-change">Before you change code</h2>
+<div class="callout"><strong>Release 1.13.0 and later</strong> (<a href="https://github.com/aminmh/developer-intelligence-assistant/pull/235">pull request #235</a>).</div>
+<p>Passing tests say something about a change only when they run the changed code and check what it does. So before a coding agent changes code, it asks Developer Assistant, with the tool <code>test_readiness</code>, whether tests cover the files it plans to change. For each file it gets one of three answers:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Answer</th><th>Meaning</th><th>What happens next</th></tr></thead>
+<tbody>
+<tr><td><code>tested</code></td><td>At least one test reaches the code, directly or through other files. The answer lists the tests and why. A coverage report that shows the code ran also counts.</td><td>The agent runs these tests with coverage and mutation testing and passes the reports. The answer then shows the lines no test runs and the mistakes no test notices. These reports are read, not stored.</td></tr>
+<tr><td><code>no_tests_found</code></td><td>No test reaches the code.</td><td>The agent asks you: <strong>Do you want to write tests for this first?</strong> You decide.</td></tr>
+<tr><td><code>unknown</code></td><td>Developer Assistant cannot tell, for example because the commit is not indexed, it does not read tests of that language, or a test loads the file but may not run it. Such a test is named.</td><td>The agent runs the named test with coverage, or looks for tests itself. It asks you if it finds none.</td></tr>
+</tbody></table></div>
+<p>To have your agent do this without being asked, copy the <code>CLAUDE.md</code> lines from <code>ide/mcp/README.md</code>. For Claude Code, an <a href="coding-agents.html#handoff-hooks">optional hook</a> also pauses the first code edit of a session once when nobody asked.</p>
+
+<h2 id="after-change">Code that is already changed</h2>
+<p>This works the same with or without existing tests, because the old version is the reference: the same tests run on both versions. If no test reaches the change, write tests against the <strong>old</strong> version first, so they describe what the code did before.</p>
+<ol>
+<li>Run a regression check of the two versions (<a href="#step-1-run-a-check">step 1</a> below). <strong>Result</strong> and <strong>Next steps</strong> show at the top of its report. An agent gets the same from <code>test_readiness</code> with the <code>check_id</code>.</li>
+<li>Check out the old commit in a separate folder, for example with <code>git worktree add ../old &lt;commit&gt;</code>. Copy the same test files there and run them.</li>
+<li>Under <strong>Replay &amp; tests → Verify the tests</strong>, upload the JUnit report as <strong>base version</strong>. Then run the tests on the changed version and upload that report as <strong>changed version</strong>.</li>
+<li>Follow the remaining steps. Each one says whether it is for you or for your coding agent, and <strong>Open</strong> takes you to the right tab.</li>
+</ol>
+<div class="table-scroll"><table>
+<thead><tr><th>Old version</th><th>Changed version</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td>passes</td><td>passes</td><td>No difference in what this test checks.</td></tr>
+<tr><td>passes</td><td>fails</td><td>Behavior changed. It is a regression unless you intended it.</td></tr>
+<tr><td>fails</td><td>passes</td><td>Behavior changed, and the test expects the new result: a fix, or a test rewritten to hide a regression.</td></tr>
+<tr><td>fails</td><td>fails</td><td>The test proves nothing.</td></tr>
+</tbody></table></div>
+<p><strong>Example.</strong> The old rule gives a discount when the amount is <em>more than</em> 100. A refactoring turns <code>&gt; 100</code> into <code>&gt;= 100</code>. A test with an amount of 50 passes on both versions, so it does not notice. A test with exactly 100 passes on the old version and fails on the new one: the result is <strong>Behavior changed</strong>.</p>
+<p>The check has one result:</p>
+<ul>
+<li><strong>Behavior changed:</strong> a test passed on one version and failed on the other, or a replayed response differs. You decide whether it was intended.</li>
+<li><strong>No difference found:</strong> the tests pass on both versions, they ran every changed line, and no mutant survived there. This does not prove that there is no regression: effects elsewhere, timing and load are not covered.</li>
+<li><strong>Not verified:</strong> something is missing. <strong>What is not verified</strong> lists it. mutmut reports totals only, so a Python change stays here at best.</li>
+</ul>
+<p>New code has no old version to compare with. Its tests come from what you want it to do.</p>
+
+<h2 id="test-data">Which data to use</h2>
+<p>Use your project's own fixtures, factories or seeders, never real users' data. Give each version its own database, fill both from the same fixtures, and reset them between runs. A difference then comes from the code, not from the data. If the fixtures miss a case, add it with made-up values.</p>
+<p><a href="regression-tracker.html">Replaying requests</a> is optional and always yours to start; an agent cannot. The app keeps the recorded responses for 30 days, and <strong>Download tests</strong> writes recorded values into files. An imported HAR keeps addresses and bodies; only credentials and similar headers are dropped. With real users' data, all of that would hold personal data.</p>
+
 <h2 id="step-1-run-a-check">Step 1: Run a regression check</h2>
 <p>The test comparison is part of every regression check. There is nothing to switch on.</p>
 <ol>
@@ -25,7 +66,7 @@
 <ul>
 <li><strong>Where to test first on this revision:</strong> routes and pages ranked by how often their code changed, how complex it is, Sentry errors, and whether any test reaches them. Click it to open the list. It needs no regression check.</li>
 <li><strong>Test changes:</strong> the tests the change weakened (step 2).</li>
-<li><strong>Verify the tests:</strong> upload the JUnit, coverage or mutation reports of your own test runs, and choose whether they ran on the base or the changed version. The panel then shows which tests hold and how much of the change they ran. The app never runs your tests. The panel is under <strong>Replay &amp; tests</strong> in the report, below the button that downloads generated tests to run.</li>
+<li><strong>Verify the tests:</strong> upload the JUnit, coverage or mutation reports of your own test runs, and choose whether they ran on the base or the changed version. The panel then shows which tests hold and how much of the change they ran. The app never runs your tests. The panel is under <strong>Replay &amp; tests</strong> in the report, below the button that downloads generated tests to run. For mutation reports, follow <a href="#mutation-testing">Mutation testing</a>.</li>
 </ul>
 
 <h2 id="step-2-read-test-changes">Step 2: Read the Test changes panel</h2>
@@ -53,7 +94,7 @@
 <tr><td>Mock of changed code</td><td><code>mock_added</code></td><td>A test gains a mock of a function or class the pair changed, so the test no longer runs the changed code.</td><td>probable</td><td>other changes</td></tr>
 <tr><td>Snapshot rewritten</td><td><code>snapshot_rewritten</code></td><td>A snapshot file changed together with the code it records.</td><td>probable</td><td>other changes</td></tr>
 <tr><td>Excluded from coverage</td><td><code>coverage_excluded</code></td><td>A coverage-exclusion comment, such as <code># pragma: no cover</code>, <code>/* istanbul ignore next */</code> or <code>@codeCoverageIgnore</code>, was added on a changed line.</td><td>confirmed</td><td>other changes</td></tr>
-<tr><td>Mock differs from the back end</td><td><code>mock_drift</code></td><td>A front-end test mock returns a field, type or status the back end does not. See <a href="#mock-drift">Mocks that differ from the back end</a>.</td><td>confirmed against a contract; probable against recordings</td><td>weakened when confirmed; otherwise other changes</td></tr>
+<tr><td>Mock differs from the back end</td><td><code>mock_drift</code></td><td>A front-end test mock returns a field, type or status the back end's contract does not have. See <a href="#mock-drift">Mocks that differ from the back end</a>.</td><td>confirmed</td><td>weakened</td></tr>
 </tbody></table></div>
 <p>Assertion strength uses one scale for every language: 4 exact (such as <code>assertSame</code> or <code>toBe</code>), 3 equal, 2 partial (contains, matches, greater than), 1 presence (not null, defined, truthy), and 0 for a project's own assertion helper, whose strength is unknown. A move down the scale is a loosened assertion. Harmless edits, such as renaming a test, reformatting it or adding an assertion, raise nothing.</p>
 <p>The same pair of revisions always gives the same findings with the same ids.</p>
@@ -65,6 +106,31 @@
 <li><strong>Intended</strong> (the total really changed, or the test really is obsolete): say so in the merge request, so the reviewer knows. The app does not record the decision, and the row stays in this check.</li>
 </ul>
 <p>A regression check made before this feature has no test comparison. When the tests of the two revisions could not be compared, the panel says why.</p>
+
+<h2 id="mutation-testing">Mutation testing</h2>
+<div class="callout"><strong>Release 1.13.0 and later.</strong> The <strong>Mutation testing</strong> part of the Tests tab is new in <code>release.1.13.0</code> (<a href="https://github.com/aminmh/developer-intelligence-assistant/pull/232">pull request #232</a>). Earlier releases read the same reports, but show only the score and the counts per file.</div>
+<p>Coverage says which lines your tests run. Mutation testing says whether they check anything. A mutation tool makes small changes to your code, such as <code>&gt;</code> to <code>&gt;=</code>, and runs your tests against each one. When a test fails, the mutant is killed. When every test still passes, the mutant <strong>survived</strong>: your tests run that line but do not check what it does. This is useful for tests an agent wrote, which can cover a line without testing it.</p>
+<p>Developer Assistant reads the report of a tool you run yourself. It never runs the tool or your tests.</p>
+<ol>
+<li>Check out the <strong>changed version</strong> (the candidate) and run the tool for your language:
+<div class="table-scroll"><table>
+<thead><tr><th>Tool</th><th>Language</th><th>What to run</th><th>File to upload</th></tr></thead>
+<tbody>
+<tr><td>Stryker</td><td>JavaScript and TypeScript</td><td><code>npx stryker run --reporters json</code></td><td><code>reports/mutation/mutation.json</code></td></tr>
+<tr><td>Infection</td><td>PHP</td><td>Add <code>"logs": {"json": "infection-log.json"}</code> to <code>infection.json5</code>, then run <code>vendor/bin/infection</code>. The <code>summaryJson</code> log does not work; it has no mutants.</td><td><code>infection-log.json</code></td></tr>
+<tr><td>mutmut</td><td>Python</td><td><code>mutmut run</code>, then <code>mutmut export-cicd-stats</code></td><td><code>mutants/mutmut-cicd-stats.json</code></td></tr>
+</tbody></table></div></li>
+<li>In <strong>Code Quality</strong>, open the <strong>Tests</strong> tab and a finished regression check. In its report, open <strong>Replay &amp; tests</strong> and go to <strong>Verify the tests</strong>.</li>
+<li>Set <strong>Ran on</strong> to <strong>changed version</strong>, then choose the file. Reports are limited to 10 MB. A coding agent can send it with <code>upload_test_report</code> instead.</li>
+<li>Read the result under <strong>Mutation testing</strong>:
+<ul>
+<li><strong>Score:</strong> the share of mutants your tests killed. Mutants no test reaches count as not killed.</li>
+<li><strong>Surviving mutants on the lines you changed:</strong> the file and line, the kind of change, and what the code was changed to. Start here.</li>
+<li><strong>Files with most surviving mutants:</strong> where the tests of the whole project are weakest.</li>
+</ul></li>
+<li>For each surviving mutant on a changed line, add or tighten an assertion that fails with the mutant's code. Then run the tool again and upload the new report. Some mutants do not change what the code does; you can leave those.</li>
+</ol>
+<p>Surviving mutants are matched to your change only in a report from the changed version, because the base version has other line numbers. mutmut reports hold totals only, so you see the score but no list. At most 200 surviving mutants are kept per report, and the first 40 on changed lines are shown.</p>
 
 <h2 id="both-sides">Front end and back end together</h2>
 <p>A front-end test that mocks the API keeps passing after the back end changes its response: the mock still returns the old shape. A back-end test that an agent rewrote to the new response passes too. Developer Assistant indexes both sides, so it can compare them.</p>
@@ -91,7 +157,7 @@
 <p>In the front end's regression check, each mock is compared with the operation it stands in for:</p>
 <ul>
 <li><strong>Against the contract:</strong> a field, a type or a status the contract does not have is <code>mock_drift</code>, confirmed.</li>
-<li><strong>Against recordings, when there is no contract:</strong> a shape that differs from the back end's newest recorded baseline for that route is <code>mock_drift</code>, probable.</li>
+<li><strong>Without a contract:</strong> mocks are not compared, and the report says so. Before Release 1.13.0 they were compared with recorded responses.</li>
 </ul>
 <p>A mock that leaves fields out is not drift: tests may return only what the component reads. Extra fields, other types and undocumented statuses are. Addresses built at run time are listed as unresolved, never compared.</p>
 <p><strong>Stale mocks on contract changes.</strong> When a new contract version changes a response, the change event lists the front-end mocks it made stale, per front end, with the test file, line, operation and the fields that no longer match. In VS Code, the <a href="api-change-alerts.html">API change alerts</a> extension puts a warning on each stale mock's line.</p>
@@ -106,41 +172,31 @@
 <p>A changed value is not an old field: a front end reading <code>total</code> is expected to see the new total. Only fields that are gone from the response count. When the front end's mocks already moved off the old field in the same window, the change is marked as coordinated rather than raised.</p>
 <p>The finding names the front end, so you know which team to ask.</p>
 
-<h2 id="fixtures">Recorded fixtures for front-end tests</h2>
-<p>Instead of hand-written mocks that drift, a front end can take its fixtures from the back end's real recorded responses. <code>api_fixtures</code> builds:</p>
-<ul>
-<li><code>mocks/handlers.ts</code>, an MSW handler file for the requests this front-end commit makes;</li>
-<li><code>mocks/fixtures/*.json</code>, one recorded response per operation.</li>
-</ul>
-<p>They come from the back end's newest recorded baseline (see <a href="regression-tracker.html">Regression tracker</a> for recording one). Only the <code>Content-Type</code> header is kept. A request with no recording is listed under <code>missing</code>; nothing is invented.</p>
-<p>Because fixtures carry recorded values, <code>api_fixtures</code> needs read access to both projects, and it is offered only through the IDE route and the MCP server, where the web server checks that access. DIA's chat does not offer it.</p>
-
 <h2 id="tools">Test tools for coding agents</h2>
-<p>Five tools give an agent the same answers you see in the app. DIA's chat offers four of them in the <code>chat</code> and <code>code_refactor</code> workflows; Claude Code, Codex, Cursor and other MCP clients get all five from the <a href="coding-agents.html">MCP server</a>, with your IDE token.</p>
+<p>Five tools give an agent the same answers you see in the app. DIA's chat offers them in the <code>chat</code> and <code>code_refactor</code> workflows; Claude Code, Codex, Cursor and other MCP clients get them from the <a href="coding-agents.html">MCP server</a>, with your IDE token.</p>
 <div class="table-scroll"><table>
 <thead><tr><th>Tool</th><th>What it returns</th><th>Where</th></tr></thead>
 <tbody>
-<tr><td><code>test_targets</code></td><td>What to test in this commit, ranked with reasons: routes, pages and files by risk (Git churn, complexity, production errors from Sentry), with routes an existing test reaches ranked lower. On a back end paired with front ends, a route called by more components and pages ranks higher, and lists the fields they read. With a regression check (<code>check_id</code> or <code>base_revision_id</code>) it adds changed lines no uploaded coverage run reached, surviving mutants (file, line, mutator) and the existing tests to run, front-end tests that mock or call the changed operations included. A route with a recorded baseline says where to download its characterization tests. Takes <code>limit</code> (default 15, at most 25).</td><td>Chat, IDE, MCP</td></tr>
+<tr><td><code>test_targets</code></td><td>What to test in this commit, ranked with reasons: routes, pages and files by risk (Git churn, complexity, production errors from Sentry), with routes an existing test reaches ranked lower. On a back end paired with front ends, a route called by more components and pages ranks higher, and lists the fields they read. With a regression check (<code>check_id</code> or <code>base_revision_id</code>) it adds changed lines no uploaded coverage run reached, surviving mutants (file, line, mutator) and the existing tests to run, front-end tests that mock or call the changed operations included. Takes <code>limit</code> (default 15, at most 25).</td><td>Chat, IDE, MCP</td></tr>
+<tr><td><code>test_readiness</code></td><td>Whether tests cover code before it changes (<code>paths</code>, <code>symbols</code>), and the result and next steps after it (<code>check_id</code>; <code>validate_changes</code> returns it). In the MCP server, <code>report_paths</code> reads coverage and mutation reports from your disk, 10 MB in all. New in Release 1.13.0.</td><td>Chat, IDE, MCP</td></tr>
 <tr><td><code>test_changes</code></td><td>The weakened-test findings and gaps of a regression check, each with file, test, line, before and after. Call it after changing tests.</td><td>Chat, IDE, MCP</td></tr>
 <tr><td><code>test_verification</code></td><td>Whether the tests of a regression check hold, from uploaded test, coverage and mutation reports: verdicts per test, behavior changed on the candidate, how much of the change the tests ran, and surviving mutants on changed lines.</td><td>Chat, IDE, MCP</td></tr>
 <tr><td><code>upload_test_report</code></td><td>Uploads a report from a test run: JUnit XML, Cobertura, Clover or lcov coverage, or a Stryker, Infection or mutmut JSON, for the <code>base</code> or the <code>candidate</code>. In the chat it waits for your approval; through the IDE route it needs a personal token of a project operator.</td><td>Chat (with approval), IDE, MCP</td></tr>
-<tr><td><code>api_fixtures</code></td><td>The recorded MSW handler file and JSON fixtures described above. Pass <code>provider_project_id</code> when the front end has several back ends. In the MCP server, <code>write_to</code> (a folder such as <code>src</code>) writes the files there; paths outside the folder are refused.</td><td>IDE, MCP</td></tr>
 </tbody></table></div>
 <p>Every tool takes an optional <code>project</code> and <code>commit</code>. <code>commit</code> defaults to the folder's <code>HEAD</code>; it can also be a revision id. A commit Developer Assistant has not indexed answers <code>not_indexed</code>: commit and index it first. Give a regression check as <code>check_id</code>, or as <code>base_revision_id</code> to use the newest check of that base and this commit. Every answer names the project, the revision, the commit and the check it is for. While a check is still running, <code>test_changes</code> and <code>test_verification</code> answer with its state and id.</p>
 <p>No tool can accept or dismiss a finding, and Developer Assistant never runs your tests or mutation tools: the agent or your CI runs them and uploads the reports. The tools return targets and evidence, not test code.</p>
 <p>Behind the MCP server is one IDE route, <code>POST /api/ide/projects/&lt;project&gt;/test-tools/&lt;tool&gt;</code>, which re-checks your token and project access on every call. To set up the MCP server, follow <a href="coding-agents.html#step-1-create-a-token">Coding agents, steps 1 to 3</a>; the test tools come with it.</p>
 
 <h2 id="agent-loop">A coding agent's test loop</h2>
-<pre><code>Before you change the order service, ask developer-assistant what to test
-first in this commit. Write tests for the top targets, run them, commit,
-and upload the JUnit and coverage reports for the regression check.
-Then read test_changes and tell me about every weakened test.</code></pre>
+<pre><code>Before you change the order service, ask developer-assistant whether tests
+cover it. If there are none, ask me before you go on. After the change,
+validate it, do the next steps of test_readiness, and bring me the ones
+that are for the developer.</code></pre>
 <ol>
-<li><strong>Before the change:</strong> <code>test_targets</code> for the current commit says where tests matter most and which existing tests to run.</li>
+<li><strong>Before the change:</strong> <code>test_readiness</code> says whether tests cover the files. <code>test_targets</code> says where tests matter most in the whole commit.</li>
 <li><strong>After the change:</strong> the agent commits; the index hook indexes the commit; a regression check of the base and this commit runs (from the app or the agent's verification).</li>
-<li><strong>Evidence:</strong> the agent runs the tests itself and sends the reports with <code>upload_test_report</code>; <code>test_verification</code> then says how much of the change they ran and which mutants survived.</li>
+<li><strong>Evidence:</strong> the agent runs the tests itself and sends the reports with <code>upload_test_report</code>; <code>test_readiness</code> then gives the result and what is still missing; <code>test_verification</code> has the details.</li>
 <li><strong>Self-check:</strong> <code>test_changes</code> shows what the agent weakened. You decide whether each one was intended.</li>
-<li><strong>Front end:</strong> <code>api_fixtures</code> with <code>write_to</code> replaces hand-written mocks with recorded ones.</li>
 </ol>
 
 <h2 id="runners">Supported runners and files</h2>
@@ -161,19 +217,18 @@ Then read test_changes and tell me about every weakened test.</code></pre>
 <li><strong>A mock is listed as unresolved:</strong> its address is built at run time. Use a literal path, or a path from the contract.</li>
 <li><strong>An agent gets <code>not_indexed</code>:</strong> commit the work and let the index hook index it, or index it from the app.</li>
 <li><strong><code>upload_test_report</code> is refused:</strong> uploads need a personal IDE token of a project operator; teammate and CI tokens cannot upload.</li>
-<li><strong><code>api_fixtures</code> answers 403:</strong> you need read access to the back end the fixtures come from.</li>
-<li><strong><code>api_fixtures</code> lists everything as missing:</strong> the back end has no recorded baseline yet. Record one in the Regression tracker.</li>
 </ul>
 
 <h2 id="limits">Limits</h2>
 <ul>
+<li><code>tested</code> comes from reading code: a test reaches the file. Only coverage and mutation reports show whether the test checks anything. Tests of PHP, Python, JavaScript and TypeScript are read; other languages answer <code>unknown</code>. In a repository with several apps, only one app is read; files outside it also answer <code>unknown</code>.</li>
 <li>Findings come from test structure, not from running tests. A weakening hidden inside a project's own assertion helper is not seen; the helper counts as one assertion of unknown strength.</li>
 <li>The check does not tell an agent's commit from a person's, and it reads committed revisions only.</li>
-<li>Mocks and findings keep field names and types, never recorded values. Only <code>api_fixtures</code> returns values, and only to users who can read both projects.</li>
+<li>Mocks and findings keep field names and types, never values.</li>
 <li>Response values are not compared across the API; only shapes are.</li>
 <li>The UI map does not follow response reads through React <code>useState</code>, so a React front end is confirmed by its mocks rather than by the fields it reads.</li>
 <li>A coordinated change is seen through front-end mocks that moved in the same window; page snapshots that changed to match are not compared yet.</li>
 <li>Stale mocks are listed on contract change events; a back-end change seen only in replay has no front-end event to carry them.</li>
 <li>Suite health (flaky, slow and never-failing tests), pull-request comments and gates across several projects are not covered.</li>
 </ul>
-<h2>Source</h2><p>This page follows the spec and decisions in <code>.archcore/agent-test-checks/</code>, <code>ide/mcp/README.md</code>, and the live check <code>api/Python-Service/scripts/weakened_tests_live_check.py</code>.</p></main><footer><p>Documentation scope: <strong>Release 1.7.0 and later</strong> (PRs #134 and #135), with the Tests tab from Release 1.9.0 (PR #155) and the regression check on it from Release 1.13.0 (PR #230).</p><p><a href="index.html">Back to the user guide</a></p></footer></body></html>
+<h2>Source</h2><p>This page follows the spec and decisions in <code>.archcore/agent-test-checks/</code>, <code>.archcore/test-bootstrapper/test-readiness.spec.md</code>, <code>ide/mcp/README.md</code>, and the live check <code>api/Python-Service/scripts/weakened_tests_live_check.py</code>.</p></main><footer><p>Documentation scope: <strong>Release 1.7.0 and later</strong> (PRs #134 and #135), with the Tests tab from Release 1.9.0 (PR #155) and the regression check on it from Release 1.13.0 (PR #230), and from the same release its mutation testing part (PR #232) and the checks before and after a change (PR #235). Recorded fixtures were removed in that release (PR #234).</p><p><a href="index.html">Back to the user guide</a></p></footer></body></html>
