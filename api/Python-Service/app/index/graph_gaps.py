@@ -44,11 +44,11 @@ def _calls_of(definitions: Iterable[dict[str, Any]], references: Iterable[dict[s
     """Language -> each (caller, called definition) of the project once, with whether its two ends are in different files."""
     from index.llamaindex_layer import _flatten_call_values
 
-    where = {record["fqn"]: record.get("file") for record in definitions if record.get("fqn")}
+    where = {record["fqn"].lstrip("\\"): record.get("file") for record in definitions if record.get("fqn")}
     chunks = list(chunks)
     for chunk in chunks:
         if chunk.get("fq_symbol_name"):
-            where.setdefault(chunk["fq_symbol_name"], chunk.get("file_path") or chunk.get("file"))
+            where.setdefault(chunk["fq_symbol_name"].lstrip("\\"), chunk.get("file_path") or chunk.get("file"))
     found: dict[str, dict[tuple[str, str], bool]] = {}
 
     def add(caller: str, file: Any, target: str) -> None:
@@ -91,7 +91,7 @@ def measure(produced: Any) -> dict[str, Any]:
         imports = produced.imports.get(language) or {}
         languages[language] = {
             "files": status.get("files") or len(read.get(language, ())), "files_read": len(read.get(language, ())),
-            "source": status.get("producer"), "calls_unresolved": unresolved.get(language), **_counted(calls.get(language, {})),
+            "source": status.get("producer"), "status": status.get("status"), "calls_unresolved": unresolved.get(language), **_counted(calls.get(language, {})),
             "imports": imports.get("total"), "imports_unresolved": imports.get("unresolved"),
             "routes_assumed": 0 if language == "php" else None, "references": None, "max_references": None, "limits": []}
     return {"version": VERSION, "languages": {name: _warned(entry) for name, entry in languages.items()}}
@@ -125,7 +125,7 @@ def with_assumed_routes(report: dict[str, Any], records: Iterable[Any]) -> dict[
 
 def _warned(entry: dict[str, Any]) -> dict[str, Any]:
     warnings = []
-    if entry["files"] and not entry["files_read"]:
+    if entry["files"] and not entry["files_read"] and entry["status"] != "complete":      # files without any function are read, too
         warnings.append("language_not_read")
     if entry["files_read"] >= FEW_FILES and (entry["cross_file_share"] or 0) < FEW_CROSS_FILE:
         warnings.append("few_cross_file_calls")

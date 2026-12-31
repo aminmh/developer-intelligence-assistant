@@ -49,11 +49,19 @@ def test_warnings_never_take_an_unknown_count_for_zero():
     assert (entry["calls_resolved"], entry["calls_unresolved"], entry["cross_file_share"]) == (1, 1, 1.0)
 
 
+def test_a_name_counts_with_and_without_its_leading_separator():
+    go = ProducerPassResult(chunks=[{"fq_symbol_name": "\\gin\\New", "file_path": "gin.go"}], languages={"go": {"files": 2, "producer": "tree-sitter"}},
+                            definitions=[{"fqn": "\\gin\\New", "file": "gin.go"}],
+                            references=[{"kind": "function_call", "to_fqn": "\\gin\\New", "file": "main.go", "scope": "\\main\\main"}])
+    assert _of(go, "go")["calls_resolved"] == 1
+
+
 def test_warnings_for_an_unread_language_and_for_lost_imports():
     produced = _pass(cross=9)
-    produced.languages["cpp"] = {"files": 4, "producer": None}
+    produced.languages |= {"cpp": {"files": 4, "producer": None, "status": "unsupported"}, "ruby": {"files": 1, "producer": "x", "status": "complete"}}
     produced.imports["python"] = {"total": 100, "unresolved": 11}
     languages = graph_gaps.measure(produced)["languages"]
+    assert languages["ruby"]["warnings"] == []                                  # its one file holds no function
     assert languages["cpp"]["warnings"] == ["language_not_read"] and languages["python"]["warnings"] == ["imports_unresolved"]
     produced.imports["python"] = {"total": 100, "unresolved": 10}
     assert _of(produced)["warnings"] == []
