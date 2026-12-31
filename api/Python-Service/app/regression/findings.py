@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
+from index.graph_gaps import explain
 from regression.model import SUSPECTED_REGRESSION, TIER_STATIC
 
 BLOCKS, NEEDS_ACCEPTANCE, ADVISORY = "blocks", "needs_acceptance", "advisory"
@@ -378,7 +379,7 @@ def checks_for(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[d
         impact = check_row("impact", UNAVAILABLE, "Change impact is unavailable for this revision pair.")
     elif coverage == "partial":
         impact_info = report.get("impact") or {}
-        reasons = [*(impact_info.get("coverage_reasons") or []),
+        reasons = [*(explain(str(reason)) or reason for reason in impact_info.get("coverage_reasons") or []),
                    *(f"{row.get('capability')}: {row.get('affects')}" for row in report.get("partial") or [])]
         if impact_info.get("truncated") and not reasons:
             reasons.append("the impact walk was truncated")

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from index.graph_gaps import explain
 from regression.coverage import _SEVERITY
 from regression.model import SUSPECTED_REGRESSION, verdict_counts
 from regression.roles import PRODUCTION, ROLES, is_production
@@ -115,7 +116,7 @@ def build_summary(report: dict[str, Any]) -> dict[str, Any]:
     review = report.get("review") or {}
     eligible = sum(1 for row in production if row.get("change") == "modified")
     impact = report.get("impact") or {}
-    reasons = [IMPACT_REASONS.get(reason, str(reason).replace("_", " ")) for reason in impact.get("coverage_reasons") or []]
+    reasons = [IMPACT_REASONS.get(reason) or explain(str(reason)) or str(reason).replace("_", " ") for reason in impact.get("coverage_reasons") or []]
     if impact.get("truncated") and not reasons:
         reasons.append("The impact walk was cut short, so some affected code may be missing.")
     rules = report.get("static_rule_changes") or {}
