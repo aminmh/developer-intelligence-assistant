@@ -481,3 +481,59 @@ async def runtime_update_events(request: Request):
         runtime_events(), media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@runtime_router.get("/alert-settings")
+def runtime_alert_settings(request: Request) -> dict:
+    authorize_internal(request)
+    from telemetry.alerts import alert_status
+    return alert_status()
+
+
+@runtime_router.put("/alert-settings")
+def save_runtime_alert_settings(request: Request, payload: dict = Body(...)) -> dict:
+    authorize_internal(request)
+    from telemetry.alerts import alert_status, update_alert_settings
+    try:
+        update_alert_settings(payload)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return alert_status()
+
+
+@runtime_router.get("/alerts")
+def runtime_alerts(request: Request, after: int | None = None) -> dict:
+    """Alerts newer than the cursor ``after``, oldest first; without it only the current cursor."""
+    authorize_internal(request)
+    from telemetry.alert_store import AlertStore
+    store = AlertStore()
+    alerts = [] if after is None else store.after(after)
+    return {"alerts": alerts, "cursor": alerts[-1]["seq"] if alerts else max(after or 0, store.latest_seq())}
+
+
+@runtime_router.get("/alerts/unclaimed")
+def runtime_unclaimed_alerts(request: Request, min_age: float = 10, max_age: float = 120) -> dict:
+    """Alerts no browser has shown, for the desktop helper."""
+    authorize_internal(request)
+    from telemetry.alert_store import AlertStore
+    return {"alerts": AlertStore().unclaimed(min_age, max_age)}
+
+
+@runtime_router.get("/alerts/{alert_id}")
+def runtime_alert(alert_id: str, request: Request) -> dict:
+    authorize_internal(request)
+    from telemetry.alert_store import AlertStore
+    alert = AlertStore().get(alert_id)
+    if alert is None:
+        raise HTTPException(404, "Alert was not found")
+    return alert
+
+
+@runtime_router.post("/alerts/{alert_id}/claim")
+def claim_runtime_alert(alert_id: str, request: Request, payload: dict = Body(...)) -> dict:
+    authorize_internal(request)
+    claimer = payload.get("claimer")
+    if not isinstance(claimer, str) or not 1 <= len(claimer) <= 300:
+        raise HTTPException(422, "Name who shows the alert")
+    from telemetry.alert_store import AlertStore
+    return {"claimed": AlertStore().claim(alert_id, claimer)}

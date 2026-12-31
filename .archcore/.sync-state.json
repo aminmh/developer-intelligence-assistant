@@ -1316,6 +1316,11 @@
       "source": "test-bootstrapper/test-readiness.spec.md",
       "target": "regression/changed-apps-are-read.adr.md",
       "type": "implements"
+    },
+    {
+      "source": "runtime-telemetry/runtime-performance-alerts.spec.md",
+      "target": "runtime-telemetry/runtime-trace-summary.spec.md",
+      "type": "depends_on"
     }
   ]
 }

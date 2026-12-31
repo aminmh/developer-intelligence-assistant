@@ -141,6 +141,8 @@ modules:
       schema: [analysis.index_baseline, analysis.schema_drafts]
     packages:
       - telemetry.aggregation
+      - telemetry.alert_store
+      - telemetry.alerts
       - telemetry.analysis
       - telemetry.browser
       - telemetry.events

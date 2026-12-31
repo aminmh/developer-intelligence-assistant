@@ -2843,8 +2843,8 @@ details[open] > summary > .sc-chev { transform: rotate(180deg); }
 .app-shell .st-legacy :where(button[class*="bg-indigo-5"], button[class*="bg-indigo-6"]) * { color: #0b0f1e !important; }
 .st-legacy :where(svg[class*="text-indigo-4"], svg[class*="text-cyan-4"]) { color: rgb(var(--shell-grad-a-rgb)) !important; }
 /* The tools and telemetry cards title themselves; the section head already does. */
-.st-legacy[data-own-head] > section > :first-child h3 { display: none; }
-.st-legacy[data-own-head] > section > :first-child p { margin-top: 0; }
+.st-legacy[data-own-head] > section:first-child > :first-child h3 { display: none; }
+.st-legacy[data-own-head] > section:first-child > :first-child p { margin-top: 0; }
 
 @media (max-width: 900px) {
   .st-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {
-  Activity, AlertTriangle, BookOpen, Box, Check, CheckCircle2, ChevronDown, ChevronsUpDown, Container, Copy, Database, Eraser, EyeOff,
+  Activity, AlertTriangle, Bell, BookOpen, Box, Check, CheckCircle2, ChevronDown, ChevronsUpDown, Container, Copy, Database, Eraser, EyeOff,
   FileCode, FileDiff, GitCommitHorizontal, GitFork, LayoutDashboard, RadioTower, RefreshCw, Repeat, Scale, Send, Server, Sparkles, Trash2, WandSparkles, X,
 } from 'lucide-vue-next';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
@@ -10,6 +10,7 @@ import RuntimeSetupWizard from './runtime/RuntimeSetupWizard.vue';
 import ToggleCard from './ToggleCard.vue';
 import { makeRequest } from '../ui/makeRequest';
 import { agoText, pointAtOptions, receivingOption, revisionEnvLine, setupRevisionId, unindexedReporter, type UnindexedRevision, runtimeOptionLabel, runtimeProjectOptions, traceNote } from '../utils/runtimeProjects';
+import { openAddress } from '../ui/openAddress';
 import { subscribeRuntimeUpdates } from '../ui/runtimeEvents';
 import { useUrlTab } from '../composables/useUrlTab';
 import { useProjectScope } from '../composables/useProjectScope';
@@ -179,7 +180,13 @@ const copyEnvLine = async (revisionId: string) => {
 };
 const switchToReceiving = () => { const target = traceHint.value.target; if (target) selectedKey.value = target.key; };
 const requestAnalysisKey = (traceId: string) => `${selected.value?.project_id || ''}:${selected.value?.revision_id || ''}:${traceId}`;
-const visibleRequests = computed(() => (requestList.value?.requests || []).filter((request) => !hiddenTraceIds.value.has(request.trace_id)));
+// A request opened from an alert that the list does not hold: it is older than the latest 50, or filtered out.
+const linkedRequest = ref<RuntimeRequest | null>(null);
+const visibleRequests = computed(() => {
+  const listed = requestList.value?.requests || [];
+  const linked = linkedRequest.value && !listed.some((request) => request.trace_id === linkedRequest.value!.trace_id) ? [linkedRequest.value] : [];
+  return [...linked, ...listed].filter((request) => !hiddenTraceIds.value.has(request.trace_id));
+});
 const requestPageCount = computed(() => Math.max(1, Math.ceil(visibleRequests.value.length / REQUESTS_PER_PAGE)));
 const pagedRequests = computed(() => visibleRequests.value.slice((requestPage.value - 1) * REQUESTS_PER_PAGE, requestPage.value * REQUESTS_PER_PAGE));
 const firstVisibleRequest = computed(() => visibleRequests.value.length ? (requestPage.value - 1) * REQUESTS_PER_PAGE + 1 : 0);
@@ -961,6 +968,7 @@ const formatCount = (value: number | string) => Number(value || 0).toLocaleStrin
 const formatTime = (value?: string | null) => value ? new Date(value).toLocaleString() : 'No observed calls';
 watch(selectedKey, () => {
   requestPage.value = 1;
+  linkedRequest.value = null;
   void loadDetail();
 });
 watch(requestPageCount, (pageCount) => {
@@ -970,6 +978,44 @@ watch([requestOutcome, hideUnmatched404], () => {
   requestPage.value = 1;
   void loadRequestList();
 });
+// ?request=<trace> opens one request: an alert's click leads here.
+type RequestLink = { traceId: string; revisionId: string; panel: RequestDetailTab };
+const readRequestLink = (): RequestLink | null => {
+  const params = new URLSearchParams(window.location.search);
+  const traceId = params.get('request') || '';
+  if (!/^[0-9a-f]{32}$/.test(traceId)) return null;
+  const panel = requestDetailTabs.find((tab) => tab.id === params.get('panel'))?.id ?? 'overview';
+  return { traceId, revisionId: params.get('revision') || '', panel };
+};
+const requestLink = ref<RequestLink | null>(readRequestLink());
+const syncRequestLink = () => { const link = readRequestLink(); if (link) requestLink.value = link; };
+const openRequestLink = async () => {
+  const link = requestLink.value;
+  if (!link || !requestList.value || requestListLoading.value || selected.value?.revision_id !== link.revisionId) return;
+  requestLink.value = null;
+  // Opened once: a reload or a later pick must not come back to it.
+  const url = new URL(window.location.href);
+  url.searchParams.delete('request');
+  window.history.replaceState(window.history.state, '', url);
+  let request = requestList.value.requests.find((item) => item.trace_id === link.traceId);
+  if (!request) {
+    const key = selected.value.key;
+    const response = await makeRequest(`/api/runtime/projects/${encodeURIComponent(selected.value.project_id)}/revisions/${encodeURIComponent(link.revisionId)}/requests/${link.traceId}`).catch(() => null);
+    const data = await response?.json().catch(() => null);
+    if (selected.value?.key !== key) return;
+    if (!response?.ok || !data?.available || !data.request) { toast.error('This request is no longer stored.'); return; }
+    request = data.request as RuntimeRequest;
+    requestDetails.value = { ...requestDetails.value, [link.traceId]: data };
+    linkedRequest.value = request;
+  }
+  if (hiddenTraceIds.value.has(link.traceId)) hiddenTraceIds.value = new Set([...hiddenTraceIds.value].filter((id) => id !== link.traceId));
+  requestPage.value = Math.floor(visibleRequests.value.findIndex((item) => item.trace_id === link.traceId) / REQUESTS_PER_PAGE) + 1;
+  if (expandedTraceId.value !== link.traceId) void toggleRequest(request);
+  activeRequestDetailTab.value = link.panel;
+  await nextTick();
+  document.querySelector('.rt-req[data-open="true"]')?.scrollIntoView({ block: 'start' });
+};
+watch([requestLink, requestList, requestListLoading, selectedKey], () => { void openRequestLink(); }, { flush: 'post' });
 watch(autoRefresh, updateRuntimeSubscription);
 // A setup, install or cleanup keeps running in the local helper after this page is left or reloaded. When the page comes back it
 // finds the helper still busy and follows it, so the operation never seems to have vanished.
@@ -1000,11 +1046,12 @@ const resumeHelperOperation = async () => {
   } catch { /* no helper running, or authorization unavailable: the page works without it */ }
 };
 onMounted(async () => {
+  window.addEventListener('popstate', syncRequestLink);
   await Promise.all([refresh(), loadSavedSetup()]);
   updateRuntimeSubscription(autoRefresh.value);
   void resumeHelperOperation();
 });
-onUnmounted(() => { followingHelper = false; stopRuntimeUpdates?.(); });
+onUnmounted(() => { followingHelper = false; stopRuntimeUpdates?.(); window.removeEventListener('popstate', syncRequestLink); });
 
 // ---- Presentation helpers ----------------------------------------------------
 const requestDetailIcons: Record<RequestDetailTab, unknown> = { overview: LayoutDashboard, database: Database, methods: GitFork, analysis: Sparkles };
@@ -1071,6 +1118,7 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
           <RefreshCw :class="{ 'rt-spin': loadingProjects || loadingDetail }" aria-hidden="true" />
         </button>
         <ToggleCard v-model="autoRefresh" class="rt-toggle" label="Auto-refresh" description="Live Runtime updates" density="compact" />
+        <button type="button" class="rt-btn rt-btn-icon" title="Alerts for slow requests" aria-label="Alerts for slow requests" @click="openAddress({ tab: 'config', panel: 'runtime' })"><Bell aria-hidden="true" /></button>
 
         <div class="rt-bar-end">
           <div class="rt-group" role="group" aria-label="Runtime setup">
@@ -1262,7 +1310,7 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
             <p v-if="requestList?.available !== false && requestOutcome === 'slow' && requestList?.slow_threshold_ms != null" class="rt-hint">Showing requests at or above their route's p95 server duration in this window. Routes with fewer than 20 requests use the revision p95 of {{ formatMilliseconds(requestList.slow_threshold_ms) }}.</p>
             <p v-else-if="requestList?.available !== false && requestOutcome === 'errors'" class="rt-hint">Showing failed requests and 5xx responses.</p>
             <p v-if="requestList?.available === false" class="rt-note" data-tone="warn"><AlertTriangle aria-hidden="true" />{{ requestList.reason || 'Request data is unavailable.' }}</p>
-            <template v-else-if="requestList && !requestList.requests.length">
+            <template v-else-if="requestList && !requestList.requests.length && !visibleRequests.length">
               <p class="rt-hint">{{ requestOutcome === 'errors' ? 'No failed requests were observed in this window.' : requestOutcome === 'slow' ? 'No slow requests were observed in this window.' : hideUnmatched404 ? 'No sampled requests match these filters in this window.' : 'No sampled request spans were observed in this window.' }}</p>
               <p v-if="requestOutcome === 'all' && !hideUnmatched404" class="rt-hint">Check that the PHP app's <code>INDEXER_PROJECT_ID</code> and <code>INDEXER_REVISION_ID</code> match this project and revision. Container setup alone does not enable PHP request tracing.</p>
             </template>

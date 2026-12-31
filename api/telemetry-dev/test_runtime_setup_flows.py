@@ -1186,6 +1186,80 @@ class RuntimeSetupFlowTests(unittest.TestCase):
                 self.assertRaises(runtime_setup.ApprovalUnavailable):
             runtime_setup.native_approval("Approve Runtime setup", ["Recreate php"])
 
+    def test_native_notification_passes_text_as_arguments(self):
+        done = runtime_setup.subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        hostile = 'GET /a" & (do shell script "id") & "\n<b>x</b>'
+        with patch.object(runtime_setup.shutil, "which", return_value="/usr/bin/tool"), \
+                patch.object(runtime_setup.subprocess, "run", return_value=done) as run:
+            with patch.object(runtime_setup.sys, "platform", "darwin"):
+                runtime_setup.native_notification("-l JavaScript", hostile)
+            mac = run.call_args.args[0]
+            with patch.object(runtime_setup.sys, "platform", "linux"), patch.dict(runtime_setup.os.environ, {"DISPLAY": ":0"}):
+                runtime_setup.native_notification("--help", hostile + "y" * 900)
+            linux = run.call_args.args[0]
+        self.assertNotIn("do shell script", mac[2])
+        self.assertEqual(mac[3:5], ["--", "-l JavaScript"])
+        self.assertEqual(mac[5], 'GET /a" & (do shell script "id") & " <b>x</b>')
+        self.assertEqual(linux[2:4], ["--", "--help"])
+        self.assertIn("&lt;b&gt;x&lt;/b&gt;", linux[4])
+        self.assertLess(len(linux[4]), 500)
+
+    def test_native_notification_explains_why_it_cannot_be_shown(self):
+        refused = runtime_setup.subprocess.CompletedProcess([], 1, stdout="", stderr="")
+        with patch.object(runtime_setup.sys, "platform", "linux"):
+            with patch.dict(runtime_setup.os.environ, {}, clear=True), \
+                    self.assertRaisesRegex(runtime_setup.NotificationUnavailable, "no desktop session"):
+                runtime_setup.native_notification("a", "b")
+            with patch.dict(runtime_setup.os.environ, {"DISPLAY": ":0"}):
+                with patch.object(runtime_setup.shutil, "which", return_value=None), \
+                        self.assertRaisesRegex(runtime_setup.NotificationUnavailable, "libnotify"):
+                    runtime_setup.native_notification("a", "b")
+                with patch.object(runtime_setup.shutil, "which", return_value="/usr/bin/notify-send"), \
+                        patch.object(runtime_setup.subprocess, "run", return_value=refused), \
+                        self.assertRaisesRegex(runtime_setup.NotificationUnavailable, "refused"):
+                    runtime_setup.native_notification("a", "b")
+
+    def test_notify_accepts_only_its_own_operation_and_each_token_once(self):
+        import io
+        import secrets
+        import working_tree_sync
+        origin, key = "http://localhost:3000", b"test-helper-signing-key"
+        encode = lambda value: base64.urlsafe_b64encode(value).decode().rstrip("=")
+
+        def token(operation):
+            head, body = (encode(json.dumps(part).encode()) for part in (
+                {"alg": "HS256", "typ": "JWT"},
+                {"aud": "runtime-helper", "origin": origin, "operation": operation, "target_id": "desktop",
+                 "jti": secrets.token_hex(16), "exp": runtime_setup.time.time() + 60}))
+            return f"{head}.{body}." + encode(hmac.new(key, f"{head}.{body}".encode(), hashlib.sha256).digest())
+
+        with patch.object(runtime_setup, "ThreadingHTTPServer") as make_server, \
+                patch.object(runtime_setup, "helper_secret", return_value=key), \
+                patch("runtime_ssh_credentials.reload_credentials"), \
+                patch.object(working_tree_sync, "read_grants", return_value=[]), patch.object(runtime_setup.signal, "signal"):
+            runtime_setup.serve_helper()
+        handler_class = make_server.call_args.args[1]
+
+        def post(encoded, body=None):
+            raw = json.dumps(body or {"title": "GET /orders took 2.4 s", "text": "Project shop"}).encode()
+            handler = object.__new__(handler_class)
+            handler.headers = {"Content-Length": str(len(raw)), "Origin": origin, "Host": "127.0.0.1:47831", "Authorization": "Bearer " + encoded}
+            handler.rfile, handler.path, handler._json = io.BytesIO(raw), "/notify", unittest.mock.Mock()
+            with patch.object(runtime_setup, "helper_origin", return_value=origin), \
+                    patch.object(runtime_setup, "helper_secret", return_value=key):
+                handler.do_POST()
+            return handler._json.call_args.args[0]
+
+        with patch.object(runtime_setup, "native_notification") as shown:
+            self.assertEqual(post(token("runtime-setup")), 403)
+            self.assertEqual(post(token("runtime-notify"), {"title": " ", "text": ""}), 400)
+            shown.assert_not_called()
+            once = token("runtime-notify")
+            self.assertEqual([post(once), post(once)], [200, 403])
+            shown.assert_called_once_with("GET /orders took 2.4 s", "Project shop")
+            shown.side_effect = runtime_setup.NotificationUnavailable("No desktop.")
+            self.assertEqual(post(token("runtime-notify")), 503)
+
     def test_helper_approval_falls_back_to_the_terminal_or_explains(self):
         with patch.object(runtime_setup, "native_approval", side_effect=runtime_setup.ApprovalUnavailable("No desktop.")), \
                 patch.object(runtime_setup, "require_terminal"), \

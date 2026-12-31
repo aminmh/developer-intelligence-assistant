@@ -21,6 +21,12 @@ POST /telemetry/host/deployments
 GET /telemetry/projects/{project_id}/snapshots/{commit_sha}
 PUT /telemetry/projects/{project_id}/snapshots/{commit_sha}/contracts/{source_ref}
 PUT /telemetry/projects/{project_id}/snapshots/{commit_sha}/source
+GET /telemetry/runtime/alert-settings
+PUT /telemetry/runtime/alert-settings
+GET /telemetry/runtime/alerts
+GET /telemetry/runtime/alerts/unclaimed
+GET /telemetry/runtime/alerts/{alert_id}
+POST /telemetry/runtime/alerts/{alert_id}/claim
 GET /telemetry/runtime/events
 GET /telemetry/runtime/host-metrics
 POST /telemetry/runtime/profiles

@@ -53,6 +53,7 @@ CHILD_ROWS: dict[str, tuple[tuple[str, str], ...]] = {
         ("contract_generated", _SOURCES),
         ("project_links", "consumer_project_id=:p OR provider_project_id=:p"),
     ),
+    "runtime_alerts": (("alert_claims", "alert_id IN (SELECT id FROM alerts WHERE project_id=:p)"),),
 }
 
 

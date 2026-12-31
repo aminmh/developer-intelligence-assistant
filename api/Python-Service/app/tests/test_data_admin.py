@@ -195,6 +195,7 @@ def test_project_purge_removes_rows_that_belong_to_the_project_through_a_parent(
     from checkins.plan_store import PlanStore
     from checkins.roadmap import RoadmapStore
     from checkins.store import CheckInStore
+    from telemetry.alert_store import AlertStore
 
     files = local_stores["files"]
     files["checkins"] = tmp_path / "snapshots" / "checkins.sqlite"
@@ -204,11 +205,17 @@ def test_project_purge_removes_rows_that_belong_to_the_project_through_a_parent(
     with sqlite3.connect(files["checkins"]) as checkins, sqlite3.connect(files["contracts"]) as contracts:
         _seed_dependents(checkins, contracts, "shop", "other")
         _seed_dependents(checkins, contracts, "other", "third")
+    files["runtime_alerts"] = tmp_path / "snapshots" / "runtime_alerts.sqlite"
+    alerts = AlertStore(files["runtime_alerts"])
+    for project in ("shop", "other"):
+        alerts.take_unless_quiet(project, ["slow_request /orders"], 60)
+        alerts.add([{"project_id": project, "revision_id": "r", "kind": "slow_request", "title": "t", "body": "b"}])
+        assert alerts.claim(alerts.after(0)[-1]["id"], "user:ann")
     inventory.invalidate()
 
     planned = deletion.plan({"kind": "project", "project_id": "shop"})
     steps = planned["steps"]
-    for database in ("checkins", "contracts"):
+    for database in ("checkins", "contracts", "runtime_alerts"):
         child = next(i for i, s in enumerate(steps)
                      if s["action"] == "sqlite_delete_project_children" and s["args"]["database"] == database)
         parents = [i for i, s in enumerate(steps)
@@ -226,6 +233,8 @@ def test_project_purge_removes_rows_that_belong_to_the_project_through_a_parent(
     assert _count(files["checkins"], "SELECT count(*) FROM check_in_activity WHERE check_in_id='ci-other'") == 1
     assert _count(files["contracts"], "SELECT count(*) FROM contract_sources") == 1
     assert _count(files["contracts"], "SELECT count(*) FROM contract_attachments WHERE source_id='src-other'") == 1
+    assert [row["project_id"] for row in alerts.after(0)] == ["other"]
+    assert _count(files["runtime_alerts"], "SELECT count(*) FROM alert_quiet") == 1
 
 
 def test_every_sqlite_store_the_api_opens_is_known_to_data_management(monkeypatch, tmp_path):
