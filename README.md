@@ -228,7 +228,7 @@ Explore Angular, React, and Vue projects alongside their back-end APIs:
   **Settings → Browser extension** offers it as a download and walks you through installing and connecting it (Chrome, Edge, Brave, Firefox 140+).
   Requests and stores are recognized by where their client or factory is imported from (Angular `HttpClient`,
   axios and its instances, generated `request({ path, method })` clients, Pinia, Redux, zustand, `QueryClient`),
-  with URLs and route paths followed through constants in other files and tsconfig `extends`/`references`.
+  with URLs and route paths followed through constants in other files and tsconfig `extends`/`references`, with the tsconfig nearest to each file.
   Each request and store shows its `origin`; `name` marks one found only by a name pattern.
 - **Front-end checks in ESLint:** accessibility (alt text, click handlers without keys, positive tabindex), `eval` and `new Function`, `v-html` and `dangerouslySetInnerHTML`, missing or index list keys, and `*ngFor` without `trackBy` run in a bundled, pinned ESLint with its React, JSX a11y, Vue, Vue a11y and Angular template plugins, under the app's own configuration. The project's ESLint configuration and inline `/* eslint */` comments are never used. Findings under an `eslint-disable` comment are counted as suppressed, not reported. Checks without a bundled ESLint rule (accessible names, form labels, `[innerHTML]`, tokens in web storage, intervals and listeners never cleared, deprecated APIs) still run in the app. Without Node, the ESLint checks are reported as not measured, never as clean.
 - **API contracts:** upload a Swagger/OpenAPI document, load it from a repository path or URL, and attach its versions to consumer and provider projects.
