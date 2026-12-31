@@ -7,7 +7,9 @@ run; facts come from Python's own ``ast`` parser and files are read as data.
 
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -271,6 +273,47 @@ def test_a_php_project_with_a_tooling_requirements_file_is_not_python_and_keeps_
     assert application_root(tmp_path) == tmp_path / "app"          # composer.json beats a shallower requirements.txt
     write(tmp_path / "only-python", {"src/requirements.txt": "flask==3.0.3\n"})
     assert application_root(tmp_path / "only-python") == tmp_path / "only-python" / "src"
+
+
+@pytest.mark.parametrize("files,root", [
+    ({"requirements.txt": "flask==3.0.3\n", "app.py": "", "tests/fixtures/shop/go.mod": "module x\n"}, ""),
+    ({"requirements.txt": "flask==3.0.3\n", "app.py": "", "docs/package.json": "{}", "e2e/package.json": "{}"}, ""),
+    ({"api/requirements.txt": "flask==3.0.3\n", "tests/package.json": "{}"}, "api"),
+    ({"main.rb": "", "Tests/fixtures/shop/package.json": "{}"}, ""),                       # nothing but a fixture's manifest
+    ({"requirements.txt": "x==1\n", "web/package.json": "{}", "web/tests/a/package.json": "{}"}, "web"),
+    ({"tests/requirements.txt": "flask==3.0.3\n", "tests/app.py": ""}, "tests"),           # the archive's own wrapping folder
+    ({"docs/tests/package.json": "{}", "docs/composer.json": "{}"}, "docs"),
+])
+def test_a_manifest_of_a_test_fixture_or_the_docs_is_not_the_application(tmp_path, files, root):
+    assert application_root(write(tmp_path, files)) == tmp_path / root
+
+
+def test_a_python_service_with_a_fixture_project_is_read_whole(tmp_path):
+    from agent.core.evidence import archive_context
+
+    files = {"requirements.txt": "flask==3.0.3\npytest\n", "app.py": "def a():\n    return 1\n", "tests/test_app.py": "def test_a():\n    pass\n",
+             "tests/fixtures/shop/go.mod": "module shop\n", "tests/fixtures/shop/main.go": "package main\n"}
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as bundle:
+        for name, text in files.items():
+            bundle.writestr(name, text)
+    with archive_context(out.getvalue(), list(files)) as context:
+        assert context.root_prefix == "" and set(files) <= set(context.files)
+        tests = default_registry().collect(Capability.TEST_CONVENTIONS, context)
+    assert [record.file for record in tests.records] == ["tests/test_app.py"]
+
+
+def test_facts_stored_for_a_fixture_folder_are_not_used_for_the_whole_project(tmp_path, monkeypatch):
+    from agent.core.facts import load_facts, store_facts
+
+    monkeypatch.setenv("FACTS_DIR", str(tmp_path / "facts"))
+    whole = {"schema": "go-facts-1", "files": [{"path": "tool/run.go"}, {"path": "tests/fixtures/shop/main.go"}]}
+    fixture = {"schema": "go-facts-1", "files": [{"path": "main.go"}]}
+    names = frozenset({"app.py", "tool/run.go", "tests/fixtures/shop/main.go"})
+    store_facts("a" * 64, "go", whole)
+    store_facts("b" * 64, "go", fixture)
+    assert load_facts("a" * 64, "go", names) == whole
+    assert load_facts("b" * 64, "go", names) is None and load_facts("b" * 64, "go") == fixture
 
 
 # --- routes --------------------------------------------------------------------------------------------

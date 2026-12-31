@@ -177,11 +177,12 @@ class TsFacts:
         return out
 
 
-def facts_for_workspace(root: str | Path, archive_sha256: str | None = None) -> TsFacts | None:
+def facts_for_workspace(root: str | Path, archive_sha256: str | None = None,
+                        within: frozenset[str] | None = None) -> TsFacts | None:
     """ts-facts call facts for an extracted revision: stored ones when present, else produced (and stored)."""
     from agent.core.facts import has_language_files, load_facts, store_facts
 
-    stored = load_facts(archive_sha256, "typescript") if archive_sha256 else None
+    stored = load_facts(archive_sha256, "typescript", within) if archive_sha256 else None
     if stored is not None and stored.get("version") != TS_FACTS_VERSION:
         stored = None
     if stored is None:
