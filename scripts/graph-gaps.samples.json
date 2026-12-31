@@ -1,0 +1,68 @@
+{
+ "projects": {
+  "koel": {
+   "url": "https://github.com/koel/koel",
+   "commit": "f832b9539d08bec4dd72e6ff2a5aebc11a5bcc0e",
+   "languages": [
+    "php",
+    "javascript/typescript"
+   ]
+  },
+  "symfony-demo": {
+   "url": "https://github.com/symfony/demo",
+   "commit": "2057831c670e25acfd093d3bf07ed4646f0f37fd",
+   "languages": [
+    "php"
+   ]
+  },
+  "angular-realworld": {
+   "url": "https://github.com/gothinkster/angular-realworld-example-app",
+   "commit": "a7a19c511b0b25aab1d929a4c0fe6ba55aaeff5c",
+   "languages": [
+    "javascript/typescript"
+   ]
+  },
+  "flask": {
+   "url": "https://github.com/pallets/flask",
+   "commit": "49943b5a94413a530761350f04e896f76e8d620e",
+   "languages": [
+    "python"
+   ]
+  },
+  "gin": {
+   "url": "https://github.com/gin-gonic/gin",
+   "commit": "151065a00ee345545a7017968d1eedcf3c4cd8dc",
+   "languages": [
+    "go"
+   ]
+  },
+  "fd": {
+   "url": "https://github.com/sharkdp/fd",
+   "commit": "5affead914165b146cfc7d2e0a8a571906e6c892",
+   "languages": [
+    "rust"
+   ]
+  },
+  "gemstash": {
+   "url": "https://github.com/rubygems/gemstash",
+   "commit": "923b978af5269321da5b5823330f37cbb32e7ea1",
+   "languages": [
+    "ruby"
+   ]
+  },
+  "mediatr": {
+   "url": "https://github.com/jbogard/MediatR",
+   "commit": "1fad4c7a35c8dd4e733a0f8d43e28eddc1aa5f5b",
+   "languages": [
+    "csharp"
+   ]
+  },
+  "spring-petclinic": {
+   "url": "https://github.com/spring-projects/spring-petclinic",
+   "commit": "3be767b4d6ebde5e331302c546d31a3e6884737c",
+   "languages": [
+    "java"
+   ]
+  }
+ }
+}
