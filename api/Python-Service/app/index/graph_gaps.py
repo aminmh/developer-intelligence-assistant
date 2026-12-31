@@ -93,7 +93,8 @@ def measure(produced: Any) -> dict[str, Any]:
             "files": status.get("files") or len(read.get(language, ())), "files_read": len(read.get(language, ())),
             "source": status.get("producer"), "status": status.get("status"), "calls_unresolved": unresolved.get(language), **_counted(calls.get(language, {})),
             "imports": imports.get("total"), "imports_unresolved": imports.get("unresolved"),
-            "routes_assumed": 0 if language == "php" else None, "references": None, "max_references": None, "limits": []}
+            "routes_assumed": 0 if language == "php" else None, "references": None, "max_references": None,
+            "limits": list(status.get("limits") or [])}
     return {"version": VERSION, "languages": {name: _warned(entry) for name, entry in languages.items()}}
 
 
@@ -107,7 +108,8 @@ def with_references(report: dict[str, Any], export: dict[str, Any]) -> dict[str,
             continue
         entry = {**languages[language], "source": export.get("name") or "lsp", "calls_unresolved": None, **_counted(calls.get(language, {})),
                  "references": status.get("references"), "max_references": status.get("max_references"),
-                 "limits": [name for name in status.get("limits_reached") or [] if name not in _NO_LIMIT]}
+                 "limits": [name for name in languages[language]["limits"] if name.startswith("file_")]
+                 + [name for name in status.get("limits_reached") or [] if name not in _NO_LIMIT]}
         languages[language] = _warned(entry)
     return {**report, "languages": languages}
 

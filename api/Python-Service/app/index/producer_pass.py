@@ -20,6 +20,8 @@ from producers.contract import OutputRejected, ProducerSpec, ProducerUnavailable
 logger = logging.getLogger("download_jobs")
 
 # Folders no producer indexes; matches the producers' own skip lists.
+# What a producer calls a limit of its own; it left files out.
+_LIMITS = frozenset({"file_count_limit"})
 _SKIP_PARTS = frozenset({".git", "node_modules", "vendor", "__pycache__"})
 
 
@@ -208,6 +210,7 @@ def run_producers(workdir: str, *, strict: bool = False, registry: Any | None = 
                 "chunked": len(files_by_language.get(language, ())), "failed": failed,
                 "unsupported": sum(1 for item in unsupported if not isinstance(item, dict) or not item.get("file")
                                    or _EXT_TO_LANG.get(PurePosixPath(str(item["file"])).suffix.lower()) == language),
+                "limits": sorted({str(item.get("construct") or item.get("reason")) for item in unsupported if isinstance(item, dict)} & _LIMITS),
                 "status": "failed" if output.get("error") and not kept
                 else "partial" if failed or output.get("coverage") == "partial" else "complete",
                 **({"reason": str(output["error"])[:300]} if output.get("error")

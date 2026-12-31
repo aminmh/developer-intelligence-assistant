@@ -15,7 +15,7 @@ export interface GraphGap {
 
 const NAMES: Record<string, string> = { php: 'PHP', typescript: 'TypeScript', javascript: 'JavaScript', vue: 'Vue', python: 'Python', java: 'Java',
   go: 'Go', ruby: 'Ruby', rust: 'Rust', csharp: 'C#', cpp: 'C++', c: 'C' };
-const LIMITS: Record<string, string> = { max_files: 'the number of files', max_definitions: 'the number of classes, methods and functions',
+const LIMITS: Record<string, string> = { max_files: 'the number of files', file_count_limit: 'the number of files', max_definitions: 'the number of classes, methods and functions',
   max_references: 'the number of references', run_timeout: 'the time for one run', request_timeout: 'the time for some answers' };
 
 const count = (value: number | null | undefined): string => (value ?? 0).toLocaleString('en-US');

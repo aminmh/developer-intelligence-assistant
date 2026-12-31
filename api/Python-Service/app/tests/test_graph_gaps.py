@@ -97,6 +97,14 @@ def test_warnings_are_stored_updated_and_removed():
     assert graph_gaps.load(SHA) is None
 
 
+def test_files_a_parser_left_out_are_a_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr("projects.lang_index._MAX_PY_FILES", 2)
+    for number in range(3):
+        (tmp_path / f"m{number}.py").write_text("def f():\n    return 1\n")
+    entry = run_producers(str(tmp_path)).index()["graph_gaps"]["languages"]["python"]
+    assert (entry["files"], entry["files_read"], entry["limits"], entry["warnings"]) == (3, 2, ["file_count_limit"], ["limit_reached"])
+
+
 def test_coverage_reasons_name_only_what_is_missing():
     report = {"languages": {"python": {"warnings": ["few_cross_file_calls"]}, "php": {"warnings": ["limit_near", "limit_reached", "routes_assumed"]}}}
     assert graph_gaps.coverage_reasons(report, ["python", None]) == ["graph_gap:python:few_cross_file_calls"]
