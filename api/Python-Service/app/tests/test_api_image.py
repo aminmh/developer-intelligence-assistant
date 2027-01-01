@@ -4,6 +4,7 @@ These read the build files only; they do not build the image.
 """
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -59,3 +60,24 @@ def test_local_run_data_stays_out_of_the_image():
         assert path in ignored, path
     # On Linux root owns part of that data. With a wildcard in an exception, Docker reads the ignored folders too.
     assert [line for line in ignored if line.startswith("!") and "*" in line] == []
+
+
+def test_our_own_code_comes_after_every_download():
+    """Docker repeats every step below a changed file, and some hosts are slow or refuse a region."""
+    steps = re.split(r"^(?=[A-Z]+ )", re.sub(r"\\\n", " ", _dockerfile()), flags=re.M)
+    own = [number for number, step in enumerate(steps) if re.match(r"COPY (app/|php/) ", step)]
+    downloads = [number for number, step in enumerate(steps)
+                 if re.match(r"RUN ", step) and re.search(r"\b(curl|pip install|npm ci|composer install|apt-get|download\()", step)]
+
+    assert len(own) == 2 and max(downloads) < min(own)
+
+
+def test_no_php_package_comes_from_a_host_that_refuses_regions():
+    lock = json.loads((SERVICE / "php/lsp/composer.lock").read_text(encoding="utf-8"))
+    packages = {package["name"]: package for package in lock["packages"]}
+
+    assert "gitlab.com" not in json.dumps([[package.get("source"), package["dist"]] for package in packages.values()])
+    local = packages["dantleech/argument-resolver"]["dist"]
+    assert local["type"] == "path" and (SERVICE / "php/lsp" / local["url"] / "lib/ArgumentResolver.php").is_file()
+    worker = (SERVICE.parent / "analyzer-worker/Dockerfile").read_text(encoding="utf-8")
+    assert "COPY Python-Service/php/lsp/packages/ /opt/php-lsp/packages/" in worker

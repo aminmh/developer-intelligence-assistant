@@ -6,8 +6,9 @@ FROM python:3.12-slim-trixie AS php-lsp
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean && apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates php-cli php-mbstring php-xml composer unzip
+    && apt-get install -y --no-install-recommends ca-certificates php-cli php-intl php-mbstring php-xml composer unzip
 COPY Python-Service/php/lsp/composer.json Python-Service/php/lsp/composer.lock /opt/php-lsp/
+COPY Python-Service/php/lsp/packages/ /opt/php-lsp/packages/
 RUN --mount=type=cache,target=/root/.cache/composer cd /opt/php-lsp \
     && composer install --no-dev --no-interaction --no-progress --no-scripts --optimize-autoloader \
     && php vendor/bin/phpactor --version

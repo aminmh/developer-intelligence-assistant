@@ -3,6 +3,19 @@
     "description": "PHP language-server toolchain (Phpactor + PHPStan) used by the Python service to validate LLM-generated PHP code.",
     "type": "project",
     "license": "MIT",
+    "repositories": [
+        {
+            "type": "path",
+            "url": "packages/argument-resolver",
+            "options": {
+                "symlink": false,
+                "reference": "none",
+                "versions": {
+                    "dantleech/argument-resolver": "1.1.0"
+                }
+            }
+        }
+    ],
     "require": {
         "php": "^8.2",
         "phpactor/phpactor": "^2025.0",

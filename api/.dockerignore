@@ -21,6 +21,7 @@
 !Python-Service/php/lsp/
 !Python-Service/php/lsp/composer.json
 !Python-Service/php/lsp/composer.lock
+!Python-Service/php/lsp/packages/
 !analyzer-worker/
 !analyzer-worker/Dockerfile
 !analyzer-worker/worker.py

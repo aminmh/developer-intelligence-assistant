@@ -52,6 +52,7 @@
 - Change impact, and the regression check that uses it, now read *partial* when the graph of a changed language has such a gap, and name it.
 - Calls between Python files are now followed: through imports, base classes, type annotations and constructors. Change impact names Python callers and tests, also without an analyzer worker, and chat finds them. Up to 5,000 Python files of a project are read instead of 400. Index a Python project again to get this.
 - One Python file with a chain of hundreds of calls no longer costs a project all its Python.
+- The API image and the analyzer worker can be built where gitlab.com refuses connections, and a change to DIA's PHP code no longer downloads the built-in embedding model and the language servers again. The next build downloads everything once.
 - For maintainers: `just graph-gaps <folder>` compares the calls found in a project with those of Graphify, and `just graph-gaps --samples` fails when calls are lost on nine public projects. Graphify is not part of the app.
 - Before you change a back-end route, the Regression check and the coding-agent tool `get_impact` show which screens call it, and whether a breaking change would reach users now or at the next release. Choose each repository's live branch or environment first.
 - Chat can follow a request from a screen into the back end, and from a route back to its screens. Each link in the answer opens the right repository.
