@@ -40,6 +40,7 @@ import { useProjectFiles } from './composables/useProjectFiles';
 import { validateUploadIdentity } from './services/uploadIdentity';
 import { useAppearancePreferences } from './composables/useAppearancePreferences';
 import { useModules } from './composables/useModules';
+import { useRuntimeAlerts } from './composables/useRuntimeAlerts';
 import { APP_TABS, type AppTab } from './utils/modules';
 import ModuleOff from './components/ModuleOff.vue';
 
@@ -1417,6 +1418,10 @@ const isNarrow = ref(false);
 let narrowQuery: MediaQueryList | null = null;
 const syncNarrow = () => { isNarrow.value = narrowQuery?.matches === true; };
 const sidebarIsCollapsed = computed(() => sidebarCollapsed.value || isNarrow.value);
+// Alerts about slow requests reach every page, not only Runtime.
+const runtimeAlerts = useRuntimeAlerts();
+watch(() => Boolean(authChecked.value && authUser.value && modules.on('runtime')), runtimeAlerts.setAvailable, { immediate: true });
+onUnmounted(() => runtimeAlerts.setAvailable(false));
 // A session can end elsewhere (a password reset): the open page goes back to sign-in by itself.
 let sessionCheck: number | undefined;
 onMounted(() => {

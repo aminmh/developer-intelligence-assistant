@@ -174,7 +174,7 @@ def test_every_module_starts_when_none_is_selected(monkeypatch, unregistered):
                               "deployments_changed": ["runtime"], "impact": True, "activity": True, **KEPT_WHEN_OFF}
     assert _labels(host) == {"Chat conversation cleanup", "Benchmark script cleanup", "Runtime Collector target configuration",
                              "Continuing interrupted contract reviews", "Contract URL refresh", "Check-in digest round", "Improvement plan round",
-                             "Runtime span schema check", "Runtime sampling policy refresh", "Runtime aggregation cycle", "Jira sync round",
+                             "Runtime span schema check", "Runtime sampling policy refresh", "Runtime aggregation cycle", "Runtime alerts", "Jira sync round",
                              "Merge request round", "Developer measures round"}
 
 

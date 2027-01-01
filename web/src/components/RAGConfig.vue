@@ -15,6 +15,7 @@ import DocRetrievalCard from './config/DocRetrievalCard.vue';
 import PreviewCard from './config/PreviewCard.vue';
 import RerankerCard from './config/RerankerCard.vue';
 import LlmToolsCard from './config/LlmToolsCard.vue';
+import RuntimeAlertsCard from './config/RuntimeAlertsCard.vue';
 import RuntimeTelemetryCard from './config/RuntimeTelemetryCard.vue';
 import IdeTokensCard from './config/IdeTokensCard.vue';
 import BrowserExtensionCard from './config/BrowserExtensionCard.vue';
@@ -124,7 +125,7 @@ const updateAppearance = <K extends keyof AppearancePreferences>(
           </div>
 
           <div v-else-if="activeSection === 'tools'" class="st-legacy" data-own-head><LlmToolsCard /></div>
-          <div v-else-if="activeSection === 'runtime'" class="st-legacy" data-own-head><RuntimeTelemetryCard /></div>
+          <div v-else-if="activeSection === 'runtime'" class="st-legacy" data-own-head><RuntimeTelemetryCard /><RuntimeAlertsCard /></div>
           <div v-else-if="activeSection === 'ide'" class="st-legacy" data-own-head><IdeTokensCard /></div>
           <BrowserExtensionCard v-else-if="activeSection === 'browser-extension'" />
           <BugReportingCard v-else-if="activeSection === 'reporting'" />

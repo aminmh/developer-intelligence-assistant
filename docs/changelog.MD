@@ -1,3 +1,8 @@
+**Alerts for slow requests**
+
+- Runtime can now show a system notification when a recorded request is slow, runs a slow query, repeats the same query many times or uses much memory. Turn it on under Settings → Runtime → **Performance alerts**, where you can also change the limits. It is off by default.
+- With a Developer Assistant tab open, the browser shows the alert and a click opens the request. Without one, the desktop helper shows it (macOS and Linux). Run `just up` once after the update, so that the helper is replaced.
+
 **Regression check on the Tests tab**
 
 - Code Quality no longer has a separate **Regression check** tab. The whole check is now on the **Tests** tab, below **Where to test first**. Old links open the Tests tab, and earlier checks are kept.

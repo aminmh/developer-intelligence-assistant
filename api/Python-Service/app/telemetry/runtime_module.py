@@ -4,6 +4,7 @@ from __future__ import annotations
 
 def start(host) -> None:
     from index import revision_hooks
+    from telemetry.alerts import start_alert_worker
     from telemetry.events import publish_runtime_update
     from telemetry.http import report_revision_activity
     from telemetry.revision_activity import with_activity
@@ -19,6 +20,8 @@ def start(host) -> None:
     host.every(30, "Runtime span schema check", work.check_schema, retry_seconds=60, show_error=True)
     host.every(60, "Runtime sampling policy refresh", work.refresh_policy, show_error=True)
     host.every(300, "Runtime aggregation cycle", work.aggregate, show_error=True)
+    # Its own thread: timed work waits while a revision is indexed, and alerts must not.
+    host.on_startup("Runtime alerts", lambda: start_alert_worker(lambda: work.schema_ready), show_error=True)
 
 
 def _why_unhealthy() -> str | None:

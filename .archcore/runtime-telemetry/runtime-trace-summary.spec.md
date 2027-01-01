@@ -61,7 +61,7 @@ Defines sampled request detail, evidence labeling, and on-demand AI analysis and
 38. WHEN an analysis of the request exists, the Database tab MUST show its database findings, mark the groups whose method a database finding cites, and offer the diff preview through the AI analysis tab.
 39. WHEN the API summarizes database calls, it MUST label a group as framework only when every table is a framework table (FRAMEWORK_TABLES or a telescope_, pulse_ or horizon_ prefix) and no application method issued it, MUST report app and framework query counts and times separately, and MUST pass the label to request analysis, which MUST NOT recommend an application code change for framework groups.
 40. WHEN a request-analysis or diff-preview model call fails, the API MUST log the provider and the exception chain (type and message, no prompt or evidence) and MUST log a remote failure before falling back to the local model.
-41. WHEN ingest publishes runtime.updated, each open event stream MUST send at most one event per 5 seconds and MUST deliver the last change in a coalesced event at the end of the interval.
+41. WHEN ingest publishes runtime.updated, each open event stream MUST send at most one runtime.updated event per 5 seconds and MUST deliver the last change in a coalesced event at the end of the interval.
 42. WHEN a host agent reports deployments, the API MUST publish runtime.updated only if a deployment record changed.
 43. WHEN a revision has no Git commit, the Runtime view MUST preserve its revision selection and load details by revision ID.
 44. WHILE local setup runs, the Runtime view MUST show a busy indicator until completion, cancellation, or failure.

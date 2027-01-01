@@ -21,6 +21,7 @@ import { registerPlanningRoutes, type PlanningDependencies } from './src/server/
 import { registerDataAdminRoutes } from './src/server/dataAdminRoutes';
 import { createCredentialHelper, registerCodeQualityRoutes } from './src/server/codeQualityRoutes';
 import { registerSentryRoutes } from './src/server/sentryRoutes';
+import { registerRuntimeAlertRoutes } from './src/server/runtimeAlerts';
 import { registerCheckInRoutes } from './src/server/checkinRoutes';
 import { createGitHubCheckinPoller } from './src/server/githubCheckins';
 import { registerCheckinIngress } from './src/server/checkinIngress';
@@ -809,6 +810,16 @@ async function startServer() {
     gitToken: (projectId, credentialId) => codeQuality.gitToken(projectId, credentialId).catch(() => null),
     running: () => moduleRunning(app, 'check-ins'),
     intervalMs: Number(process.env.CHECKIN_GITHUB_POLL_MS ?? 10 * 60_000),
+  });
+
+  registerRuntimeAlertRoutes(app, {
+    apiUrl: PYTHON_API_URL,
+    internalSecret: INTERNAL_SECRET,
+    helperUrl: process.env.RUNTIME_HELPER_URL || 'http://127.0.0.1:47831',
+    webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
+    getUser: (res) => (res.locals as any).authUser,
+    canAccessProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId))),
+    canChangeSettings: (user) => Boolean(user && authCanRunRuntimeSetup(user)),
   });
 
   registerSentryRoutes(app, {

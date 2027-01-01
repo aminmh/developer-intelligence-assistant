@@ -16,6 +16,7 @@ import sys
 import tempfile
 import base64
 import hmac
+import html
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -54,7 +55,7 @@ HELPER_STATE: dict = {"status": "idle", "message": "Ready", "updated": time.time
 HELPER_LOCK = threading.Lock()
 HELPER_USED_TOKENS: set[str] = set()
 # Bumped whenever helper endpoints change; the root justfile restarts an older helper.
-HELPER_API_VERSION = 49
+HELPER_API_VERSION = 50
 APPROVAL_TIMEOUT_SECONDS = 300
 SETUP_PLAN_TTL_SECONDS = 600
 # Previews created by the browser wizard, keyed by a single-use plan ID (only the latest is kept).
@@ -72,6 +73,10 @@ class GumError(RuntimeError):
 
 class ApprovalUnavailable(RuntimeError):
     """No desktop dialog can be shown on this computer."""
+
+
+class NotificationUnavailable(RuntimeError):
+    """This computer cannot show a desktop notification."""
 
 
 class SetupInputError(ValueError):
@@ -457,6 +462,22 @@ def serve_helper() -> None:
             except live_setup_local.LiveSetupError as exc:
                 return self._json(422, {"detail": str(exc)})
 
+        def _notify(self) -> None:
+            """Show one Runtime alert on this desktop (.archcore/runtime-telemetry/runtime-performance-alerts.spec.md)."""
+            if not self._authorized(operation="runtime-notify"):
+                return self._json(403, {"detail": "Notification authorization is invalid or expired."})
+            body = self._read_json(4096)
+            title, text = (body or {}).get("title"), (body or {}).get("text")
+            if not isinstance(title, str) or not title.strip() or not isinstance(text, str):
+                return self._json(400, {"detail": "Invalid notification."})
+            if not self._consume_authorization():
+                return self._json(403, {"detail": "This notification authorization was already used."})
+            try:
+                native_notification(title, text)
+            except NotificationUnavailable as exc:
+                return self._json(503, {"detail": str(exc)})
+            return self._json(200, {"shown": True})
+
         def _working_tree_grant(self) -> None:
             """Choose, approve and start syncing a folder for a grant the web app created."""
             import working_tree_sync
@@ -573,6 +594,8 @@ def serve_helper() -> None:
                 return self._data_check(self.path.rsplit("/", 1)[-1])
             if self.path == "/working-tree/grant":
                 return self._working_tree_grant()
+            if self.path == "/notify":
+                return self._notify()
             if self.path in {"/code-quality-github", "/code-quality-github-use"}:
                 length = self.headers.get("Content-Length", "0")
                 if not length.isdigit() or not 1 <= int(length) <= 12 * 1024:
@@ -2574,6 +2597,30 @@ def native_approval(title: str, items: list[str], summary: str = "") -> None:
         raise ApprovalCancelled(f"{title}: the approval dialog timed out; nothing was changed.")
     if result.returncode != 0 or (expected is not None and answer != expected):
         raise ApprovalCancelled(f"{title} was not approved on this computer; nothing was changed.")
+
+
+def native_notification(title: str, text: str) -> None:
+    """Show a desktop notification. The texts are arguments, never part of a script."""
+    title, text = (" ".join("".join(char if char.isprintable() else " " for char in value).split())[:limit]
+                   for value, limit in ((title, 200), (text, 400)))
+    if sys.platform == "darwin" and shutil.which("osascript"):
+        script = ("on run argv\n"
+                  "display notification (item 2 of argv) with title \"Developer Assistant\" subtitle (item 1 of argv)\n"
+                  "end run")
+        command = ["osascript", "-e", script, "--", title, text]
+    elif sys.platform.startswith("linux") and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        if not shutil.which("notify-send"):
+            raise NotificationUnavailable("Install notify-send (package libnotify-bin) to see Runtime alerts on this desktop.")
+        # Notification servers read the body as markup.
+        command = ["notify-send", "--app-name=Developer Assistant", "--", title, html.escape(text, quote=False)]
+    else:
+        raise NotificationUnavailable("This computer has no desktop session that can show notifications.")
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=8)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise NotificationUnavailable("The notification could not be shown on this computer.") from exc
+    if result.returncode != 0:
+        raise NotificationUnavailable("The desktop refused the notification.")
 
 
 def helper_approval(title: str, items: list[str], summary: str = "") -> None:
