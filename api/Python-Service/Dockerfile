@@ -17,6 +17,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # PHP 8.4 CLI (via the Sury PPA on Debian bookworm) + composer for the in-image
 # pure-PHP CLI tools (AST chunking + project structure export).
+# Without intl, composer hides the reason of a failed download behind `Class "Normalizer" not found`.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean && apt-get update \
@@ -26,7 +27,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && echo "deb [signed-by=/usr/share/keyrings/sury.gpg] https://packages.sury.org/php/ bookworm main" > /etc/apt/sources.list.d/sury.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-         php8.4-cli php8.4-mbstring php8.4-zip php8.4-curl php8.4-xml \
+         php8.4-cli php8.4-mbstring php8.4-zip php8.4-curl php8.4-xml php8.4-intl \
          composer git unzip
 
 WORKDIR /app
@@ -74,13 +75,8 @@ RUN --mount=type=cache,target=/root/.cache/pip python -m venv /opt/semgrep \
     && /opt/semgrep/bin/pip install semgrep==1.181.0 \
     && ln -s /opt/semgrep/bin/semgrep /usr/local/bin/semgrep
 
-# PHP CLI project (nikic/php-parser etc.). Lives outside /app so the dev
-# bind-mount of ./Python-Service/app/ -> /app does not shadow it. Compose mounts
-# only its bin/ and src/, so vendor/ always comes from this image.
-COPY php/ /opt/php-cli/
-RUN --mount=type=cache,target=/root/.cache/composer cd /opt/php-cli && composer install --no-dev --no-interaction --no-progress --optimize-autoloader
-
 # PHP language-server toolchain (Phpactor + PHPStan) — validates LLM-generated PHP.
+# php/lsp/packages/ holds the one package that only gitlab.com has, which refuses some regions.
 COPY php/lsp/ /opt/php-lsp/
 RUN --mount=type=cache,target=/root/.cache/composer cd /opt/php-lsp && composer install --no-dev --no-interaction --no-progress --optimize-autoloader \
     && mkdir -p /root/.config/phpactor \
@@ -186,6 +182,15 @@ RUN --mount=type=cache,target=/root/.npm cd /opt/ts-facts \
 COPY node/ts-facts/src/ /opt/ts-facts/src/
 ENV TS_FACTS_ROOT=/opt/ts-facts \
     NODE_VERSION=${NODE_VERSION}
+
+# PHP CLI project (nikic/php-parser etc.). Lives outside /app so the dev
+# bind-mount of ./Python-Service/app/ -> /app does not shadow it. Compose mounts
+# only its bin/ and src/, so vendor/ always comes from this image.
+# Our own code comes last, after every download: a change to it must not repeat them.
+COPY php/composer.json php/composer.lock /opt/php-cli/
+RUN --mount=type=cache,target=/root/.cache/composer cd /opt/php-cli && composer install --no-dev --no-interaction --no-progress --no-autoloader
+COPY php/ /opt/php-cli/
+RUN cd /opt/php-cli && composer dump-autoload --no-dev --no-interaction --optimize
 
 # Same layout as the Compose bind-mount, so the image also starts without it.
 COPY app/ ./

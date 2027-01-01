@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "2a435af8c77291fd08e181836de1d95c",
+    "content-hash": "454f13e3b241adfa516c7e45af1a9de3",
     "packages": [
         {
             "name": "amphp/amp",
@@ -992,16 +992,9 @@
         {
             "name": "dantleech/argument-resolver",
             "version": "1.1.0",
-            "source": {
-                "type": "git",
-                "url": "https://gitlab.com/dantleech/argument-resolver.git",
-                "reference": "e34fabf7d6e53e5194f745ad069c4a87cc4b34cc"
-            },
             "dist": {
-                "type": "zip",
-                "url": "https://gitlab.com/api/v4/projects/dantleech%2Fargument-resolver/repository/archive.zip?sha=e34fabf7d6e53e5194f745ad069c4a87cc4b34cc",
-                "reference": "e34fabf7d6e53e5194f745ad069c4a87cc4b34cc",
-                "shasum": ""
+                "type": "path",
+                "url": "packages/argument-resolver"
             },
             "require-dev": {
                 "friendsofphp/php-cs-fixer": "^2.16",
@@ -1019,7 +1012,18 @@
                     "DTL\\ArgumentResolver\\": "lib/"
                 }
             },
-            "notification-url": "https://packagist.org/downloads/",
+            "autoload-dev": {
+                "psr-4": {
+                    "DTL\\ArgumentResolver\\Tests\\": "tests/"
+                }
+            },
+            "scripts": {
+                "integrate": [
+                    "./vendor/bin/phpunit",
+                    "./vendor/bin/phpstan analyze lib",
+                    "./vendor/bin/php-cs-fixer fix"
+                ]
+            },
             "license": [
                 "MIT"
             ],
@@ -1030,10 +1034,10 @@
                 }
             ],
             "description": "Resolve method arguments from an associative array",
-            "support": {
-                "issues": "https://gitlab.com/api/v4/projects/7322320/issues"
-            },
-            "time": "2020-04-09T09:32:31+00:00"
+            "transport-options": {
+                "symlink": false,
+                "relative": true
+            }
         },
         {
             "name": "dantleech/invoke",
@@ -3579,5 +3583,5 @@
         "php": "^8.2"
     },
     "platform-dev": {},
-    "plugin-api-version": "2.9.0"
+    "plugin-api-version": "2.11.0"
 }

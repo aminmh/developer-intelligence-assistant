@@ -103,6 +103,27 @@ phrost 0.1.6 (MIT or Apache-2.0, Copyright (c) 2026 Korob Labs), the official re
 https://github.com/koroblabs/phrost/releases/tag/v0.1.6, verified by SHA-256 and shipped unmodified. Its licence texts,
 notice and the licences of the Rust crates compiled into it ship in `/usr/share/licenses/phrost/`.
 
+## argument-resolver PHP package (repository, API image and analyzer worker, `/opt/php-lsp/vendor/dantleech/argument-resolver`)
+
+`dantleech/argument-resolver` 1.1.0 by Daniel Leech, which phpactor needs. Its files `composer.json`, `README.md` and
+`lib/` are copied unmodified into `Python-Service/php/lsp/packages/argument-resolver/` from commit
+`e34fabf7d6e53e5194f745ad069c4a87cc4b34cc` of https://gitlab.com/dantleech/argument-resolver, its only source: gitlab.com
+refuses some regions, and the image could not be built there. Its `composer.json` declares the MIT licence; the
+repository holds no separate licence file:
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+> documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+> rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+> permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+> Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+> WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+> COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+> OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ## Built-in embedding model (API image, `/opt/blink-code`)
 
 `blink-code-16M` by Minish (minishlab), revision `7cdb353564dc53be1fb7e039f4bb9ad793cec015`, from
